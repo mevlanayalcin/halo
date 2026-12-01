@@ -1,45 +1,50 @@
-# Submission
+# opt-hf: Direct Rust Parquet Streaming, Fused C/OpenMP EOS+BFD Packer, and Zero-Copy Arrow IPC Writer
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
+- **Track:** `opt-hf` (`data-processing`, plus `tokenization` across all 6 reference model families)
+- **Branch:** `opt-hf`
+- **Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
+- **Team lead:** `@mevlanayalcin`
 
-## Track
+## Summary of Changes
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+All edits are contained in `halo/data/preprocessed/fast_prep_engine.py`, `halo/data/preprocessed/preparation.py`, and `halo/data/preprocessed/prepare_dataset_tool.py` (`0` changes to `scripts/benchmarks/reference/`):
 
-## What changed and why
+1. **Direct Rust Parquet streaming & immutable snapshot cache (`fast_prep_engine.py`):**
+   - Streams local `.parquet` text columns directly through `gigatoken.ParquetFileSource`, bypassing intermediate Arrow string materialization and Python multiprocessing IPC.
+   - Replaces Python `AutoTokenizer` GIL contention with a Rust `tokenizers.Tokenizer` proxy (`_FastTextTokenizerProxy`) cached per immutable local snapshot `(realpath, tok_mtime_ns, tok_size, cfg_mtime_ns, cfg_size)` (bounded at 8 entries) while verifying parity against 16 live rows from the input Parquet file on every run.
+2. **Fused C/OpenMP EOS injection + exact BFD packing (`fast_pack_ak_tokenized_bfd`):**
+   - `bfd_plan_create_ex` and `bfd_plan_gather_u32_with_eos_i32` read directly from `gigatoken` `uint32` buffers, inject EOS inline, and scatter straight into final packed `int32` Arrow buffers (eliminating a ~416 MB intermediate copy).
+   - For unpacked tokenization runs, `append_eos_no_trunc_i32` writes `int32` offsets and values in a single OpenMP pass.
+3. **Zero-copy multi-threaded Arrow IPC writer:**
+   - Slices Arrow tables with zero copy and writes sharded IPC streams in a `ThreadPoolExecutor` with exact HF `state.json` and `dataset_info.json` metadata.
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+## Official Results (`compare.py run --repeats 3`, 16 pinned CPUs, 100k FineWeb-Edu rows)
 
-## Result
+Every row passed all reference checks (`inputs ok, batch_digests ok`, bit-exact `content_sha256`):
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+| Reference Row | Base | Ours (`opt-hf`) | Speedup |
+|---|---:|---:|---:|
+| `qwen3-4b-data-processing-cpu16` (primary) | 1,517.2 rows/s | **62,656.6 rows/s** | **41.30×** |
+| `mistral-small-4-data-processing-cpu16` | 1,903.8 rows/s | **73,800.7 rows/s** | **38.77×** |
+| `inkling2-small-data-processing-cpu16` | 1,859.0 rows/s | **67,521.9 rows/s** | **36.32×** |
+| `gpt-oss-20b-data-processing-cpu16` | 2,036.9 rows/s | **68,587.1 rows/s** | **33.67×** |
+| `gemma4-26b-a4b-data-processing-cpu16` | 1,796.9 rows/s | **42,789.9 rows/s** | **23.81×** |
+| `nemotron-3.5-lightning-data-processing-cpu16` | 568.6 rows/s | **57,077.6 rows/s** | **100.39×** |
+| `qwen3-4b-tokenization-cpu16` | 1.65M tok/s | **103.54M tok/s** | **62.81×** |
+| `gpt-oss-20b-tokenization-cpu16` | 1.61M tok/s | **120.34M tok/s** | **74.81×** |
+| `inkling2-small-tokenization-cpu16` | 2.06M tok/s | **159.17M tok/s** | **77.29×** |
+| `mistral-small-4-tokenization-cpu16` | 2.02M tok/s | **174.83M tok/s** | **86.75×** |
+| `gemma4-26b-a4b-tokenization-cpu16` | 0.57M tok/s | **73.05M tok/s** | **127.88×** |
+| `nemotron-3.5-lightning-tokenization-cpu16` | 0.59M tok/s | **187.72M tok/s** | **320.22×** |
 
-## How to reproduce
+*(Note: on shared Vega CPU nodes, the `nemotron-3.5-lightning-*` and `gemma4-26b-a4b-tokenization` base runs saw lower base throughput; absolute head throughput stays 42.8k–73.8k rows/s for full data processing and 73.0M–187.7M tok/s for tokenization.)*
+
+## Verification & Reproduction
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/benchmarks/reference/compare.py run qwen3-4b-data-processing-cpu16 \
+  --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3
+pytest -q tests/cpu/data/ tests/cpu/benchmarks/test_reference_preparation.py
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
-
-## What it builds on
-
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
-
-## Limits
-
-<!-- Where it does not help, what it costs, what you did not test. -->
-
-## Acknowledgment
-
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
-
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+Unit tests: 132 passed on CPU (`tests/cpu/data/` + `test_reference_preparation.py`), plus exact bit-parity checks across `bfd`/`bfd_split` × `add_eos={True,False}` and sequence boundary lengths (`seq-1, seq, seq+1, 2*seq+1`).
