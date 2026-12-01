@@ -1,0 +1,28 @@
+{
+  "train_rows": 2000,
+  "train_unique_prompts": 108,
+  "eval_rows": 70,
+  "eval_unique_prompts": 70,
+  "train_eval_sha256_overlap": 0,
+  "train_families": {
+    "token_bucket_rate_limiter": 250,
+    "sliding_watermark_aggregator": 250,
+    "consistent_hash_ring": 250,
+    "vector_clock_lww_crdt": 250,
+    "dag_priority_scheduler": 250,
+    "lru_ttl_cache": 250,
+    "varint_framed_codec": 250,
+    "circuit_breaker_fsm": 250
+  },
+  "eval_families": {
+    "token_bucket_rate_limiter": 16,
+    "sliding_watermark_aggregator": 12,
+    "consistent_hash_ring": 6,
+    "vector_clock_lww_crdt": 4,
+    "dag_priority_scheduler": 6,
+    "lru_ttl_cache": 6,
+    "varint_framed_codec": 4,
+    "circuit_breaker_fsm": 16
+  },
+  "all_verified": true
+}

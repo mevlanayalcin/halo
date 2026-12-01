@@ -1,0 +1,54 @@
+# SystemsForge-Nemotron3-Nano-4B: Halo LoRA SFT on nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 (7.95 GB BF16, nemotron_h)
+# Adapts Attention + Mamba2 (in_proj/out_proj) + MLP (up_proj/down_proj); excludes conv1d per nemotron-h.md.
+model_name_or_path: nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
+model_revision: dfaf35de3e30f1867dd8dbc38a7fc9fb52d3914f
+trust_remote_code: true
+moe_balancing: none
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.05
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- in_proj
+- out_proj
+- up_proj
+- down_proj
+
+dataset:
+- competition/ft_nemotron/data/train.jsonl
+conversation_field: messages
+train_on_completions_only: true
+remove_unused_columns: false
+
+packing: true
+max_length: 2048
+per_device_train_batch_size: 4
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 4
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+num_train_epochs: 2.0
+learning_rate: 1.5e-04
+lr_scheduler_type: cosine
+warmup_ratio: 0.05
+weight_decay: 0.01
+max_grad_norm: 1.0
+optim: adamw_torch_fused
+bf16: true
+seed: 42
+data_seed: 42
+
+save_strategy: epoch
+save_total_limit: 1
+eval_strategy: "no"
+output_dir: checkpoints/systemsforge-nemotron3-nano-4b-lora
+logging_steps: 5
+report_to: none
+dataloader_num_workers: 4
