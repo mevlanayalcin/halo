@@ -232,5 +232,29 @@ class Qwen3_5MoeUlyssesAttention(Qwen3MoeUlyssesAttention):
         return attn_output * torch.sigmoid(gate)
 
 
+
+class MuseGlimmerUlyssesAttention(UlyssesAttention):
+    """Meta Muse Glimmer text attention: scale-free Q/K RMSNorm with ``qk_scale_factor`` on Q,
+    3:1 sliding/full attention (NoPE on full layers when ``position_embeddings is None``), and
+    a separate ``gate_proj`` sigmoid gate applied after the all-to-all."""
+
+    HF_MODULE_NAMES = ("MuseGlimmerTextAttention",)
+
+    def _project_qkv(
+        self, hidden_states: torch.Tensor, batch_size: int, local_seq_len: int
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        attn = self.original_attention
+        q_shape = (batch_size, local_seq_len, self.num_q_heads, self.head_dim)
+        kv_shape = (batch_size, local_seq_len, self.num_kv_heads, self.head_dim)
+        query = attn.qk_norm(attn.q_proj(hidden_states).view(q_shape)) * attn.qk_scale_factor
+        key = attn.qk_norm(attn.k_proj(hidden_states).view(kv_shape))
+        value = attn.v_proj(hidden_states).view(kv_shape)
+        gate = attn.gate_proj(hidden_states)
+        return query, key, value, gate
+
+    def _post_attention(self, attn_output: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
+        return attn_output * torch.sigmoid(gate)
+
+
 ULYSSES_ATTENTION_MAP = build_class_claim_map(UlyssesAttention, "HF attention class name")
 ULYSSES_GATED_DELTA_MAP = build_class_claim_map(UlyssesSequenceLayerBase, "HF sequence-layer class name")
