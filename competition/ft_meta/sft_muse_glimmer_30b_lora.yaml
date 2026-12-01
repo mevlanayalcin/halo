@@ -17,6 +17,7 @@ lora_target_modules:
 dataset:
 - competition/ft_meta/data/train.jsonl
 conversation_field: messages
+assistant_message_template: "<|start|>assistant to=user<|message|>"
 train_on_completions_only: true
 remove_unused_columns: false
 
