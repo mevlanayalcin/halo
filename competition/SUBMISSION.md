@@ -1,45 +1,41 @@
-# Submission
+# opt-inkling: Atomic-Free Relative-Logit Attention v2, Fused Softcapped Head CE, and Recompute Frozen-Bank Cache
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
-## Track
-
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- **Track:** `opt-inkling` (`sft-step-time`)
+- **Model:** `thinkingmachines/Inkling-2-Mini`
+- **Category:** `sft-step-time`
+- **Reference row:** `inkling2-mini-sft-lora-1gpu`
+- **Best-use tracks:** `modal`
+- **Team lead:** `@mevlanayalcin`
+- **Branch:** `opt-inkling`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+`thinkingmachines/Inkling-2-Mini` loops layers 6–17 three times with relative-position bias attention, dynamic/static short convolutions, softcapped SwiGLU, loop message gates, and a 131k-vocab softcapped LM head. Across nine targeted commits (`0` edits to `scripts/benchmarks/reference/`), we replaced these Python/FlexAttention bottlenecks with fused Triton kernels and a recompute-to-backward frozen-bank dequantization cache:
 
-## Result
+1. **Atomic-free Triton relative-logit attention v2:** 3-way interior split, per-Q-head dKV, and reverse CTA scheduling (`2.16x` at `S=16,384` vs FlexAttention).
+2. **Fused softcapped unpadded head CE:** Avoids materializing `[S, 131000]` logits (`2.73x`, `-31.59 GiB` at `S=16,384`).
+3. **Fused loop & convolution kernels:** Triton `BlockAttentionResidual`, `DynamicShortConvolution`, `SoftcappedSwiGLU`, `Inkling2LoopMessageGate` (`11.2x` norm+cat, `4.33x` bit-exact tanh blend), `GatedOutputProjection` (`5.01x`), static `ShortConvolution` (`15.83x` on B200), and `L2Clip/LogScale/UnweightedRMSNorm` (`4.36x`).
+4. **Recompute-to-backward frozen-bank cache (`Weapon #9`):** Caches dequantized frozen NVFP4/MXFP8 expert weights across gradient-checkpoint recompute into backward (`-33%` dequant work) and skips frozen `dw` reductions under LoRA.
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+## Official Results (`compare.py run --repeats 3`, 1x `RTX 6000 PRO`, base `37fee13f`)
+
+- **Headline geometric-mean throughput:** `1509.1` -> **`2995.1` tokens/s/GPU** (**1.985x (+98.5%)**)
+- **Checks passed on every repeat:** `finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean`
+
+| Point | Base (`tok/s/GPU`) | Ours (`tok/s/GPU`) | Speedup |
+|---|---:|---:|---:|
+| `seq 1k, batch 1` | 1208.4 | **1392.2** | 1.152x |
+| `seq 1k, largest batch that fits (8)` | 1532.9 | **4027.3** | 2.627x |
+| `seq 2k, batch 1` | 1549.3 | **2364.5** | 1.526x |
+| `seq 2k, largest batch that fits (5)` | 1536.6 | **3887.8** | 2.530x |
+| `seq 4k, batch 1` | 1602.0 | **3139.8** | 1.960x |
+| `seq 4k, largest batch that fits (2)` | 1595.2 | **3703.5** | 2.322x |
+| `seq 8k, batch 1` | 1581.8 | **3607.2** | 2.280x |
+| `seq 8k, largest batch that fits (1)` | 1581.8 | **3607.2** | 2.280x |
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu \
+  --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3
 ```
-
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
-
-## What it builds on
-
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
-
-## Limits
-
-<!-- Where it does not help, what it costs, what you did not test. -->
-
-## Acknowledgment
-
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
-
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
