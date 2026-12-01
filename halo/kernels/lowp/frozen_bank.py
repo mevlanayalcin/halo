@@ -17,7 +17,7 @@ import torch.nn.functional as F
 from torch.autograd import Function
 
 from halo.kernels.grouped_mm import grouped_mm_grads
-from halo.models.gradient_checkpointing import in_backward_pass
+from halo.models.gradient_checkpointing import active_recompute_scope, in_backward_pass
 from halo.kernels.lowp.dequant_triton import FUSED_DEQUANT_BLOCK, dequantize_bank_triton, supports_fused_dequant
 from halo.kernels.lowp.quantization import FORMAT_BLOCK_SIZE, BlockScaledTensor, dequantize
 from halo.kernels.lowp.spec import QuantFormat
@@ -150,7 +150,8 @@ class _FrozenBankGroupedMM(Function):
         # During activation-checkpoint recompute, backward runs immediately after this layer finishes; caching the
         # single active layer's dequantized weight eliminates 1/3 of all NVFP4/MXFP8 dequantizations bit-identically
         # with zero extra VRAM during the first forward or non-checkpointed training.
-        if in_backward_pass() and torch.is_grad_enabled():
+        scope = active_recompute_scope()
+        if (in_backward_pass() or (scope is not None and scope.is_recompute)) and mat_a.requires_grad:
             ctx.cached_weight = True
             ctx.save_for_backward(offs, weight_t)
         else:
