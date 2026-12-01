@@ -28,8 +28,8 @@ def _pick(rng: random.Random, split: str, tr: list, ev: list):
 
 # 1. Exact 2-SAT solver (Tarjan SCC)
 def gen_2sat(rng: random.Random, split: str, idx: int) -> LogicTask:
-    fn = _pick(rng, split, ["solve_2sat", "assign_2cnf", "sat2_assignment"], ["decide_2sat_model", "find_2cnf_truth"])
-    n_vars = _pick(rng, split, [4, 5, 6], [5, 7, 8])
+    fn = _pick(rng, split, ["solve_2sat", "assign_2cnf", "sat2_assignment", "resolve_2sat", "check_2cnf", "infer_2sat"], ["decide_2sat_model", "find_2cnf_truth", "eval_2cnf_model", "verify_2sat_assign", "build_2sat_truth", "compute_2cnf_sat"])
+    n_vars = _pick(rng, split, [4, 5, 6, 9, 10], [7, 8, 11, 12])
     prompt = (
         f"Implement `{fn}(num_vars: int, clauses: list[tuple[int, int]]) -> list[bool] | None` in pure Python.\n\n"
         f"Variables are 1-indexed (`1..num_vars`). Each clause `(a, b)` is a disjunction `lit(a) OR lit(b)` where positive `k` means `x_k = True` and negative `-k` means `x_k = False`.\n"
@@ -124,7 +124,7 @@ assert {fn}(1, [(1, 1), (-1, -1)]) is None
 
 # 2. CSP Inequality & Difference Constraint Solver
 def gen_csp_solver(rng: random.Random, split: str, idx: int) -> LogicTask:
-    fn = _pick(rng, split, ["solve_int_csp", "propagate_csp_domains", "assign_constrained_vars"], ["resolve_domain_csp", "find_csp_solution"])
+    fn = _pick(rng, split, ["solve_int_csp", "propagate_csp_domains", "assign_constrained_vars", "search_csp_model", "enforce_csp_arcs"], ["resolve_domain_csp", "find_csp_solution", "compute_csp_assign", "eval_domain_csp", "satisfy_int_csp"])
     dom_max = _pick(rng, split, [4, 5, 6], [5, 6, 7])
     prompt = (
         f"Implement `{fn}(vars_list: list[str], domain: list[int], constraints: list[tuple[str, str, str]]) -> dict[str, int] | None` in pure Python.\n\n"
@@ -192,7 +192,7 @@ assert {fn}(["X", "Y"], [1, 2], [("X", "<", "Y"), ("Y", "<", "X")]) is None
 
 # 3. Bellman-Ford with Reachable Negative Cycle Detection
 def gen_bellman_ford(rng: random.Random, split: str, idx: int) -> LogicTask:
-    fn = _pick(rng, split, ["shortest_paths_bf", "bellman_ford_checked", "min_cost_paths"], ["eval_bellman_ford", "compute_signed_shortest"])
+    fn = _pick(rng, split, ["shortest_paths_bf", "bellman_ford_checked", "min_cost_paths", "relax_signed_graph", "bf_distances", "find_min_paths"], ["eval_bellman_ford", "compute_signed_shortest", "solve_bf_graph", "trace_signed_paths", "calc_bf_costs", "run_bellman_ford", "signed_sp_distances", "detect_neg_cycle_sp", "measure_bf_paths", "graph_bf_eval", "shortest_signed_cost", "bf_reach_costs", "min_signed_dist", "resolve_bf_edges", "verify_bf_paths", "extract_bf_dists"])
     prompt = (
         f"Implement `{fn}(nodes: list[str], edges: list[tuple[str, str, int]], source: str) -> dict[str, int] | str` in pure Python.\n\n"
         f"Compute single-source shortest path distances from `source` in a directed weighted graph (edge weights may be negative).\n"
@@ -235,7 +235,7 @@ assert {fn}(nodes, edges2, "S") == "NEG_CYCLE"
 
 # 4. DFA Minimization & Equivalence
 def gen_dfa_min(rng: random.Random, split: str, idx: int) -> LogicTask:
-    fn = _pick(rng, split, ["minimize_dfa_count", "hopcroft_state_count", "prune_and_merge_dfa"], ["compute_minimal_dfa_size", "reduce_dfa_states"])
+    fn = _pick(rng, split, ["minimize_dfa_count", "hopcroft_state_count", "prune_and_merge_dfa", "compact_dfa_size", "partition_dfa_states"], ["compute_minimal_dfa_size", "reduce_dfa_states", "count_min_dfa", "merge_equiv_dfa", "shrink_dfa_count", "exact_min_dfa_len", "hopcroft_min_count", "canonical_dfa_size", "dfa_min_classes", "eval_min_dfa", "collapse_dfa_states", "find_min_dfa_n", "trim_and_min_dfa", "dfa_equiv_count", "minimal_automaton_n", "compress_dfa_size"])
     prompt = (
         f"Implement `{fn}(states: list[str], alphabet: list[str], start: str, accepts: set[str], trans: dict[tuple[str, str], str]) -> int` in pure Python.\n\n"
         f"Compute the EXACT number of states in the minimal equivalent complete DFA:\n"
@@ -298,7 +298,7 @@ assert {fn}(["a", "b"], ["0"], "a", {{"a", "b"}}, {{("a", "0"): "b", ("b", "0"):
 # 5. Elementary 1D Cellular Automaton + Cycle Detection
 def gen_ca_sim(rng: random.Random, split: str, idx: int) -> LogicTask:
     fn = _pick(rng, split, ["simulate_1d_ca", "run_wolfram_ca", "evolve_bit_ring"], ["advance_wolfram_ring", "step_periodic_ca"])
-    rule = _pick(rng, split, [30, 90, 110, 150], [45, 73, 105, 126])
+    rule = _pick(rng, split, [30, 54, 60, 90, 110, 150], [18, 22, 45, 73, 105, 126, 146, 182])
     prompt = (
         f"Implement `{fn}(init: list[int], steps: int) -> tuple[list[int], int | None]` in pure Python.\n\n"
         f"Simulate Elementary 1D Cellular Automaton **Rule {rule}** on a periodic ring of length `N = len(init)` (values are `0` or `1`):\n"
@@ -352,7 +352,7 @@ assert {fn}([0, 0, 0], 0) == ([0, 0, 0], None)
 
 # 6. Stratified Datalog Least Fixed Point
 def gen_datalog_lfp(rng: random.Random, split: str, idx: int) -> LogicTask:
-    fn = _pick(rng, split, ["eval_datalog_closure", "compute_horn_lfp", "derive_graph_relations"], ["infer_datalog_facts", "run_fixed_point_rules"])
+    fn = _pick(rng, split, ["eval_datalog_closure", "compute_horn_lfp", "derive_graph_relations", "propagate_horn_facts", "fixpoint_safe_reach"], ["infer_datalog_facts", "run_fixed_point_rules", "solve_datalog_lfp", "materialize_safe_reach", "closure_trusted_paths", "derive_safe_pairs", "eval_horn_closure", "compute_safe_reach", "iterate_datalog_lfp", "deduce_trusted_reach", "expand_datalog_rel", "calc_horn_fixpoint", "build_safe_closure", "trace_datalog_lfp", "resolve_horn_rules", "collect_safe_reach"])
     prompt = (
         f"Implement `{fn}(edges: list[tuple[str, str]], trusted: set[str], blocked: set[str]) -> set[tuple[str, str]]` in pure Python.\n\n"
         f"Compute the least fixed point of the binary relation `safe_reach(X, Y)` under these Datalog rules:\n"
@@ -474,7 +474,7 @@ assert _verify("same", "same") == 0
 
 # 8. Exact Max-Flow & Min-Cut (Edmonds-Karp)
 def gen_max_flow(rng: random.Random, split: str, idx: int) -> LogicTask:
-    fn = _pick(rng, split, ["max_flow_min_cut", "edmonds_karp_cut", "network_flow_cut"], ["compute_maxflow_cut", "solve_flow_network"])
+    fn = _pick(rng, split, ["max_flow_min_cut", "edmonds_karp_cut", "network_flow_cut", "flow_and_st_cut", "eval_max_flow_cut"], ["compute_maxflow_cut", "solve_flow_network", "find_flow_and_cut", "run_edmonds_karp", "calc_network_cut", "maxflow_s_cut", "extract_flow_cut", "residual_flow_cut", "measure_max_flow", "directed_flow_cut", "min_st_cut_flow", "saturate_flow_cut", "augment_flow_cut", "graph_maxflow_cut", "net_flow_mincut", "exact_ek_cut"])
     prompt = (
         f"Implement `{fn}(edges: list[tuple[str, str, int]], source: str, sink: str) -> tuple[int, set[str]]` in pure Python.\n\n"
         f"Given directed capacities `(u, v, cap)` (parallel edges between the same `(u, v)` SUM their capacities; `cap >= 0`):\n"
