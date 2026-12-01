@@ -1,0 +1,870 @@
+"""Zero-copy Arrow + gigatoken Rust text tokenization, OpenMP C exact BFD packing, and direct Parquet loading.
+
+Every fast path preserves bit-exact token IDs, row boundaries, and packing order against the reference HuggingFace +
+TRL pipeline, guarded by opt-out environment flags:
+
+- ``HALO_FAST_TEXT_TOKENIZE`` (default ``1``): zero-copy Arrow -> Awkward -> ``gigatoken.encode_batch`` -> OpenMP C
+  EOS/truncation for raw-text mode after a live equivalence probe against the passed HF tokenizer.
+- ``HALO_FAST_PACK`` (default ``1``): OpenMP C exact ``_pack_bfd`` (``bfd`` / ``bfd_split``) across 1,000-row batches.
+- ``HALO_FAST_PARQUET_LOAD`` (default ``1``): direct ``pyarrow.parquet.read_table`` into ``InMemoryTable`` for single
+  local ``.parquet`` files.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import ctypes
+import hashlib
+import logging
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import weakref
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+from datasets import Dataset, DatasetDict
+from datasets.table import InMemoryTable
+
+from halo.data.pipeline.rejected_rows import report_rejected_rows
+from halo.model_loading.tokenizer_backend import GigatokenTokenizerProxy
+
+try:
+    import awkward as ak
+except ImportError:
+    ak = None
+
+try:
+    import gigatoken
+except ImportError:
+    gigatoken = None
+
+logger = logging.getLogger(__name__)
+
+_MIN_FAST_TEXT_ROWS = 64
+_PROBE_TEXTS = (
+    "The quick brown fox jumps over the lazy dog. 12345",
+    "Ünïcodé — em—dashes… “quotes” and emoji 🚀🔥",
+    "def f(x):\n\treturn x * 2  # comment\n\n\n   trailing   spaces   ",
+)
+
+_C_SOURCE = r"""
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+int64_t append_eos_trunc_i32(
+    const uint32_t* in_vals,
+    const int64_t* in_offs,
+    int64_t n_rows,
+    int32_t eos_id,
+    int32_t add_eos,
+    int32_t cap,
+    int32_t* out_vals,
+    int64_t* out_offs,
+    int n_threads
+) {
+    out_offs[0] = 0;
+    for (int64_t i = 0; i < n_rows; i++) {
+        int64_t len = in_offs[i + 1] - in_offs[i];
+        if (cap >= 0 && len > (int64_t)cap) len = (int64_t)cap;
+        out_offs[i + 1] = out_offs[i] + len + (add_eos ? 1 : 0);
+    }
+    int64_t total = out_offs[n_rows];
+    if (out_vals == NULL) return total;
+
+    #pragma omp parallel for schedule(static) num_threads(n_threads)
+    for (int64_t i = 0; i < n_rows; i++) {
+        int64_t src_start = in_offs[i];
+        int64_t len = in_offs[i + 1] - src_start;
+        if (cap >= 0 && len > (int64_t)cap) len = (int64_t)cap;
+        int64_t dst_start = out_offs[i];
+        if (len > 0) {
+            memcpy(out_vals + dst_start, in_vals + src_start, (size_t)len * sizeof(int32_t));
+        }
+        if (add_eos) {
+            out_vals[dst_start + len] = eos_id;
+        }
+    }
+    return total;
+}
+
+typedef struct {
+    int32_t n_bins;
+    int32_t n_frags;
+    int64_t total_tokens;
+    int32_t* frag_src_start_lo; /* offset relative to chunk base */
+    int64_t* frag_src_start;    /* absolute token offset in input column */
+    int32_t* frag_len;
+    int32_t* order_frags;       /* flattened bin member fragment indices */
+    int32_t* bin_frag_counts;   /* number of fragments per bin */
+    int32_t* bin_tok_lens;      /* total tokens per bin */
+} ChunkPackResult;
+
+static inline void seg_update(int32_t* tree, int32_t size, int32_t pos, int32_t val) {
+    int32_t p = size + pos;
+    tree[p] = val;
+    for (p >>= 1; p >= 1; p >>= 1) {
+        int32_t a = tree[p << 1];
+        int32_t b = tree[(p << 1) | 1];
+        tree[p] = a < b ? a : b;
+    }
+}
+
+static inline int32_t seg_query(const int32_t* tree, int32_t size, int32_t l_val, int32_t r_val, int32_t inf) {
+    int32_t l = size + l_val;
+    int32_t r = size + r_val;
+    int32_t res = inf;
+    while (l <= r) {
+        if (l & 1) {
+            if (tree[l] < res) res = tree[l];
+            l++;
+        }
+        if (!(r & 1)) {
+            if (tree[r] < res) res = tree[r];
+            r--;
+        }
+        l >>= 1;
+        r >>= 1;
+    }
+    return res;
+}
+
+static int pack_one_chunk(
+    const int64_t* in_offs,
+    int64_t row_start,
+    int64_t row_end,
+    int32_t seq_length,
+    int32_t split_mode,
+    ChunkPackResult* out
+) {
+    /* 1. Count fragments */
+    int32_t n_frags = 0;
+    for (int64_t r = row_start; r < row_end; r++) {
+        int64_t L = in_offs[r + 1] - in_offs[r];
+        if (L <= 0) continue;
+        if (split_mode) {
+            n_frags += (int32_t)((L + seq_length - 1) / seq_length);
+        } else {
+            n_frags += 1;
+        }
+    }
+    out->n_frags = n_frags;
+    if (n_frags == 0) {
+        out->n_bins = 0;
+        out->total_tokens = 0;
+        out->frag_src_start = NULL;
+        out->frag_len = NULL;
+        out->order_frags = NULL;
+        out->bin_frag_counts = NULL;
+        out->bin_tok_lens = NULL;
+        return 0;
+    }
+
+    int64_t* f_start = (int64_t*)malloc((size_t)n_frags * sizeof(int64_t));
+    int32_t* f_len = (int32_t*)malloc((size_t)n_frags * sizeof(int32_t));
+    int32_t* counts = (int32_t*)calloc((size_t)(seq_length + 1), sizeof(int32_t));
+    int32_t* sorted_idx = (int32_t*)malloc((size_t)n_frags * sizeof(int32_t));
+    if (!f_start || !f_len || !counts || !sorted_idx) return -1;
+
+    int32_t fi = 0;
+    int64_t total_toks = 0;
+    for (int64_t r = row_start; r < row_end; r++) {
+        int64_t base = in_offs[r];
+        int64_t L = in_offs[r + 1] - base;
+        if (L <= 0) continue;
+        if (split_mode) {
+            int64_t pos = 0;
+            while (pos < L) {
+                int32_t chunk = (int32_t)((L - pos) > seq_length ? seq_length : (L - pos));
+                f_start[fi] = base + pos;
+                f_len[fi] = chunk;
+                counts[chunk]++;
+                total_toks += chunk;
+                fi++;
+                pos += chunk;
+            }
+        } else {
+            int32_t chunk = (int32_t)(L > seq_length ? seq_length : L);
+            f_start[fi] = base;
+            f_len[fi] = chunk;
+            counts[chunk]++;
+            total_toks += chunk;
+            fi++;
+        }
+    }
+
+    /* Stable descending counting sort by length (ties preserve ascending fragment index, matching pyarrow sort) */
+    int32_t* bucket_pos = (int32_t*)malloc((size_t)(seq_length + 1) * sizeof(int32_t));
+    if (!bucket_pos) return -1;
+    int32_t acc = 0;
+    for (int32_t s = seq_length; s >= 1; s--) {
+        bucket_pos[s] = acc;
+        acc += counts[s];
+    }
+    for (int32_t i = 0; i < n_frags; i++) {
+        int32_t l = f_len[i];
+        sorted_idx[bucket_pos[l]++] = i;
+    }
+    free(counts);
+    free(bucket_pos);
+
+    /* Segment tree for exact Best-Fit Decreasing with FIFO queue per remaining space */
+    int32_t p2 = 1;
+    while (p2 <= seq_length) p2 <<= 1;
+    int32_t inf = seq_length + 1;
+    int32_t* tree = (int32_t*)malloc((size_t)(2 * p2) * sizeof(int32_t));
+    int32_t* q_head = (int32_t*)malloc((size_t)(seq_length + 1) * sizeof(int32_t));
+    int32_t* q_tail = (int32_t*)malloc((size_t)(seq_length + 1) * sizeof(int32_t));
+    int32_t* bin_next_q = (int32_t*)malloc((size_t)n_frags * sizeof(int32_t));
+    int32_t* bin_item_head = (int32_t*)malloc((size_t)n_frags * sizeof(int32_t));
+    int32_t* bin_item_tail = (int32_t*)malloc((size_t)n_frags * sizeof(int32_t));
+    int32_t* bin_frag_cnt = (int32_t*)malloc((size_t)n_frags * sizeof(int32_t));
+    int32_t* bin_tok_len = (int32_t*)malloc((size_t)n_frags * sizeof(int32_t));
+    int32_t* item_next = (int32_t*)malloc((size_t)n_frags * sizeof(int32_t));
+    if (!tree || !q_head || !q_tail || !bin_next_q || !bin_item_head || !bin_item_tail ||
+        !bin_frag_cnt || !bin_tok_len || !item_next) return -1;
+
+    for (int32_t i = 0; i < 2 * p2; i++) tree[i] = inf;
+    for (int32_t i = 0; i <= seq_length; i++) { q_head[i] = -1; q_tail[i] = -1; }
+    seg_update(tree, p2, seq_length, seq_length);
+
+    int32_t n_bins = 0;
+    for (int32_t k = 0; k < n_frags; k++) {
+        int32_t idx = sorted_idx[k];
+        int32_t length = f_len[idx];
+        int32_t space = seg_query(tree, p2, length, seq_length, inf);
+        int32_t b;
+        if (space < seq_length) {
+            b = q_head[space];
+            q_head[space] = bin_next_q[b];
+            if (q_head[space] == -1) {
+                q_tail[space] = -1;
+                seg_update(tree, p2, space, inf);
+            }
+        } else {
+            b = n_bins++;
+            bin_item_head[b] = -1;
+            bin_item_tail[b] = -1;
+            bin_frag_cnt[b] = 0;
+            bin_tok_len[b] = 0;
+        }
+        item_next[idx] = -1;
+        if (bin_item_tail[b] == -1) {
+            bin_item_head[b] = idx;
+            bin_item_tail[b] = idx;
+        } else {
+            item_next[bin_item_tail[b]] = idx;
+            bin_item_tail[b] = idx;
+        }
+        bin_frag_cnt[b]++;
+        bin_tok_len[b] += length;
+
+        int32_t rem = space - length;
+        if (rem > 0) {
+            bin_next_q[b] = -1;
+            if (q_tail[rem] == -1) {
+                q_head[rem] = b;
+                q_tail[rem] = b;
+                seg_update(tree, p2, rem, rem);
+            } else {
+                bin_next_q[q_tail[rem]] = b;
+                q_tail[rem] = b;
+            }
+        }
+    }
+
+    int32_t* order_frags = (int32_t*)malloc((size_t)n_frags * sizeof(int32_t));
+    int32_t* out_fcnt = (int32_t*)malloc((size_t)n_bins * sizeof(int32_t));
+    int32_t* out_tlen = (int32_t*)malloc((size_t)n_bins * sizeof(int32_t));
+    if (!order_frags || !out_fcnt || !out_tlen) return -1;
+
+    int32_t pos = 0;
+    for (int32_t b = 0; b < n_bins; b++) {
+        out_fcnt[b] = bin_frag_cnt[b];
+        out_tlen[b] = bin_tok_len[b];
+        for (int32_t cur = bin_item_head[b]; cur != -1; cur = item_next[cur]) {
+            order_frags[pos++] = cur;
+        }
+    }
+
+    free(sorted_idx);
+    free(tree);
+    free(q_head);
+    free(q_tail);
+    free(bin_next_q);
+    free(bin_item_head);
+    free(bin_item_tail);
+    free(bin_frag_cnt);
+    free(bin_tok_len);
+    free(item_next);
+
+    out->n_bins = n_bins;
+    out->total_tokens = total_toks;
+    out->frag_src_start = f_start;
+    out->frag_len = f_len;
+    out->order_frags = order_frags;
+    out->bin_frag_counts = out_fcnt;
+    out->bin_tok_lens = out_tlen;
+    return 0;
+}
+
+typedef struct {
+    int64_t n_chunks;
+    int64_t total_bins;
+    int64_t total_frags;
+    int64_t total_tokens;
+    int64_t* chunk_bin_offs;
+    int64_t* chunk_frag_offs;
+    int64_t* chunk_tok_offs;
+    ChunkPackResult* chunks;
+} PackPlan;
+
+PackPlan* bfd_plan_create(
+    const int64_t* in_offs,
+    int64_t n_rows,
+    int32_t batch_rows,
+    int32_t seq_length,
+    int32_t split_mode,
+    int n_threads,
+    int64_t* out_meta /* [3]: total_bins, total_frags, total_tokens */
+) {
+    int64_t n_chunks = (n_rows + batch_rows - 1) / batch_rows;
+    PackPlan* plan = (PackPlan*)calloc(1, sizeof(PackPlan));
+    if (!plan) return NULL;
+    plan->n_chunks = n_chunks;
+    plan->chunks = (ChunkPackResult*)calloc((size_t)n_chunks, sizeof(ChunkPackResult));
+    plan->chunk_bin_offs = (int64_t*)malloc((size_t)(n_chunks + 1) * sizeof(int64_t));
+    plan->chunk_frag_offs = (int64_t*)malloc((size_t)(n_chunks + 1) * sizeof(int64_t));
+    plan->chunk_tok_offs = (int64_t*)malloc((size_t)(n_chunks + 1) * sizeof(int64_t));
+    if (!plan->chunks || !plan->chunk_bin_offs || !plan->chunk_frag_offs || !plan->chunk_tok_offs) return NULL;
+
+    int err = 0;
+    #pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads)
+    for (int64_t c = 0; c < n_chunks; c++) {
+        int64_t r0 = c * batch_rows;
+        int64_t r1 = r0 + batch_rows;
+        if (r1 > n_rows) r1 = n_rows;
+        if (pack_one_chunk(in_offs, r0, r1, seq_length, split_mode, &plan->chunks[c]) != 0) {
+            #pragma omp atomic write
+            err = 1;
+        }
+    }
+    if (err) return NULL;
+
+    plan->chunk_bin_offs[0] = 0;
+    plan->chunk_frag_offs[0] = 0;
+    plan->chunk_tok_offs[0] = 0;
+    for (int64_t c = 0; c < n_chunks; c++) {
+        plan->chunk_bin_offs[c + 1] = plan->chunk_bin_offs[c] + plan->chunks[c].n_bins;
+        plan->chunk_frag_offs[c + 1] = plan->chunk_frag_offs[c] + plan->chunks[c].n_frags;
+        plan->chunk_tok_offs[c + 1] = plan->chunk_tok_offs[c] + plan->chunks[c].total_tokens;
+    }
+    plan->total_bins = plan->chunk_bin_offs[n_chunks];
+    plan->total_frags = plan->chunk_frag_offs[n_chunks];
+    plan->total_tokens = plan->chunk_tok_offs[n_chunks];
+    out_meta[0] = plan->total_bins;
+    out_meta[1] = plan->total_frags;
+    out_meta[2] = plan->total_tokens;
+    return plan;
+}
+
+void bfd_plan_materialize_meta(
+    const PackPlan* plan,
+    int64_t* out_tok_offs,      /* [total_bins + 1] */
+    int32_t* out_seqlen_offs,   /* [total_bins + 1] */
+    int32_t* out_seqlen_vals,   /* [total_frags] */
+    int n_threads
+) {
+    out_tok_offs[0] = 0;
+    out_seqlen_offs[0] = 0;
+    int64_t n_chunks = plan->n_chunks;
+    #pragma omp parallel for schedule(static) num_threads(n_threads)
+    for (int64_t c = 0; c < n_chunks; c++) {
+        const ChunkPackResult* ch = &plan->chunks[c];
+        int64_t b0 = plan->chunk_bin_offs[c];
+        int64_t t_acc = plan->chunk_tok_offs[c];
+        int32_t f_acc = (int32_t)plan->chunk_frag_offs[c];
+        for (int32_t b = 0; b < ch->n_bins; b++) {
+            t_acc += ch->bin_tok_lens[b];
+            f_acc += ch->bin_frag_counts[b];
+            out_tok_offs[b0 + b + 1] = t_acc;
+            out_seqlen_offs[b0 + b + 1] = f_acc;
+        }
+        int64_t f0 = plan->chunk_frag_offs[c];
+        for (int32_t i = 0; i < ch->n_frags; i++) {
+            out_seqlen_vals[f0 + i] = ch->frag_len[ch->order_frags[i]];
+        }
+    }
+}
+
+void bfd_plan_gather_column(
+    const PackPlan* plan,
+    const uint8_t* src_vals,
+    uint8_t* dst_vals,
+    int32_t elem_bytes,
+    int n_threads
+) {
+    int64_t n_chunks = plan->n_chunks;
+    #pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads)
+    for (int64_t c = 0; c < n_chunks; c++) {
+        const ChunkPackResult* ch = &plan->chunks[c];
+        int64_t dst_pos = plan->chunk_tok_offs[c];
+        for (int32_t i = 0; i < ch->n_frags; i++) {
+            int32_t fi = ch->order_frags[i];
+            int64_t src_pos = ch->frag_src_start[fi];
+            int32_t len = ch->frag_len[fi];
+            memcpy(
+                dst_vals + dst_pos * (int64_t)elem_bytes,
+                src_vals + src_pos * (int64_t)elem_bytes,
+                (size_t)len * (size_t)elem_bytes
+            );
+            dst_pos += len;
+        }
+    }
+}
+
+void bfd_plan_free(PackPlan* plan) {
+    if (!plan) return;
+    for (int64_t c = 0; c < plan->n_chunks; c++) {
+        free(plan->chunks[c].frag_src_start);
+        free(plan->chunks[c].frag_len);
+        free(plan->chunks[c].order_frags);
+        free(plan->chunks[c].bin_frag_counts);
+        free(plan->chunks[c].bin_tok_lens);
+    }
+    free(plan->chunks);
+    free(plan->chunk_bin_offs);
+    free(plan->chunk_frag_offs);
+    free(plan->chunk_tok_offs);
+    free(plan);
+}
+"""
+
+_c_lib_lock = threading.Lock()
+_c_lib: ctypes.CDLL | None = None
+_c_lib_attempted = False
+
+# Process-local cache of verified gigatoken Tokenizers keyed by weakref/identity so multi-split calls avoid rebuilding.
+_gt_cache: dict[tuple[int, str], tuple[weakref.ref[Any], Any]] = {}
+
+
+def fast_text_tokenize_enabled() -> bool:
+    return os.environ.get("HALO_FAST_TEXT_TOKENIZE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def fast_pack_enabled() -> bool:
+    return os.environ.get("HALO_FAST_PACK", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def fast_parquet_load_enabled() -> bool:
+    return os.environ.get("HALO_FAST_PARQUET_LOAD", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _load_c_lib() -> ctypes.CDLL | None:
+    global _c_lib, _c_lib_attempted
+    if _c_lib_attempted:
+        return _c_lib
+    with _c_lib_lock:
+        if _c_lib_attempted:
+            return _c_lib
+        _c_lib_attempted = True
+        compiler = shutil.which("gcc") or shutil.which("cc")
+        if compiler is None:
+            return None
+        digest = hashlib.sha256(_C_SOURCE.encode()).hexdigest()[:16]
+        cache_dir = Path(tempfile.gettempdir()) / "halo_fast_prep"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        so_path = cache_dir / f"libhalo_fast_prep_{digest}.so"
+        if not so_path.exists():
+            src_path = cache_dir / f"halo_fast_prep_{digest}_{os.getpid()}.c"
+            tmp_so = cache_dir / f"libhalo_fast_prep_{digest}_{os.getpid()}.so"
+            try:
+                src_path.write_text(_C_SOURCE)
+                subprocess.run(
+                    [compiler, "-O3", "-fopenmp", "-shared", "-fPIC", str(src_path), "-o", str(tmp_so)],
+                    check=True,
+                    capture_output=True,
+                )
+                os.replace(tmp_so, so_path)
+            except Exception as exc:
+                logger.debug("Fast C prep helper compilation unavailable (%s); using NumPy fallback.", exc)
+                return None
+            finally:
+                src_path.unlink(missing_ok=True)
+                tmp_so.unlink(missing_ok=True)
+        try:
+            lib = ctypes.CDLL(str(so_path))
+            lib.append_eos_trunc_i32.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int64,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+            lib.append_eos_trunc_i32.restype = ctypes.c_int64
+
+            lib.bfd_plan_create.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int64,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int,
+                ctypes.c_void_p,
+            ]
+            lib.bfd_plan_create.restype = ctypes.c_void_p
+
+            lib.bfd_plan_materialize_meta.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+            lib.bfd_plan_materialize_meta.restype = None
+
+            lib.bfd_plan_gather_column.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_int,
+            ]
+            lib.bfd_plan_gather_column.restype = None
+
+            lib.bfd_plan_free.argtypes = [ctypes.c_void_p]
+            lib.bfd_plan_free.restype = None
+            _c_lib = lib
+        except Exception as exc:
+            logger.debug("Failed to load fast C prep library (%s); using fallback.", exc)
+            _c_lib = None
+        return _c_lib
+
+
+# Eagerly compile/load at import so the compilation does not sit on the hot path if gcc is available.
+_load_c_lib()
+
+
+def fast_load_local_parquet(path: str) -> DatasetDict | None:
+    """Read a single local ``.parquet`` file directly into an Arrow ``InMemoryTable`` DatasetDict."""
+    if not fast_parquet_load_enabled() or not os.path.isfile(path):
+        return None
+    table = pq.read_table(path, use_threads=True)
+    ds = Dataset(InMemoryTable(table))
+    st = os.stat(path)
+    fp = hashlib.md5(f"{os.path.realpath(path)}:{st.st_size}:{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    ds._fingerprint = fp
+    return DatasetDict({"train": ds})
+
+
+def _arrow_string_to_awkward_zero_copy(col: pa.Array):
+    assert ak is not None
+    if col.null_count != 0:
+        raise ValueError("Expected non-null string column")
+    off_buf, val_buf = col.buffers()[1], col.buffers()[2]
+    n = len(col)
+    if pa.types.is_large_string(col.type):
+        offsets64 = np.frombuffer(off_buf, dtype=np.int64, offset=col.offset * 8, count=n + 1)
+    else:
+        offsets32 = np.frombuffer(off_buf, dtype=np.int32, offset=col.offset * 4, count=n + 1)
+        offsets64 = offsets32.astype(np.int64, copy=False)
+    data_u8 = np.frombuffer(val_buf, dtype=np.uint8) if val_buf is not None else np.empty(0, dtype=np.uint8)
+    return ak.Array(
+        ak.contents.ListOffsetArray(
+            ak.index.Index64(offsets64),
+            ak.contents.NumpyArray(data_u8, parameters={"__array__": "char"}),
+            parameters={"__array__": "string"},
+        )
+    )
+
+
+def _resolve_verified_gigatoken(tokenizer: Any, sample_texts: list[str]):
+    """Build or fetch a ``gigatoken.Tokenizer`` and verify bit-exact parity with ``tokenizer`` on probes + sample."""
+    if gigatoken is None or ak is None:
+        return None
+
+    is_proxy = type(tokenizer) is GigatokenTokenizerProxy
+    base_tok = object.__getattribute__(tokenizer, "_wrapped") if is_proxy else tokenizer
+    key = (id(base_tok), str(getattr(base_tok, "name_or_path", "")))
+    cached = _gt_cache.get(key)
+    if cached is not None and cached[0]() is base_tok:
+        gt = cached[1]
+    else:
+        try:
+            gt = gigatoken.Tokenizer(base_tok)
+        except Exception as exc:
+            logger.debug("gigatoken.Tokenizer unavailable for %s: %s", getattr(base_tok, "name_or_path", "?"), exc)
+            return None
+        with contextlib.suppress(TypeError):
+            _gt_cache[key] = (weakref.ref(base_tok), gt)
+
+    # Verify bit-exact match on standard probes + special tokens + actual dataset sample rows.
+    probes: list[str] = list(_PROBE_TEXTS)
+    specials = [tok for tok in getattr(base_tok, "all_special_tokens", ()) if isinstance(tok, str)]
+    if specials:
+        probes.append(" text between ".join(specials[:8]))
+    probes.extend(sample_texts[:16])
+
+    try:
+        expected = base_tok(probes, add_special_tokens=False, truncation=False)["input_ids"]
+        actual_ak = gt.encode_batch(probes, parallel=False)
+        actual = actual_ak.to_list()
+        if len(actual) != len(expected):
+            return None
+        for a, b in zip(actual, expected, strict=True):
+            if a != b:
+                logger.debug("gigatoken parity mismatch on probe; falling back to HF path.")
+                return None
+    except Exception as exc:
+        logger.debug("gigatoken parity probe raised %s; falling back to HF path.", exc)
+        return None
+    return gt
+
+
+def fast_tokenize_text_arrow(
+    dataset: Dataset,
+    tokenizer: Any,
+    *,
+    text_field: str,
+    max_length: int,
+    append_eos: bool,
+    truncate: bool,
+    include_attention_mask: bool,
+    split_name: str,
+    num_threads: int,
+) -> Dataset | None:
+    """Zero-copy Arrow -> gigatoken Rust -> Arrow text-mode tokenization. Returns ``None`` to fall back."""
+    if not fast_text_tokenize_enabled() or len(dataset) < _MIN_FAST_TEXT_ROWS:
+        return None
+    if text_field not in dataset.column_names:
+        return None
+    try:
+        arrow_col = dataset.data.column(text_field)
+    except Exception:
+        return None
+    if not (pa.types.is_string(arrow_col.type) or pa.types.is_large_string(arrow_col.type)):
+        return None
+
+    original_len = len(dataset)
+    combined = arrow_col.combine_chunks()
+    non_empty = pc.and_(pc.is_valid(combined), pc.greater(pc.utf8_length(combined), 0))
+    valid_count = pc.sum(non_empty).as_py() or 0
+    if valid_count == 0:
+        # Let the standard path emit the exact empty-dataset ValueError message.
+        return None
+    if valid_count < original_len:
+        combined = pc.filter(combined, non_empty)
+
+    sample_texts = combined.slice(0, min(16, len(combined))).to_pylist()
+    gt = _resolve_verified_gigatoken(tokenizer, sample_texts)
+    if gt is None:
+        return None
+
+    ak_texts = _arrow_string_to_awkward_zero_copy(combined)
+    ak_ids = gt.encode_batch(ak_texts, parallel=num_threads > 1)
+    raw_offs = np.asarray(ak_ids.layout.offsets.data, dtype=np.int64)
+    raw_vals = np.asarray(ak_ids.layout.content.data, dtype=np.uint32)
+
+    eos_id = getattr(tokenizer, "eos_token_id", None)
+    add_eos = bool(append_eos and eos_id is not None)
+    cap = (max_length - 1 if add_eos else max_length) if truncate else -1
+    if truncate and cap < 0:
+        cap = 0
+
+    n_rows = len(raw_offs) - 1
+    out_offs = np.empty(n_rows + 1, dtype=np.int64)
+    c_lib = _load_c_lib()
+    if c_lib is not None:
+        total_out = int(
+            c_lib.append_eos_trunc_i32(
+                raw_vals.ctypes.data,
+                raw_offs.ctypes.data,
+                n_rows,
+                int(eos_id or 0),
+                1 if add_eos else 0,
+                int(cap),
+                0,
+                out_offs.ctypes.data,
+                max(1, num_threads),
+            )
+        )
+        out_vals = np.empty(total_out, dtype=np.int32)
+        c_lib.append_eos_trunc_i32(
+            raw_vals.ctypes.data,
+            raw_offs.ctypes.data,
+            n_rows,
+            int(eos_id or 0),
+            1 if add_eos else 0,
+            int(cap),
+            out_vals.ctypes.data,
+            out_offs.ctypes.data,
+            max(1, num_threads),
+        )
+    elif not truncate and not add_eos:
+        out_offs = raw_offs
+        out_vals = raw_vals.astype(np.int32, copy=False)
+    elif not truncate and add_eos:
+        out_offs = raw_offs + np.arange(n_rows + 1, dtype=np.int64)
+        total_out = int(out_offs[-1])
+        out_vals = np.empty(total_out, dtype=np.int32)
+        eos_pos = out_offs[1:] - 1
+        mask = np.ones(total_out, dtype=np.bool_)
+        mask[eos_pos] = False
+        out_vals[mask] = raw_vals.astype(np.int32, copy=False)
+        out_vals[eos_pos] = int(eos_id)
+    else:
+        return None
+
+    total_out = int(out_offs[-1])
+    if total_out < (1 << 31):
+        offs_pa = pa.array(out_offs.astype(np.int32, copy=False), type=pa.int32())
+        ids_pa = pa.ListArray.from_arrays(offs_pa, pa.array(out_vals, type=pa.int32()))
+    else:
+        offs_pa = pa.array(out_offs, type=pa.int64())
+        ids_pa = pa.LargeListArray.from_arrays(offs_pa, pa.array(out_vals, type=pa.int32()))
+
+    cols: dict[str, pa.Array] = {"input_ids": ids_pa}
+    if include_attention_mask:
+        ones = np.ones(total_out, dtype=np.int8)
+        if total_out < (1 << 31):
+            cols["attention_mask"] = pa.ListArray.from_arrays(offs_pa, pa.array(ones, type=pa.int8()))
+        else:
+            cols["attention_mask"] = pa.LargeListArray.from_arrays(offs_pa, pa.array(ones, type=pa.int8()))
+
+    report_rejected_rows(original_len, valid_count, f"text tokenization of '{split_name}'")
+    return Dataset(InMemoryTable(pa.table(cols)))
+
+
+def fast_bfd_pack_arrow(
+    documents: Dataset,
+    *,
+    seq_length: int,
+    strategy: str,
+    batch_rows: int,
+    num_threads: int,
+) -> Dataset | None:
+    """OpenMP C exact implementation of TRL's ``_pack_bfd`` across ``batch_rows`` chunks. Returns ``None`` to fall back."""
+    if not fast_pack_enabled() or strategy not in ("bfd", "bfd_split"):
+        return None
+    if len(documents) == 0:
+        return None
+    c_lib = _load_c_lib()
+    if c_lib is None:
+        return None
+
+    table = documents.data.table if hasattr(documents.data, "table") else documents.data
+    table = table.combine_chunks()
+    col_names = list(table.column_names)
+    if not col_names:
+        return None
+
+    # Validate every column is a non-null list/large_list of fixed-width int32/int64/int16/int8/uint32.
+    arrays: list[pa.Array] = []
+    elem_specs: list[tuple[pa.DataType, np.dtype, bool]] = []
+    for name in col_names:
+        arr = table.column(name).chunks[0]
+        if arr.null_count != 0:
+            return None
+        is_large = pa.types.is_large_list(arr.type)
+        if not (is_large or pa.types.is_list(arr.type)):
+            return None
+        val_type = arr.type.value_type
+        if arr.values.null_count != 0:
+            return None
+        if val_type in (pa.int32(), pa.int64(), pa.int16(), pa.int8(), pa.uint32(), pa.uint64()):
+            np_dt = np.dtype(val_type.to_pandas_dtype())
+        else:
+            return None
+        arrays.append(arr)
+        elem_specs.append((val_type, np_dt, is_large))
+
+    # Extract normalized int64 offsets (base 0) of column 0; each column slices its values from its own offsets[0].
+    col0 = arrays[0]
+    n_rows = len(col0)
+    raw_offs0 = col0.offsets.to_numpy(zero_copy_only=False).astype(np.int64, copy=False)
+    in_offs = np.ascontiguousarray(raw_offs0 - raw_offs0[0], dtype=np.int64)
+
+    # Verify all columns have matching per-row lengths (same guard as TRL's _check_if_columns_can_be_packed).
+    if len(arrays) > 1:
+        len0 = np.diff(in_offs)
+        for arr in arrays[1:]:
+            if not np.array_equal(np.diff(arr.offsets.to_numpy(zero_copy_only=False).astype(np.int64, copy=False)), len0):
+                return None
+
+    meta = np.zeros(3, dtype=np.int64)
+    split_mode = 1 if strategy == "bfd_split" else 0
+    plan = c_lib.bfd_plan_create(
+        in_offs.ctypes.data,
+        n_rows,
+        int(batch_rows),
+        int(seq_length),
+        split_mode,
+        max(1, num_threads),
+        meta.ctypes.data,
+    )
+    if not plan:
+        return None
+
+    try:
+        total_bins, total_frags, total_tokens = int(meta[0]), int(meta[1]), int(meta[2])
+        out_tok_offs = np.empty(total_bins + 1, dtype=np.int64)
+        out_seqlen_offs = np.empty(total_bins + 1, dtype=np.int32)
+        out_seqlen_vals = np.empty(total_frags, dtype=np.int32)
+        c_lib.bfd_plan_materialize_meta(
+            plan,
+            out_tok_offs.ctypes.data,
+            out_seqlen_offs.ctypes.data,
+            out_seqlen_vals.ctypes.data,
+            max(1, num_threads),
+        )
+
+        out_cols: list[pa.Array] = []
+        for arr, (val_type, np_dt, is_large) in zip(arrays, elem_specs, strict=True):
+            col_offs = arr.offsets.to_numpy(zero_copy_only=False)
+            v_start = int(col_offs[0])
+            v_end = int(col_offs[-1])
+            sliced_vals = arr.values.slice(v_start, v_end - v_start)
+            src_vals_np = np.ascontiguousarray(sliced_vals.to_numpy(zero_copy_only=False), dtype=np_dt)
+            dst_vals_np = np.empty(total_tokens, dtype=np_dt)
+            if total_tokens > 0:
+                c_lib.bfd_plan_gather_column(
+                    plan,
+                    src_vals_np.ctypes.data,
+                    dst_vals_np.ctypes.data,
+                    int(np_dt.itemsize),
+                    max(1, num_threads),
+                )
+            if is_large or total_tokens >= (1 << 31):
+                pa_col = pa.LargeListArray.from_arrays(
+                    pa.array(out_tok_offs, type=pa.int64()),
+                    pa.array(dst_vals_np, type=val_type),
+                )
+            else:
+                pa_col = pa.ListArray.from_arrays(
+                    pa.array(out_tok_offs.astype(np.int32, copy=False), type=pa.int32()),
+                    pa.array(dst_vals_np, type=val_type),
+                )
+            out_cols.append(pa_col)
+
+        seq_lengths_pa = pa.ListArray.from_arrays(
+            pa.array(out_seqlen_offs, type=pa.int32()),
+            pa.array(out_seqlen_vals, type=pa.int32()),
+        )
+        out_table = pa.Table.from_arrays(out_cols + [seq_lengths_pa], names=col_names + ["seq_lengths"])
+        return Dataset(InMemoryTable(out_table))
+    finally:
+        c_lib.bfd_plan_free(plan)

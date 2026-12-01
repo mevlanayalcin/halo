@@ -9,6 +9,7 @@ from datasets import Dataset, DatasetDict, concatenate_datasets, load_dataset, l
 
 from halo.data.pipeline.coordinated_map import datasets_cache_dir, run_load_rank_first
 from halo.data.pipeline.map_cache_key import stamp_cache_key
+from halo.data.preprocessed.fast_prep_engine import fast_load_local_parquet
 from halo.data.preprocessed.metadata import is_preprocessed_dataset, load_preprocessed_metadata
 from halo.data.preprocessed.shard_index import SHARD_INDEX_FILE
 from halo.data.render_columns import (
@@ -90,6 +91,10 @@ def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
         if is_global_main_process():
             logger.info(f"Loading dataset from local {'file' if builder else 'path'}: {key}")
         try:
+            if builder == "parquet":
+                fast_ds = fast_load_local_parquet(key)
+                if fast_ds is not None:
+                    return fast_ds
             if builder is not None:
                 return load_dataset(builder, data_files=key, keep_in_memory=False)
             return load_from_disk(key, keep_in_memory=False)

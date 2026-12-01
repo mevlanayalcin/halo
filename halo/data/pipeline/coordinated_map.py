@@ -34,12 +34,17 @@ from halo.hardware import available_cpu_count
 from halo.runtime.collectives import broadcast_from_rank0
 from halo.runtime.consensus import store_join_recorded_failure
 from halo.runtime.filesystem import fs_aware_makedirs, is_fs_load_rank
-from halo.runtime.ranks import get_global_rank, get_local_world_size, is_local_main_process
+from halo.runtime.ranks import get_global_rank, get_global_world_size, get_local_world_size, is_local_main_process
 
 logger = logging.getLogger(__name__)
 
 # Where :func:`scratch_dataset_maps` redirects coordinated operations, for its block.
 _scratch_cache_dir: str | None = None
+
+
+def is_scratch_single_rank() -> bool:
+    """True when scratch maps are active in a single-process run (e.g. offline preparation)."""
+    return _scratch_cache_dir is not None and get_global_world_size() <= 1
 
 # The rows TRL's ``pack_dataset`` packs as one unit: its batched map leaves ``batch_size`` at the datasets default.
 _PACK_BATCH_ROWS = inspect.signature(Dataset.map).parameters["batch_size"].default
@@ -444,6 +449,28 @@ def coordinated_pack(
         raise ValueError(f"Invalid packing strategy {strategy!r}: TRL packs with one of {sorted(_TRL_PACKERS)}.")
     operation_name = f"packing the {split} split"
     documents = dataset.remove_columns("attention_mask") if "attention_mask" in dataset.column_names else dataset
+    if is_scratch_single_rank() and strategy in ("bfd", "bfd_split") and len(dataset) > 0:
+        from halo.data.preprocessed.fast_prep_engine import fast_bfd_pack_arrow  # noqa: PLC0415
+
+        fast_packed = run_load_rank_first(
+            lambda: fast_bfd_pack_arrow(
+                documents,
+                seq_length=seq_length,
+                strategy=strategy,
+                batch_rows=_PACK_BATCH_ROWS,
+                num_threads=max(1, num_proc),
+            ),
+            operation_name,
+        )
+        if fast_packed is not None:
+            source_format = documents.format
+            added = [name for name in fast_packed.column_names if name not in documents.column_names]
+            return fast_packed.with_format(
+                source_format["type"],
+                columns=source_format["columns"] + added,
+                output_all_columns=source_format["output_all_columns"],
+                **source_format["format_kwargs"],
+            )
     # Wrapped rows once packed without ``seq_lengths``: a distinct name never serves those.
     cache_strategy = "wrapped_documents" if strategy == "wrapped" else strategy
     cache_file_name = packed_cache_file_name(documents, cache_strategy, seq_length, split)

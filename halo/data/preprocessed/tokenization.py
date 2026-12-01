@@ -22,7 +22,13 @@ from halo.data.completion_spans import (
     resolve_spans_or_warn,
 )
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS, reject_unsupported_media_parts, resolve_json_value
-from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map, resolve_map_num_proc
+from halo.data.pipeline.coordinated_map import (
+    coordinated_filter,
+    coordinated_map,
+    is_scratch_single_rank,
+    resolve_map_num_proc,
+    run_load_rank_first,
+)
 from halo.data.pipeline.rejected_rows import is_valid_example, report_rejected_rows
 from halo.data.pipeline.text_rows import (
     build_chat_batch_processor,
@@ -33,6 +39,7 @@ from halo.data.pipeline.text_rows import (
     text_render_kwargs,
 )
 from halo.data.pipeline.vlm_rows import build_vlm_history
+from halo.data.preprocessed.fast_prep_engine import fast_tokenize_text_arrow
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.turn_markers import resolve_eos_token_ids, tokenize_response_template
 from halo.data.vlm_render import (
@@ -277,6 +284,23 @@ def tokenize_dataset(
         eos_token_ids = resolve_label_eos_token_ids(config, tokenizer)
 
     logger.info(f"Tokenizing {split_name} split ({len(dataset)} examples)...")
+    if config.mode == "text" and is_scratch_single_rank():
+        fast_tok = run_load_rank_first(
+            lambda: fast_tokenize_text_arrow(
+                dataset,
+                tokenizer,
+                text_field=config.text_field,
+                max_length=config.max_length,
+                append_eos=config.append_eos,
+                truncate=not config.pack_sequences,
+                include_attention_mask=include_attention_mask,
+                split_name=split_name,
+                num_threads=resolve_map_num_proc(config.num_proc),
+            ),
+            f"tokenizing {split_name}",
+        )
+        if fast_tok is not None:
+            return fast_tok
     batch_size = resolve_tokenize_batch_size()
     if batch_size > 1:
         original_len = len(dataset)
