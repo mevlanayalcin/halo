@@ -22,7 +22,9 @@ import subprocess
 import tempfile
 import threading
 import weakref
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,7 @@ from datasets import Dataset, DatasetDict
 from datasets.table import InMemoryTable
 
 from halo.data.pipeline.rejected_rows import report_rejected_rows
+from halo.data.vlm_detection import VLM_IMAGE_COLUMNS
 from halo.model_loading.tokenizer_backend import GigatokenTokenizerProxy
 
 try:
@@ -617,28 +620,79 @@ def _load_c_lib() -> ctypes.CDLL | None:
 _load_c_lib()
 
 
-def fast_load_local_parquet(path: str) -> DatasetDict | None:
+_PARQUET_COLUMNS_HINT: ContextVar[tuple[str, ...] | None] = ContextVar("_PARQUET_COLUMNS_HINT", default=None)
+
+
+@contextlib.contextmanager
+def parquet_columns_hint(columns: Sequence[str] | None):
+    """Hint required column names to :func:`fast_load_local_parquet` without changing loader signatures."""
+    val = tuple(dict.fromkeys(c for c in columns if c)) if columns else None
+    token = _PARQUET_COLUMNS_HINT.set(val)
+    try:
+        yield
+    finally:
+        _PARQUET_COLUMNS_HINT.reset(token)
+
+
+def fast_load_local_parquet(path: str, columns: Sequence[str] | None = None) -> DatasetDict | None:
     """Read a single local ``.parquet`` file directly into an Arrow ``InMemoryTable`` DatasetDict using parallel
-    row-group reads over memory-mapped I/O and an explicit metadata fingerprint (skipping full-table hashing)."""
+    row-group reads over memory-mapped I/O, optional column pruning, and an explicit metadata fingerprint."""
     if not fast_parquet_load_enabled() or not os.path.isfile(path):
         return None
     pf = pq.ParquetFile(path, memory_map=True)
+    effective_cols = columns if columns is not None else _PARQUET_COLUMNS_HINT.get()
+    read_cols: list[str] | None = None
+    if effective_cols:
+        avail = set(pf.schema_arrow.names)
+        req = list(dict.fromkeys(c for c in effective_cols if c))
+        # Preserve any image columns present in the schema so _reject_unconsumed_image_columns still fires.
+        unconsumed_img = avail.intersection(VLM_IMAGE_COLUMNS) - set(req)
+        if req and all(c in avail for c in req) and not unconsumed_img:
+            read_cols = req
     n_rg = pf.metadata.num_row_groups
-    workers = min(n_rg, max(1, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)))
+    workers = min(
+        n_rg, max(1, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1))
+    )
     if n_rg > 1 and workers > 1:
-        # PyArrow parallelizes across columns, not row groups; read row groups concurrently across workers.
+        # PyArrow parallelizes across columns, not row groups; reuse one memory-mapped ParquetFile per worker thread.
+        tls = threading.local()
+
         def _read_group(rg_idx: int) -> pa.Table:
-            return pq.ParquetFile(path, memory_map=True).read_row_group(rg_idx, use_threads=False)
+            local_pf = getattr(tls, "pf", None)
+            if local_pf is None:
+                local_pf = pq.ParquetFile(path, memory_map=True)
+                tls.pf = local_pf
+            return local_pf.read_row_group(rg_idx, columns=read_cols, use_threads=False)
 
         with ThreadPoolExecutor(max_workers=workers) as pool:
             tables = list(pool.map(_read_group, range(n_rg)))
         table = pa.concat_tables(tables)
     else:
-        table = pf.read(use_threads=True)
+        table = pf.read(columns=read_cols, use_threads=True)
     st = os.stat(path)
-    fp = hashlib.md5(f"{os.path.realpath(path)}:{st.st_size}:{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    col_tag = ",".join(read_cols) if read_cols is not None else "*"
+    fp = hashlib.md5(f"{os.path.realpath(path)}:{st.st_size}:{st.st_mtime_ns}:{col_tag}".encode()).hexdigest()[:16]
     ds = Dataset(InMemoryTable(table), fingerprint=fp)
     return DatasetDict({"train": ds})
+
+
+def prewarm_gigatoken_for_tokenizer(tokenizer: Any) -> None:
+    """Build and cache the ``gigatoken.Tokenizer`` for ``tokenizer`` (called concurrently with dataset I/O inside
+    ``run_dataset_preparation``; parity verification still runs inside ``tokenize_dataset``)."""
+    if gigatoken is None or ak is None or not fast_text_tokenize_enabled():
+        return
+    is_proxy = type(tokenizer) is GigatokenTokenizerProxy
+    base_tok = object.__getattribute__(tokenizer, "_wrapped") if is_proxy else tokenizer
+    key = (id(base_tok), str(getattr(base_tok, "name_or_path", "")))
+    cached = _gt_cache.get(key)
+    if cached is not None and cached[0]() is base_tok:
+        return
+    try:
+        gt = gigatoken.Tokenizer(base_tok)
+    except Exception:
+        return
+    with contextlib.suppress(TypeError):
+        _gt_cache[key] = (weakref.ref(base_tok), gt)
 
 
 def _arrow_string_to_awkward_zero_copy(col: pa.Array):

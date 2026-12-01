@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from accelerate import PartialState
@@ -20,6 +21,7 @@ from halo.checkpoint.atomic import DISPLACED_SUFFIX, clear_staging_path
 from halo.data.collators.collator_rules import reject_unpackable_family
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS
 from halo.data.pipeline.coordinated_map import dataset_num_proc_override, ensure_cache_dir, scratch_dataset_maps
+from halo.data.preprocessed.fast_prep_engine import parquet_columns_hint, prewarm_gigatoken_for_tokenizer
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.preprocessed.preparation import preprocess_dataset
 from halo.data.render_columns import reject_missing_render_column
@@ -105,6 +107,17 @@ def load_vlm_processor(config: PreprocessingConfig):
     logger.info(f"Tokenizer vocab size: {len(tokenizer)}")
 
     return processor
+
+
+def _declared_input_columns(config: PreprocessingConfig) -> list[str] | None:
+    """Columns this preparation reads, so a local Parquet source can skip decompressing unused columns."""
+    rendered = config.text_field if config.mode == "text" else config.conversation_field
+    cols = [
+        c
+        for c in dict.fromkeys((rendered, *(getattr(config, k, None) for k in (*TEMPLATE_COLUMN_KNOBS, "images_field"))))
+        if c
+    ]
+    return cols or None
 
 
 def load_input_dataset(args: PrepareDatasetArguments) -> DatasetDict:
@@ -344,8 +357,27 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
             staged = stage_local_output(destination, args.overwrite)
         else:
             staged = stage_remote_output(output_type, output_key, scratch, args)
-        tokenizer_or_processor = load_vlm_processor(config) if config.is_vlm else load_tokenizer(config)
-        dataset = load_input_dataset(args)
+        needed_cols = _declared_input_columns(config)
+        if config.is_vlm:
+            tokenizer_or_processor = load_vlm_processor(config)
+            with parquet_columns_hint(needed_cols):
+                dataset = load_input_dataset(args)
+        else:
+            def _load_and_warm_tok():
+                tok = load_tokenizer(config)
+                if config.mode == "text":
+                    prewarm_gigatoken_for_tokenizer(tok)
+                return tok
+
+            def _load_ds():
+                with parquet_columns_hint(needed_cols):
+                    return load_input_dataset(args)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                tok_fut = pool.submit(_load_and_warm_tok)
+                ds_fut = pool.submit(_load_ds)
+                tokenizer_or_processor = tok_fut.result()
+                dataset = ds_fut.result()
         require_declared_columns(dataset, config, args.input)
         try:
             bake(dataset, tokenizer_or_processor, config, staged, scratch)
