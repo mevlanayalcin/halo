@@ -51,7 +51,7 @@ def load_model_and_tokenizer(model_id: str, adapter_path: str | None):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
+    tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=False)
     tok.padding_side = "left"
     if tok.pad_token_id is None:
         tok.pad_token = tok.eos_token
@@ -59,7 +59,7 @@ def load_model_and_tokenizer(model_id: str, adapter_path: str | None):
         model_id,
         torch_dtype=torch.bfloat16,
         device_map="auto",
-        trust_remote_code=True,
+        trust_remote_code=False,
     )
     if adapter_path:
         from peft import PeftModel

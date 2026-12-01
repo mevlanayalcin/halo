@@ -2,7 +2,7 @@
 # Adapts Attention + Mamba2 (in_proj/out_proj) + MLP (up_proj/down_proj); excludes conv1d per nemotron-h.md.
 model_name_or_path: nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
 model_revision: dfaf35de3e30f1867dd8dbc38a7fc9fb52d3914f
-trust_remote_code: true
+trust_remote_code: false
 moe_balancing: none
 
 use_peft: true
