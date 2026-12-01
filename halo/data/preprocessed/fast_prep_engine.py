@@ -22,6 +22,7 @@ import subprocess
 import tempfile
 import threading
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,48 @@ _C_SOURCE = r"""
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+
+
+void concat_string_chunks(
+    const uint64_t* src_data_ptrs,
+    const uint64_t* src_off_ptrs,
+    const int64_t* chunk_rows,
+    const int64_t* chunk_row_offsets,
+    const int64_t* chunk_byte_offsets,
+    const int64_t* chunk_base_bytes,
+    const int32_t* chunk_is_large,
+    int64_t n_chunks,
+    int64_t* out_offs,
+    uint8_t* out_data,
+    int n_threads
+) {
+    out_offs[0] = 0;
+    #pragma omp parallel for schedule(dynamic, 1) num_threads(n_threads)
+    for (int64_t c = 0; c < n_chunks; c++) {
+        int64_t r0 = chunk_row_offsets[c];
+        int64_t nr = chunk_rows[c];
+        int64_t b0 = chunk_byte_offsets[c];
+        int64_t base_b = chunk_base_bytes[c];
+        const uint8_t* sdata = (const uint8_t*)(uintptr_t)src_data_ptrs[c];
+        int64_t chunk_nbytes = 0;
+        if (chunk_is_large[c]) {
+            const int64_t* so = (const int64_t*)(uintptr_t)src_off_ptrs[c];
+            chunk_nbytes = so[nr] - so[0];
+            for (int64_t i = 0; i < nr; i++) {
+                out_offs[r0 + i + 1] = b0 + (so[i + 1] - base_b);
+            }
+        } else {
+            const int32_t* so = (const int32_t*)(uintptr_t)src_off_ptrs[c];
+            chunk_nbytes = (int64_t)so[nr] - (int64_t)so[0];
+            for (int64_t i = 0; i < nr; i++) {
+                out_offs[r0 + i + 1] = b0 + ((int64_t)so[i + 1] - base_b);
+            }
+        }
+        if (chunk_nbytes > 0) {
+            memcpy(out_data + b0, sdata + base_b, (size_t)chunk_nbytes);
+        }
+    }
+}
 
 int64_t append_eos_trunc_i32(
     const uint32_t* in_vals,
@@ -548,6 +591,21 @@ def _load_c_lib() -> ctypes.CDLL | None:
 
             lib.bfd_plan_free.argtypes = [ctypes.c_void_p]
             lib.bfd_plan_free.restype = None
+
+            lib.concat_string_chunks.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int64,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+            lib.concat_string_chunks.restype = None
             _c_lib = lib
         except Exception as exc:
             logger.debug("Failed to load fast C prep library (%s); using fallback.", exc)
@@ -560,14 +618,26 @@ _load_c_lib()
 
 
 def fast_load_local_parquet(path: str) -> DatasetDict | None:
-    """Read a single local ``.parquet`` file directly into an Arrow ``InMemoryTable`` DatasetDict."""
+    """Read a single local ``.parquet`` file directly into an Arrow ``InMemoryTable`` DatasetDict using parallel
+    row-group reads over memory-mapped I/O and an explicit metadata fingerprint (skipping full-table hashing)."""
     if not fast_parquet_load_enabled() or not os.path.isfile(path):
         return None
-    table = pq.read_table(path, use_threads=True)
-    ds = Dataset(InMemoryTable(table))
+    pf = pq.ParquetFile(path, memory_map=True)
+    n_rg = pf.metadata.num_row_groups
+    workers = min(n_rg, max(1, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)))
+    if n_rg > 1 and workers > 1:
+        # PyArrow parallelizes across columns, not row groups; read row groups concurrently across workers.
+        def _read_group(rg_idx: int) -> pa.Table:
+            return pq.ParquetFile(path, memory_map=True).read_row_group(rg_idx, use_threads=False)
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            tables = list(pool.map(_read_group, range(n_rg)))
+        table = pa.concat_tables(tables)
+    else:
+        table = pf.read(use_threads=True)
     st = os.stat(path)
     fp = hashlib.md5(f"{os.path.realpath(path)}:{st.st_size}:{st.st_mtime_ns}".encode()).hexdigest()[:16]
-    ds._fingerprint = fp
+    ds = Dataset(InMemoryTable(table), fingerprint=fp)
     return DatasetDict({"train": ds})
 
 
@@ -660,21 +730,111 @@ def fast_tokenize_text_arrow(
         return None
 
     original_len = len(dataset)
-    combined = arrow_col.combine_chunks()
-    non_empty = pc.and_(pc.is_valid(combined), pc.greater(pc.utf8_length(combined), 0))
-    valid_count = pc.sum(non_empty).as_py() or 0
-    if valid_count == 0:
-        # Let the standard path emit the exact empty-dataset ValueError message.
-        return None
-    if valid_count < original_len:
-        combined = pc.filter(combined, non_empty)
+    # Fast byte-length emptiness check (no UTF-8 codepoint scan!) + parallel OpenMP chunk concat when multi-chunk.
+    chunks = arrow_col.chunks
+    filtered_chunks: list[pa.Array] = []
+    valid_count = 0
+    for ch in chunks:
+        if len(ch) == 0:
+            continue
+        has_null = ch.null_count > 0
+        # Check empty strings via raw offset deltas (0.2ms for 100k rows vs ~150ms for pc.utf8_length!).
+        off_buf = ch.buffers()[1]
+        is_large = pa.types.is_large_string(ch.type)
+        offs = (
+            np.frombuffer(off_buf, dtype=np.int64, offset=ch.offset * 8, count=len(ch) + 1)
+            if is_large
+            else np.frombuffer(off_buf, dtype=np.int32, offset=ch.offset * 4, count=len(ch) + 1)
+        )
+        all_non_empty = bool(np.all(offs[1:] > offs[:-1]))
+        if not has_null and all_non_empty:
+            filtered_chunks.append(ch)
+            valid_count += len(ch)
+        else:
+            mask = pc.and_(pc.is_valid(ch), pc.greater(pc.binary_length(ch), 0))
+            kept = pc.filter(ch, mask)
+            if len(kept) > 0:
+                filtered_chunks.append(kept)
+                valid_count += len(kept)
 
-    sample_texts = combined.slice(0, min(16, len(combined))).to_pylist()
+    if valid_count == 0:
+        return None
+
+    sample_texts: list[str] = []
+    for ch in filtered_chunks:
+        need = 16 - len(sample_texts)
+        if need <= 0:
+            break
+        sample_texts.extend(ch.slice(0, min(need, len(ch))).to_pylist())
+
     gt = _resolve_verified_gigatoken(tokenizer, sample_texts)
     if gt is None:
         return None
 
-    ak_texts = _arrow_string_to_awkward_zero_copy(combined)
+    c_lib = _load_c_lib()
+    if len(filtered_chunks) == 1:
+        ak_texts = _arrow_string_to_awkward_zero_copy(filtered_chunks[0])
+    elif c_lib is not None:
+        # Parallel OpenMP concatenation of multi-chunk string buffers directly into one Awkward string array.
+        n_ch = len(filtered_chunks)
+        src_data_ptrs = np.empty(n_ch, dtype=np.uint64)
+        src_off_ptrs = np.empty(n_ch, dtype=np.uint64)
+        ch_rows = np.empty(n_ch, dtype=np.int64)
+        ch_row_offs = np.empty(n_ch, dtype=np.int64)
+        ch_byte_offs = np.empty(n_ch, dtype=np.int64)
+        ch_base_bytes = np.empty(n_ch, dtype=np.int64)
+        ch_is_large = np.empty(n_ch, dtype=np.int32)
+        keep_alive: list[Any] = []
+        row_acc = 0
+        byte_acc = 0
+        for idx, ch in enumerate(filtered_chunks):
+            is_large = pa.types.is_large_string(ch.type)
+            off_buf, val_buf = ch.buffers()[1], ch.buffers()[2]
+            nr = len(ch)
+            offs_np = (
+                np.frombuffer(off_buf, dtype=np.int64, offset=ch.offset * 8, count=nr + 1)
+                if is_large
+                else np.frombuffer(off_buf, dtype=np.int32, offset=ch.offset * 4, count=nr + 1)
+            )
+            data_np = np.frombuffer(val_buf, dtype=np.uint8) if val_buf is not None else np.empty(0, dtype=np.uint8)
+            keep_alive.append((offs_np, data_np))
+            b_start = int(offs_np[0])
+            b_len = int(offs_np[nr]) - b_start
+            src_data_ptrs[idx] = data_np.ctypes.data
+            src_off_ptrs[idx] = offs_np.ctypes.data
+            ch_rows[idx] = nr
+            ch_row_offs[idx] = row_acc
+            ch_byte_offs[idx] = byte_acc
+            ch_base_bytes[idx] = b_start
+            ch_is_large[idx] = 1 if is_large else 0
+            row_acc += nr
+            byte_acc += b_len
+        out_str_offs = np.empty(row_acc + 1, dtype=np.int64)
+        out_str_data = np.empty(byte_acc, dtype=np.uint8)
+        c_lib.concat_string_chunks(
+            src_data_ptrs.ctypes.data,
+            src_off_ptrs.ctypes.data,
+            ch_rows.ctypes.data,
+            ch_row_offs.ctypes.data,
+            ch_byte_offs.ctypes.data,
+            ch_base_bytes.ctypes.data,
+            ch_is_large.ctypes.data,
+            n_ch,
+            out_str_offs.ctypes.data,
+            out_str_data.ctypes.data,
+            max(1, num_threads),
+        )
+        assert ak is not None
+        ak_texts = ak.Array(
+            ak.contents.ListOffsetArray(
+                ak.index.Index64(out_str_offs),
+                ak.contents.NumpyArray(out_str_data, parameters={"__array__": "char"}),
+                parameters={"__array__": "string"},
+            )
+        )
+    else:
+        combined = pa.concat_arrays(filtered_chunks)
+        ak_texts = _arrow_string_to_awkward_zero_copy(combined)
     ak_ids = gt.encode_batch(ak_texts, parallel=num_threads > 1)
     raw_offs = np.asarray(ak_ids.layout.offsets.data, dtype=np.int64)
     raw_vals = np.asarray(ak_ids.layout.content.data, dtype=np.uint32)
@@ -746,7 +906,10 @@ def fast_tokenize_text_arrow(
             cols["attention_mask"] = pa.LargeListArray.from_arrays(offs_pa, pa.array(ones, type=pa.int8()))
 
     report_rejected_rows(original_len, valid_count, f"text tokenization of '{split_name}'")
-    return Dataset(InMemoryTable(pa.table(cols)))
+    fp = hashlib.md5(
+        f"fast_tok:{getattr(dataset, '_fingerprint', '')}:{getattr(tokenizer, 'name_or_path', '')}:{text_field}:{max_length}:{append_eos}:{truncate}:{include_attention_mask}:{valid_count}:{total_out}".encode()
+    ).hexdigest()[:16]
+    return Dataset(InMemoryTable(pa.table(cols)), fingerprint=fp)
 
 
 def fast_bfd_pack_arrow(
@@ -838,7 +1001,9 @@ def fast_bfd_pack_arrow(
             v_start = int(col_offs[0])
             v_end = int(col_offs[-1])
             sliced_vals = arr.values.slice(v_start, v_end - v_start)
-            src_vals_np = np.ascontiguousarray(sliced_vals.to_numpy(zero_copy_only=False), dtype=np_dt)
+            src_vals_np = sliced_vals.to_numpy(zero_copy_only=False)
+            if src_vals_np.dtype != np_dt or not src_vals_np.flags.c_contiguous:
+                src_vals_np = np.ascontiguousarray(src_vals_np, dtype=np_dt)
             dst_vals_np = np.empty(total_tokens, dtype=np_dt)
             if total_tokens > 0:
                 c_lib.bfd_plan_gather_column(
@@ -865,6 +1030,9 @@ def fast_bfd_pack_arrow(
             pa.array(out_seqlen_vals, type=pa.int32()),
         )
         out_table = pa.Table.from_arrays(out_cols + [seq_lengths_pa], names=col_names + ["seq_lengths"])
-        return Dataset(InMemoryTable(out_table))
+        fp = hashlib.md5(
+            f"fast_bfd:{getattr(documents, '_fingerprint', '')}:{strategy}:{seq_length}:{batch_rows}:{total_bins}:{total_tokens}".encode()
+        ).hexdigest()[:16]
+        return Dataset(InMemoryTable(out_table), fingerprint=fp)
     finally:
         c_lib.bfd_plan_free(plan)
