@@ -1,0 +1,28 @@
+{
+  "train_rows": 2000,
+  "train_unique_prompts": 33,
+  "eval_rows": 22,
+  "eval_unique_prompts": 22,
+  "train_eval_sha256_overlap": 0,
+  "train_families": {
+    "recursive_descent_expr_eval": 250,
+    "nfa_thompson_regex_matcher": 250,
+    "hindley_milner_unifier": 250,
+    "ssa_constant_folding_dce": 250,
+    "stack_bytecode_vm": 250,
+    "liveness_register_allocator": 250,
+    "utf8_decoder_state_machine": 250,
+    "json_schema_validator": 250
+  },
+  "eval_families": {
+    "recursive_descent_expr_eval": 2,
+    "nfa_thompson_regex_matcher": 2,
+    "hindley_milner_unifier": 2,
+    "ssa_constant_folding_dce": 2,
+    "stack_bytecode_vm": 4,
+    "liveness_register_allocator": 6,
+    "utf8_decoder_state_machine": 2,
+    "json_schema_validator": 2
+  },
+  "all_verified": true
+}
