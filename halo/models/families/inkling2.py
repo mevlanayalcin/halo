@@ -13,10 +13,14 @@ import torch.nn.functional as F
 import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
 
+from halo.env import env_flag
 from halo.kernels.block_attention_residual import fused_block_attention_residual
 from halo.kernels.dynamic_short_conv import fused_dynamic_short_conv
+from halo.kernels.logprobs import LABEL_IGNORE_INDEX
+from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
 from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.head_transform import resolve_head_transform_spec
 from halo.models.introspection.param_roles import FP32_INTERLAYER_RESIDUAL_ATTR
 from halo.models.segment_markers import positions_restart
 from halo.models.upstream.upstream_guard import takes_legacy_cache_names, verify_upstream_parameters
@@ -340,6 +344,130 @@ def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> Non
         patch_layer_forward(layer, _decoder_layer_forward(layer.forward))
 
 
+
+
+def inkling2_fused_head_loss_enabled() -> bool:
+    """Whether Inkling 2 / Inkling-2-Mini training forwards use Liger's chunked fused linear cross-entropy with
+    softcap and unpadded-vocab row slicing instead of materializing full fp32 ``[B, S, V]`` logits."""
+    return env_flag("HALO_INKLING2_FUSED_HEAD_LOSS", True)
+
+
+def _can_use_fused_inkling2_head(
+    model: nn.Module,
+    labels: torch.Tensor | None,
+    shift_labels: torch.Tensor | None,
+    logits_to_keep: int | torch.Tensor,
+) -> bool:
+    if not (inkling2_fused_head_loss_enabled() and model.training):
+        return False
+    if labels is None and shift_labels is None:
+        return False
+    if not (isinstance(logits_to_keep, int) and logits_to_keep == 0):
+        return False
+    head = getattr(model, "lm_head", None)
+    if not isinstance(head, nn.Linear) or type(head).forward is not nn.Linear.forward:
+        return False
+    return not any(getattr(m, "base_layer", None) is head for m in model.modules())
+
+
+def _build_fused_inkling2_causal_forward(original_forward, output_cls):
+    @functools.wraps(original_forward)
+    def forward(
+        self,
+        input_ids=None,
+        pixel_values=None,
+        image_grid_thw=None,
+        attention_mask=None,
+        position_ids=None,
+        cache=None,
+        inputs_embeds=None,
+        labels=None,
+        use_cache=None,
+        logits_to_keep=0,
+        mm_encoder_outputs=None,
+        **kwargs,
+    ):
+        shift_labels = kwargs.get("shift_labels")
+        if not _can_use_fused_inkling2_head(self, labels, shift_labels, logits_to_keep):
+            return original_forward(
+                self,
+                input_ids=input_ids,
+                pixel_values=pixel_values,
+                image_grid_thw=image_grid_thw,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                cache=cache,
+                inputs_embeds=inputs_embeds,
+                labels=labels,
+                use_cache=use_cache,
+                logits_to_keep=logits_to_keep,
+                mm_encoder_outputs=mm_encoder_outputs,
+                **kwargs,
+            )
+
+        num_items_in_batch = kwargs.pop("num_items_in_batch", None)
+        return_token_accuracy = kwargs.pop("return_token_accuracy", False)
+        kwargs.pop("shift_labels", None)
+
+        outputs = self.model(
+            input_ids=input_ids,
+            pixel_values=pixel_values,
+            image_grid_thw=image_grid_thw,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            cache=cache,
+            inputs_embeds=inputs_embeds,
+            use_cache=use_cache,
+            mm_encoder_outputs=mm_encoder_outputs,
+            **kwargs,
+        )
+
+        hidden_states = outputs.last_hidden_state
+        if shift_labels is None:
+            flat_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
+            flat_targets = labels[:, 1:].reshape(-1)
+        else:
+            flat_hidden = hidden_states.reshape(-1, hidden_states.shape[-1])
+            flat_targets = shift_labels.reshape(-1)
+
+        transform = resolve_head_transform_spec(type(self)).transform(self.config)
+        frozen_head = not self.lm_head.weight.requires_grad and (
+            self.lm_head.bias is None or not self.lm_head.bias.requires_grad
+        )
+        loss_sum, predicted_tokens = fused_head_ce_sum(
+            self.lm_head,
+            transform,
+            flat_hidden,
+            flat_targets,
+            frozen_head=frozen_head,
+        )
+        if num_items_in_batch is not None:
+            denom = num_items_in_batch.to(loss_sum.device) if isinstance(num_items_in_batch, torch.Tensor) else num_items_in_batch
+            loss = loss_sum / denom
+        else:
+            valid = (flat_targets != LABEL_IGNORE_INDEX).sum().clamp(min=1)
+            loss = loss_sum / valid
+
+        out = output_cls(
+            loss=loss,
+            logits=None,
+            cache=outputs.cache,
+            hidden_states=outputs.hidden_states,
+            attentions=outputs.attentions,
+            image_outputs=outputs.image_outputs,
+            video_outputs=outputs.video_outputs,
+            router_logits=outputs.router_logits,
+        )
+        if return_token_accuracy:
+            valid_mask = flat_targets != LABEL_IGNORE_INDEX
+            valid_count = valid_mask.sum().clamp(min=1)
+            out.token_accuracy = ((predicted_tokens == flat_targets) & valid_mask).sum().float() / valid_count
+        return out
+
+    forward._halo_inkling2_fused_head = True
+    return forward
+
+
 def apply_inkling2_patches() -> None:
     """Inkling 2's and Inkling-2-Mini's modules, each patched once."""
     _patch_module(inkling2_modeling, "Inkling2", ("SlidingDecoderLayer", "FullDecoderLayer"))
@@ -364,3 +492,12 @@ def apply_inkling2_patches() -> None:
     # FSDP2 wrap's forward-input cast would round them to the run dtype at every looped layer, so it is left off.
     for name in ("SlidingLoopDecoderLayer", "FullLoopDecoderLayer"):
         setattr(getattr(inkling2_loop_modeling, f"Inkling2Loop{name}"), FP32_INTERLAYER_RESIDUAL_ATTR, True)
+    for mod, cls_name, out_name in (
+        (inkling2_modeling, "Inkling2ForConditionalGeneration", "Inkling2CausalLMOutputWithPast"),
+        (inkling2_loop_modeling, "Inkling2LoopForConditionalGeneration", "Inkling2LoopCausalLMOutputWithPast"),
+    ):
+        cls = getattr(mod, cls_name, None)
+        out_cls = getattr(mod, out_name, None)
+        if cls is not None and out_cls is not None and not getattr(cls.forward, "_halo_inkling2_fused_head", False):
+            cls.forward = _build_fused_inkling2_causal_forward(cls.forward, out_cls)
+
