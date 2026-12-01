@@ -47,6 +47,17 @@ def run_sandbox(code: str, test_code: str, timeout_s: float = 8.0) -> tuple[bool
         tmp.unlink(missing_ok=True)
 
 
+
+def _resolve_peft_adapter(adapter_path: str) -> str:
+    p = Path(adapter_path)
+    if (p / "adapter_config.json").is_file():
+        return str(p)
+    cands = sorted(p.glob("checkpoint-*/adapter_config.json"), key=lambda x: int(x.parent.name.split("-")[-1]) if x.parent.name.split("-")[-1].isdigit() else 0)
+    if cands:
+        return str(cands[-1].parent)
+    return adapter_path
+
+
 def load_model_and_tokenizer(model_id: str, adapter_path: str | None):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -64,7 +75,7 @@ def load_model_and_tokenizer(model_id: str, adapter_path: str | None):
     if adapter_path:
         from peft import PeftModel
 
-        model = PeftModel.from_pretrained(model, adapter_path)
+        model = PeftModel.from_pretrained(model, _resolve_peft_adapter(adapter_path))
         model = model.merge_and_unload()
     model.eval()
     return model, tok
