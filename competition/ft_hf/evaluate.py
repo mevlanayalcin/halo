@@ -15,8 +15,6 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
 
 _CODE_BLOCK_RE = re.compile(r"```(?:python)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 
@@ -69,6 +67,8 @@ def run_sandbox_test(code: str, entry_point: str, test_code: str, timeout_s: flo
 
 
 def load_model_and_tokenizer(model_id: str, adapter_path: str | None):
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
     tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=False)
     tok.padding_side = "left"
     if tok.pad_token_id is None:
@@ -131,6 +131,8 @@ def generate_completions(
 
 
 def main() -> None:
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--adapter", default=None)

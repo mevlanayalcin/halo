@@ -5,18 +5,55 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evaluate import extract_python_code, run_sandbox_test
-from tasks import SYSTEM_PROMPT
+from tasks import SYSTEM_PROMPT, generate_split
 
 
-def load_tasks(path: Path, limit: int | None = None, seed: int = 42) -> list[dict[str, Any]]:
-    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-    if limit is not None and limit < len(rows):
-        rows = random.Random(seed).sample(rows, limit)
-    return rows
+def load_eval_hashes(eval_path: Path) -> set[str]:
+    if not eval_path.exists():
+        return set()
+    return {json.loads(l)["prompt_sha256"] for l in eval_path.read_text().splitlines() if l.strip()}
+
+
+def build_disjoint_rlvr_tasks(eval_path: Path, limit: int, seed: int) -> list[dict[str, Any]]:
+    eval_hashes = load_eval_hashes(eval_path)
+    per_fam = max(4, (limit + 7) // 8 + 4)
+    raw = generate_split("train", per_fam, base_seed=seed)
+    tasks: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for t in raw:
+        h = t.prompt_sha256()
+        if h in eval_hashes or h in seen:
+            continue
+        seen.add(h)
+        tasks.append(
+            {
+                "task_id": f"rlvr_{t.task_id}",
+                "family": t.family,
+                "entry_point": t.entry_point,
+                "prompt_sha256": h,
+                "prompt": t.prompt,
+                "reference_solution": t.reference_solution,
+                "test_code": t.test_code,
+            }
+        )
+    assert not (seen & eval_hashes), "Contamination detected between RLVR tasks and eval.jsonl!"
+    random.Random(seed).shuffle(tasks)
+    return tasks[:limit]
+
+
+def load_tasks(path: Path | None, eval_path: Path, limit: int, seed: int) -> list[dict[str, Any]]:
+    if path is not None and path.exists():
+        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        if limit < len(rows):
+            rows = random.Random(seed).sample(rows, limit)
+        return rows
+    return build_disjoint_rlvr_tasks(eval_path, limit=limit, seed=seed)
 
 
 def build_offline_grpo_rows(
@@ -64,45 +101,26 @@ def build_offline_grpo_rows(
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", required=True)
+    ap.add_argument("--model", default="dummy")
     ap.add_argument("--adapter", default=None)
-    ap.add_argument("--tasks-data", default="competition/ft_hf/data/train_tasks.jsonl")
+    ap.add_argument("--tasks-data", default=None)
+    ap.add_argument("--eval-data", default="competition/ft_hf/data/eval.jsonl")
     ap.add_argument("--out", default="competition/ft_hf/data/rlvr_rollouts.jsonl")
     ap.add_argument("--num-generations", type=int, default=6)
-    ap.add_argument("--limit", type=int, default=200)
+    ap.add_argument("--limit", type=int, default=160)
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--max-new-tokens", type=int, default=1024)
     ap.add_argument("--temperature", type=float, default=0.7)
-    ap.add_argument("--seed", type=int, default=101)
+    ap.add_argument("--seed", type=int, default=55555)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
 
+    eval_p = Path(args.eval_data)
     if args.self_test:
-        import tasks as task_mod
-        gen_fn = getattr(task_mod, "build_all_tasks", None) or getattr(task_mod, "generate_tasks", None)
-        sample = gen_fn(seed=42)[:4] if gen_fn else []
-        rows = [
-            {
-                "task_id": t.task_id if hasattr(t, "task_id") else t["task_id"],
-                "family": t.family if hasattr(t, "family") else t["family"],
-                "prompt": t.prompt if hasattr(t, "prompt") else t["prompt"],
-                "entry_point": t.entry_point if hasattr(t, "entry_point") else t["entry_point"],
-                "test_code": t.test_code if hasattr(t, "test_code") else t["test_code"],
-                "ref": t.reference_code if hasattr(t, "reference_code") else t.get("reference_code", ""),
-            }
-            for t in sample
-        ]
-        if not rows:
-            # fallback: verify schema on eval rows with synthetic failing vs syntax-valid code
-            eval_rows = load_tasks(Path("competition/ft_hf/data/eval.jsonl"), limit=4, seed=42)
-            grouped = [["```python\ndef noop(): pass\n```", "```python\ndef broken(:\n```"] for _ in eval_rows]
-            out_rows, stats = build_offline_grpo_rows(eval_rows, grouped)
-            assert stats["kept_groups"] == 4, stats
-            print("FT_HF_RLVR_SELF_TEST_OK:", stats)
-            return
-        grouped = [[f"```python\n{r['ref']}\n```", "```python\ndef broken(:\n```"] for r in rows]
-        out_rows, stats = build_offline_grpo_rows(rows, grouped)
-        assert stats["kept_groups"] == len(rows) and stats["rollout_pass_rate"] == 50.0, stats
+        tasks = build_disjoint_rlvr_tasks(eval_p, limit=6, seed=args.seed)
+        grouped = [[f"```python\n{r['reference_solution']}\n```", "```python\ndef broken(:\n```"] for r in tasks]
+        out_rows, stats = build_offline_grpo_rows(tasks, grouped)
+        assert stats["kept_groups"] == len(tasks) and stats["rollout_pass_rate"] == 50.0, stats
         print("FT_HF_RLVR_SELF_TEST_OK:", stats)
         return
 
@@ -110,17 +128,18 @@ def main() -> None:
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    tok = AutoTokenizer.from_pretrained(args.model)
+    torch.manual_seed(args.seed)
+    tok = AutoTokenizer.from_pretrained(args.model, trust_remote_code=False)
     tok.padding_side = "left"
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.bfloat16, device_map="auto")
+    model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.bfloat16, device_map="auto", trust_remote_code=False)
     if args.adapter:
         model = PeftModel.from_pretrained(model, args.adapter)
         model = model.merge_and_unload()
     model.eval()
 
-    tasks = load_tasks(Path(args.tasks_data), limit=args.limit, seed=args.seed)
+    tasks = load_tasks(Path(args.tasks_data) if args.tasks_data else None, eval_p, limit=args.limit, seed=args.seed)
     prompts = [
         tok.apply_chat_template(
             [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": t["prompt"]}],
@@ -146,6 +165,8 @@ def main() -> None:
                 )
             for j, seq in enumerate(out):
                 grouped[i + j].append(tok.decode(seq[in_len:], skip_special_tokens=True))
+        print(f"[rollout gen {g+1}/{args.num_generations}] done", flush=True)
+
     out_rows, stats = build_offline_grpo_rows(tasks, grouped)
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
