@@ -16,6 +16,7 @@ import transformers.models.radio.modeling_radio as radio_modeling
 from torch import nn
 
 from halo.kernels.mamba2_ssd import hybrid_mamba2_chunk_scan
+from halo.kernels.relu2 import fused_relu2
 from halo.kernels.nemotron_grouped_rms_norm_gated import fused_nemotron_grouped_rms_norm_gated
 from halo.models.attention.tensor_memo import TensorMemo
 from halo.models.gradient_checkpointing import patch_layer_forward
@@ -258,6 +259,25 @@ def _patch_peft_mamba_target_check(stock_check) -> None:
 
     peft_tuners_utils._check_lora_target_modules_mamba = check
 
+
+
+def _patch_nemotron_mlp() -> None:
+    """Replace ``NemotronHMLP.forward`` relu2 activation (shared expert + dense MLP layers) with fused Triton relu2."""
+    mlp_cls = nemotron_modeling.NemotronHMLP
+    original_forward = mlp_cls.forward
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if x.is_cuda and (
+            getattr(self.act_fn, "__name__", "") == "relu2" or type(self.act_fn).__name__ == "ReLUSquaredActivation"
+        ):
+            up = self.up_proj(x)
+            act = fused_relu2(up)
+            if act is not None:
+                return self.down_proj(act)
+            return self.down_proj(self.act_fn(up))
+        return original_forward(self, x)
+
+    patch_layer_forward(mlp_cls, forward)
 
 
 def _patch_grouped_rms_norm_gated() -> None:
