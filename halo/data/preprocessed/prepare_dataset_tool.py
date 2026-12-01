@@ -21,7 +21,13 @@ from halo.checkpoint.atomic import DISPLACED_SUFFIX, clear_staging_path
 from halo.data.collators.collator_rules import reject_unpackable_family
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS
 from halo.data.pipeline.coordinated_map import dataset_num_proc_override, ensure_cache_dir, scratch_dataset_maps
-from halo.data.preprocessed.fast_prep_engine import parquet_columns_hint, prewarm_gigatoken_for_tokenizer
+from halo.data.preprocessed.fast_prep_engine import (
+    fast_stream_parquet_text_and_tokenizer,
+    parquet_columns_hint,
+    prewarm_gigatoken_for_tokenizer,
+    register_gigatoken_for_tokenizer,
+    try_build_gigatoken_from_path,
+)
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.preprocessed.preparation import preprocess_dataset
 from halo.data.render_columns import reject_missing_render_column
@@ -83,10 +89,27 @@ def apply_tokenizer_overrides(tokenizer, config: PreprocessingConfig) -> None:
         tokenizer.pad_token = tokenizer.eos_token
 
 
-def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
+def load_tokenizer(config: PreprocessingConfig, *, prewarm_gigatoken: bool = True) -> PreTrainedTokenizer:
     logger.info(f"Loading tokenizer from {config.model_name_or_path}")
-    tokenizer = AutoTokenizer.from_pretrained(config.model_name_or_path, trust_remote_code=config.trust_remote_code)
-    apply_tokenizer_overrides(tokenizer, config)
+    gt_fut = None
+    pool = None
+    if prewarm_gigatoken and config.mode == "text" and not config.is_vlm and os.path.isdir(config.model_name_or_path):
+        pool = ThreadPoolExecutor(max_workers=1)
+        gt_fut = pool.submit(try_build_gigatoken_from_path, config.model_name_or_path)
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(config.model_name_or_path, trust_remote_code=config.trust_remote_code)
+        apply_tokenizer_overrides(tokenizer, config)
+    finally:
+        if pool is not None:
+            gt = gt_fut.result() if gt_fut is not None else None
+            pool.shutdown(wait=True)
+        else:
+            gt = None
+    if prewarm_gigatoken and config.mode == "text" and not config.is_vlm:
+        if gt is not None:
+            register_gigatoken_for_tokenizer(tokenizer, gt)
+        else:
+            prewarm_gigatoken_for_tokenizer(tokenizer)
 
     logger.info(f"Tokenizer vocab size: {len(tokenizer)}")
     logger.info(f"Pad token: {tokenizer.pad_token}")
@@ -271,7 +294,13 @@ def bake_scratch_path(destination: str) -> str:
 
 
 def bake(
-    dataset: DatasetDict, tokenizer_or_processor, config: PreprocessingConfig, output_dir: str, scratch: str
+    dataset: DatasetDict | None,
+    tokenizer_or_processor,
+    config: PreprocessingConfig,
+    output_dir: str,
+    scratch: str,
+    *,
+    pretokenized_train: Dataset | None = None,
 ) -> None:
     """Every intermediate map writes ``scratch``, cleared of a killed bake's first and removed afterwards, since no
     later run re-reads them."""
@@ -279,7 +308,11 @@ def bake(
     shutil.rmtree(scratch, ignore_errors=True)
     with scratch_dataset_maps(scratch):
         metadata = preprocess_dataset(
-            dataset=dataset, tokenizer_or_processor=tokenizer_or_processor, config=config, output_dir=output_dir
+            dataset=dataset,
+            tokenizer_or_processor=tokenizer_or_processor,
+            config=config,
+            output_dir=output_dir,
+            pretokenized_train=pretokenized_train,
         )["metadata"]
 
     logger.info("=" * 60)
@@ -358,29 +391,56 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
         else:
             staged = stage_remote_output(output_type, output_key, scratch, args)
         needed_cols = _declared_input_columns(config)
+        pretokenized_train = None
+        dataset = None
         if config.is_vlm:
             tokenizer_or_processor = load_vlm_processor(config)
             with parquet_columns_hint(needed_cols):
                 dataset = load_input_dataset(args)
+            require_declared_columns(dataset, config, args.input)
         else:
-            def _load_and_warm_tok():
-                tok = load_tokenizer(config)
-                if config.mode == "text":
-                    prewarm_gigatoken_for_tokenizer(tok)
-                return tok
+            streamed = None
+            if (
+                config.mode == "text"
+                and not args.test_size
+                and config.num_shards == 1
+                and os.path.isfile(args.input)
+                and args.input.endswith(".parquet")
+            ):
+                streamed = fast_stream_parquet_text_and_tokenizer(
+                    args.input,
+                    config.model_name_or_path,
+                    lambda: load_tokenizer(config, prewarm_gigatoken=False),
+                    declared_cols=needed_cols,
+                    text_field=config.text_field,
+                    max_length=config.max_length,
+                    append_eos=config.append_eos,
+                    truncate=not config.pack_sequences,
+                    include_attention_mask=not config.pack_sequences,
+                    num_threads=config.num_proc or available_cpu_count(),
+                )
+            if streamed is not None:
+                tokenizer_or_processor, pretokenized_train = streamed
+            else:
+                def _load_ds():
+                    with parquet_columns_hint(needed_cols):
+                        return load_input_dataset(args)
 
-            def _load_ds():
-                with parquet_columns_hint(needed_cols):
-                    return load_input_dataset(args)
-
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                tok_fut = pool.submit(_load_and_warm_tok)
-                ds_fut = pool.submit(_load_ds)
-                tokenizer_or_processor = tok_fut.result()
-                dataset = ds_fut.result()
-        require_declared_columns(dataset, config, args.input)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    tok_fut = pool.submit(load_tokenizer, config)
+                    ds_fut = pool.submit(_load_ds)
+                    tokenizer_or_processor = tok_fut.result()
+                    dataset = ds_fut.result()
+                require_declared_columns(dataset, config, args.input)
         try:
-            bake(dataset, tokenizer_or_processor, config, staged, scratch)
+            bake(
+                dataset,
+                tokenizer_or_processor,
+                config,
+                staged,
+                scratch,
+                pretokenized_train=pretokenized_train,
+            )
             if output_type == "local":
                 publish_local_output(staged, destination)
         except BaseException:

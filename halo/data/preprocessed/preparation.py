@@ -206,14 +206,20 @@ def _write_artifact(
 
 
 def preprocess_dataset(
-    dataset: Dataset | DatasetDict,
+    dataset: Dataset | DatasetDict | None,
     tokenizer_or_processor: Any,
     config: PreprocessingConfig,
     output_dir: str | None = None,
+    *,
+    pretokenized_train: Dataset | None = None,
 ) -> dict[str, Any]:
     """Returns the baked ``train``/``test`` splits, ``metadata`` and, when sharded, ``shard_indices``."""
-    _reject_unconsumed_image_columns(dataset, config)
-    train_data, test_data = _resolve_baked_splits(dataset)
+    if pretokenized_train is None:
+        assert dataset is not None
+        _reject_unconsumed_image_columns(dataset, config)
+        train_data, test_data = _resolve_baked_splits(dataset)
+    else:
+        train_data, test_data = pretokenized_train, None
 
     # Before tokenizing: training rejects a sharded dataset without a test split; an unsharded one gets a placeholder.
     if output_dir is not None and config.num_shards > 1 and test_data is None:
@@ -229,8 +235,22 @@ def preprocess_dataset(
     eos_token_ids = (
         resolve_label_eos_token_ids(config, tokenizer) if is_chat_bake(config.mode, config.is_vlm) else None
     )
-    splits = {"train": train_data, "test": test_data}
-    tokenized = _tokenize_splits(splits, tokenizer_or_processor, config, eos_token_ids)
+    if pretokenized_train is not None:
+        if config.pack_sequences:
+            num_proc = resolve_map_num_proc(config.num_proc)
+            packed_train = coordinated_pack(
+                pretokenized_train,
+                max_length=config.max_length,
+                strategy=config.packing_strategy,
+                num_proc=num_proc,
+                description="packing the train split",
+            )
+            tokenized = {"train": packed_train}
+        else:
+            tokenized = {"train": pretokenized_train}
+    else:
+        splits = {"train": train_data, "test": test_data}
+        tokenized = _tokenize_splits(splits, tokenizer_or_processor, config, eos_token_ids)
     metadata = PreprocessedDatasetMetadata(
         model_name=config.model_name_or_path,
         tokenizer_vocab_size=len(tokenizer),

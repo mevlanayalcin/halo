@@ -651,26 +651,8 @@ def fast_load_local_parquet(path: str, columns: Sequence[str] | None = None) -> 
         unconsumed_img = avail.intersection(VLM_IMAGE_COLUMNS) - set(req)
         if req and all(c in avail for c in req) and not unconsumed_img:
             read_cols = req
-    n_rg = pf.metadata.num_row_groups
-    workers = min(
-        n_rg, max(1, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1))
-    )
-    if n_rg > 1 and workers > 1:
-        # PyArrow parallelizes across columns, not row groups; reuse one memory-mapped ParquetFile per worker thread.
-        tls = threading.local()
-
-        def _read_group(rg_idx: int) -> pa.Table:
-            local_pf = getattr(tls, "pf", None)
-            if local_pf is None:
-                local_pf = pq.ParquetFile(path, memory_map=True)
-                tls.pf = local_pf
-            return local_pf.read_row_group(rg_idx, columns=read_cols, use_threads=False)
-
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            tables = list(pool.map(_read_group, range(n_rg)))
-        table = pa.concat_tables(tables)
-    else:
-        table = pf.read(columns=read_cols, use_threads=True)
+    # Use PyArrow C++ parallel reader without memory_map to avoid multi-thread mmap/FUSE page-fault contention.
+    table = pq.read_table(path, columns=read_cols, use_threads=True, memory_map=False)
     st = os.stat(path)
     col_tag = ",".join(read_cols) if read_cols is not None else "*"
     fp = hashlib.md5(f"{os.path.realpath(path)}:{st.st_size}:{st.st_mtime_ns}:{col_tag}".encode()).hexdigest()[:16]
@@ -678,9 +660,34 @@ def fast_load_local_parquet(path: str, columns: Sequence[str] | None = None) -> 
     return DatasetDict({"train": ds})
 
 
+def register_gigatoken_for_tokenizer(tokenizer: Any, gt: Any) -> None:
+    """Attach a pre-built ``gigatoken.Tokenizer`` to ``tokenizer`` in the process-local weakref cache."""
+    if gt is None:
+        return
+    is_proxy = type(tokenizer) is GigatokenTokenizerProxy
+    base_tok = object.__getattribute__(tokenizer, "_wrapped") if is_proxy else tokenizer
+    key = (id(base_tok), str(getattr(base_tok, "name_or_path", "")))
+    with contextlib.suppress(TypeError):
+        _gt_cache[key] = (weakref.ref(base_tok), gt)
+
+
+def try_build_gigatoken_from_path(model_path: str) -> Any:
+    """Build ``gigatoken.Tokenizer`` directly from a local snapshot directory (GIL-free Rust, runs in parallel with
+    ``AutoTokenizer.from_pretrained``). Returns ``None`` if unavailable."""
+    if gigatoken is None or ak is None or not fast_text_tokenize_enabled():
+        return None
+    if not (isinstance(model_path, str) and os.path.isdir(model_path)):
+        return None
+    if not (os.path.isfile(os.path.join(model_path, "tokenizer.json")) or os.path.isfile(os.path.join(model_path, "tokenizer.model"))):
+        return None
+    try:
+        return gigatoken.Tokenizer(model_path)
+    except Exception:
+        return None
+
+
 def prewarm_gigatoken_for_tokenizer(tokenizer: Any) -> None:
-    """Build and cache the ``gigatoken.Tokenizer`` for ``tokenizer`` (called concurrently with dataset I/O inside
-    ``run_dataset_preparation``; parity verification still runs inside ``tokenize_dataset``)."""
+    """Build and cache the ``gigatoken.Tokenizer`` for ``tokenizer`` (parity verification still runs on encode)."""
     if gigatoken is None or ak is None or not fast_text_tokenize_enabled():
         return
     is_proxy = type(tokenizer) is GigatokenTokenizerProxy
@@ -693,8 +700,7 @@ def prewarm_gigatoken_for_tokenizer(tokenizer: Any) -> None:
         gt = gigatoken.Tokenizer(base_tok)
     except Exception:
         return
-    with contextlib.suppress(TypeError):
-        _gt_cache[key] = (weakref.ref(base_tok), gt)
+    register_gigatoken_for_tokenizer(base_tok, gt)
 
 
 def _arrow_string_to_awkward_zero_copy(col: pa.Array):
@@ -718,6 +724,30 @@ def _arrow_string_to_awkward_zero_copy(col: pa.Array):
     )
 
 
+def _verify_gigatoken_parity(gt: Any, tokenizer: Any, sample_texts: list[str]) -> bool:
+    """Verify bit-exact parity of ``gt`` against ``tokenizer`` on standard probes, special tokens, and live sample."""
+    is_proxy = type(tokenizer) is GigatokenTokenizerProxy
+    base_tok = object.__getattribute__(tokenizer, "_wrapped") if is_proxy else tokenizer
+    probes: list[str] = list(_PROBE_TEXTS)
+    specials = [tok for tok in getattr(base_tok, "all_special_tokens", ()) if isinstance(tok, str)]
+    if specials:
+        probes.append(" text between ".join(specials[:8]))
+    probes.extend(sample_texts[:16])
+    try:
+        expected = base_tok(probes, add_special_tokens=False, truncation=False)["input_ids"]
+        actual = gt.encode_batch(probes, parallel=False).to_list()
+        if len(actual) != len(expected):
+            return False
+        for a, b in zip(actual, expected, strict=True):
+            if a != b:
+                logger.debug("gigatoken parity mismatch on probe; falling back to HF path.")
+                return False
+    except Exception as exc:
+        logger.debug("gigatoken parity probe raised %s; falling back to HF path.", exc)
+        return False
+    return True
+
+
 def _resolve_verified_gigatoken(tokenizer: Any, sample_texts: list[str]):
     """Build or fetch a ``gigatoken.Tokenizer`` and verify bit-exact parity with ``tokenizer`` on probes + sample."""
     if gigatoken is None or ak is None:
@@ -735,30 +765,102 @@ def _resolve_verified_gigatoken(tokenizer: Any, sample_texts: list[str]):
         except Exception as exc:
             logger.debug("gigatoken.Tokenizer unavailable for %s: %s", getattr(base_tok, "name_or_path", "?"), exc)
             return None
-        with contextlib.suppress(TypeError):
-            _gt_cache[key] = (weakref.ref(base_tok), gt)
+        register_gigatoken_for_tokenizer(base_tok, gt)
 
-    # Verify bit-exact match on standard probes + special tokens + actual dataset sample rows.
-    probes: list[str] = list(_PROBE_TEXTS)
-    specials = [tok for tok in getattr(base_tok, "all_special_tokens", ()) if isinstance(tok, str)]
-    if specials:
-        probes.append(" text between ".join(specials[:8]))
-    probes.extend(sample_texts[:16])
-
-    try:
-        expected = base_tok(probes, add_special_tokens=False, truncation=False)["input_ids"]
-        actual_ak = gt.encode_batch(probes, parallel=False)
-        actual = actual_ak.to_list()
-        if len(actual) != len(expected):
-            return None
-        for a, b in zip(actual, expected, strict=True):
-            if a != b:
-                logger.debug("gigatoken parity mismatch on probe; falling back to HF path.")
-                return None
-    except Exception as exc:
-        logger.debug("gigatoken parity probe raised %s; falling back to HF path.", exc)
+    if not _verify_gigatoken_parity(gt, base_tok, sample_texts):
         return None
     return gt
+
+
+def _finalize_ak_tokenized(
+    ak_ids: Any,
+    tokenizer: Any,
+    *,
+    original_len: int,
+    valid_count: int,
+    source_tag: str,
+    text_field: str,
+    max_length: int,
+    append_eos: bool,
+    truncate: bool,
+    include_attention_mask: bool,
+    split_name: str,
+    num_threads: int,
+) -> Dataset | None:
+    raw_offs = np.asarray(ak_ids.layout.offsets.data, dtype=np.int64)
+    raw_vals = np.asarray(ak_ids.layout.content.data, dtype=np.uint32)
+
+    eos_id = getattr(tokenizer, "eos_token_id", None)
+    add_eos = bool(append_eos and eos_id is not None)
+    cap = (max_length - 1 if add_eos else max_length) if truncate else -1
+    if truncate and cap < 0:
+        cap = 0
+
+    n_rows = len(raw_offs) - 1
+    out_offs = np.empty(n_rows + 1, dtype=np.int64)
+    c_lib = _load_c_lib()
+    if c_lib is not None:
+        total_out = int(
+            c_lib.append_eos_trunc_i32(
+                raw_vals.ctypes.data,
+                raw_offs.ctypes.data,
+                n_rows,
+                int(eos_id or 0),
+                1 if add_eos else 0,
+                int(cap),
+                0,
+                out_offs.ctypes.data,
+                max(1, num_threads),
+            )
+        )
+        out_vals = np.empty(total_out, dtype=np.int32)
+        c_lib.append_eos_trunc_i32(
+            raw_vals.ctypes.data,
+            raw_offs.ctypes.data,
+            n_rows,
+            int(eos_id or 0),
+            1 if add_eos else 0,
+            int(cap),
+            out_vals.ctypes.data,
+            out_offs.ctypes.data,
+            max(1, num_threads),
+        )
+    elif not truncate and not add_eos:
+        out_offs = raw_offs
+        out_vals = raw_vals.astype(np.int32, copy=False)
+    elif not truncate and add_eos:
+        out_offs = raw_offs + np.arange(n_rows + 1, dtype=np.int64)
+        total_out = int(out_offs[-1])
+        out_vals = np.empty(total_out, dtype=np.int32)
+        eos_pos = out_offs[1:] - 1
+        mask = np.ones(total_out, dtype=np.bool_)
+        mask[eos_pos] = False
+        out_vals[mask] = raw_vals.astype(np.int32, copy=False)
+        out_vals[eos_pos] = int(eos_id)
+    else:
+        return None
+
+    total_out = int(out_offs[-1])
+    if total_out < (1 << 31):
+        offs_pa = pa.array(out_offs.astype(np.int32, copy=False), type=pa.int32())
+        ids_pa = pa.ListArray.from_arrays(offs_pa, pa.array(out_vals, type=pa.int32()))
+    else:
+        offs_pa = pa.array(out_offs, type=pa.int64())
+        ids_pa = pa.LargeListArray.from_arrays(offs_pa, pa.array(out_vals, type=pa.int32()))
+
+    cols: dict[str, pa.Array] = {"input_ids": ids_pa}
+    if include_attention_mask:
+        ones = np.ones(total_out, dtype=np.int8)
+        if total_out < (1 << 31):
+            cols["attention_mask"] = pa.ListArray.from_arrays(offs_pa, pa.array(ones, type=pa.int8()))
+        else:
+            cols["attention_mask"] = pa.LargeListArray.from_arrays(offs_pa, pa.array(ones, type=pa.int8()))
+
+    report_rejected_rows(original_len, valid_count, f"text tokenization of '{split_name}'")
+    fp = hashlib.md5(
+        f"fast_tok:{source_tag}:{getattr(tokenizer, 'name_or_path', '')}:{text_field}:{max_length}:{append_eos}:{truncate}:{include_attention_mask}:{valid_count}:{total_out}".encode()
+    ).hexdigest()[:16]
+    return Dataset(InMemoryTable(pa.table(cols)), fingerprint=fp)
 
 
 def fast_tokenize_text_arrow(
@@ -892,80 +994,129 @@ def fast_tokenize_text_arrow(
         combined = pa.concat_arrays(filtered_chunks)
         ak_texts = _arrow_string_to_awkward_zero_copy(combined)
     ak_ids = gt.encode_batch(ak_texts, parallel=num_threads > 1)
-    raw_offs = np.asarray(ak_ids.layout.offsets.data, dtype=np.int64)
-    raw_vals = np.asarray(ak_ids.layout.content.data, dtype=np.uint32)
+    return _finalize_ak_tokenized(
+        ak_ids,
+        tokenizer,
+        original_len=original_len,
+        valid_count=valid_count,
+        source_tag=str(getattr(dataset, "_fingerprint", "")),
+        text_field=text_field,
+        max_length=max_length,
+        append_eos=append_eos,
+        truncate=truncate,
+        include_attention_mask=include_attention_mask,
+        split_name=split_name,
+        num_threads=num_threads,
+    )
 
-    eos_id = getattr(tokenizer, "eos_token_id", None)
-    add_eos = bool(append_eos and eos_id is not None)
-    cap = (max_length - 1 if add_eos else max_length) if truncate else -1
-    if truncate and cap < 0:
-        cap = 0
 
-    n_rows = len(raw_offs) - 1
-    out_offs = np.empty(n_rows + 1, dtype=np.int64)
-    c_lib = _load_c_lib()
-    if c_lib is not None:
-        total_out = int(
-            c_lib.append_eos_trunc_i32(
-                raw_vals.ctypes.data,
-                raw_offs.ctypes.data,
-                n_rows,
-                int(eos_id or 0),
-                1 if add_eos else 0,
-                int(cap),
-                0,
-                out_offs.ctypes.data,
-                max(1, num_threads),
-            )
-        )
-        out_vals = np.empty(total_out, dtype=np.int32)
-        c_lib.append_eos_trunc_i32(
-            raw_vals.ctypes.data,
-            raw_offs.ctypes.data,
-            n_rows,
-            int(eos_id or 0),
-            1 if add_eos else 0,
-            int(cap),
-            out_vals.ctypes.data,
-            out_offs.ctypes.data,
-            max(1, num_threads),
-        )
-    elif not truncate and not add_eos:
-        out_offs = raw_offs
-        out_vals = raw_vals.astype(np.int32, copy=False)
-    elif not truncate and add_eos:
-        out_offs = raw_offs + np.arange(n_rows + 1, dtype=np.int64)
-        total_out = int(out_offs[-1])
-        out_vals = np.empty(total_out, dtype=np.int32)
-        eos_pos = out_offs[1:] - 1
-        mask = np.ones(total_out, dtype=np.bool_)
-        mask[eos_pos] = False
-        out_vals[mask] = raw_vals.astype(np.int32, copy=False)
-        out_vals[eos_pos] = int(eos_id)
-    else:
+def fast_stream_parquet_text_and_tokenizer(
+    parquet_path: str,
+    model_path: str,
+    load_tokenizer_fn: Any,
+    *,
+    declared_cols: Sequence[str] | None,
+    text_field: str,
+    max_length: int,
+    append_eos: bool,
+    truncate: bool,
+    include_attention_mask: bool,
+    num_threads: int,
+) -> tuple[Any, Dataset] | None:
+    """Stream-tokenize a local raw-text ``.parquet`` directly in Rust via ``gigatoken.ParquetFileSource`` concurrently
+    with ``load_tokenizer_fn()``. Eliminates intermediate Arrow string materialization while preserving schema checks,
+    VLM image-column guards, live parity verification, and bit-exact token IDs. Returns ``None`` to fall back."""
+    if (
+        gigatoken is None
+        or ak is None
+        or not fast_text_tokenize_enabled()
+        or not fast_parquet_load_enabled()
+        or not os.path.isfile(parquet_path)
+        or not parquet_path.endswith(".parquet")
+        or not (isinstance(model_path, str) and os.path.isdir(model_path))
+    ):
+        return None
+    if not (
+        os.path.isfile(os.path.join(model_path, "tokenizer.json"))
+        or os.path.isfile(os.path.join(model_path, "tokenizer.model"))
+    ):
         return None
 
-    total_out = int(out_offs[-1])
-    if total_out < (1 << 31):
-        offs_pa = pa.array(out_offs.astype(np.int32, copy=False), type=pa.int32())
-        ids_pa = pa.ListArray.from_arrays(offs_pa, pa.array(out_vals, type=pa.int32()))
-    else:
-        offs_pa = pa.array(out_offs, type=pa.int64())
-        ids_pa = pa.LargeListArray.from_arrays(offs_pa, pa.array(out_vals, type=pa.int32()))
+    try:
+        pf = pq.ParquetFile(parquet_path)
+        schema = pf.schema_arrow
+        avail = set(schema.names)
+        if text_field not in avail:
+            return None
+        if declared_cols and not all(c in avail for c in declared_cols):
+            return None
+        req_set = set(declared_cols or (text_field,))
+        if avail.intersection(VLM_IMAGE_COLUMNS) - req_set:
+            return None
+        text_type = schema.field(text_field).type
+        if not (pa.types.is_string(text_type) or pa.types.is_large_string(text_type)):
+            return None
+        num_rows = pf.metadata.num_rows
+        if num_rows < _MIN_FAST_TEXT_ROWS:
+            return None
+        # Sample up to 16 non-empty rows from row group 0 for live parity check against AutoTokenizer.
+        sample_tbl = pf.read_row_group(0, columns=[text_field], use_threads=False)
+        sample_texts: list[str] = []
+        for s in sample_tbl.column(text_field).slice(0, min(64, len(sample_tbl))).to_pylist():
+            if isinstance(s, str) and s:
+                sample_texts.append(s)
+                if len(sample_texts) >= 16:
+                    break
+        if not sample_texts:
+            return None
+    except Exception:
+        return None
 
-    cols: dict[str, pa.Array] = {"input_ids": ids_pa}
-    if include_attention_mask:
-        ones = np.ones(total_out, dtype=np.int8)
-        if total_out < (1 << 31):
-            cols["attention_mask"] = pa.ListArray.from_arrays(offs_pa, pa.array(ones, type=pa.int8()))
-        else:
-            cols["attention_mask"] = pa.LargeListArray.from_arrays(offs_pa, pa.array(ones, type=pa.int8()))
+    def _rust_stream():
+        gt = gigatoken.Tokenizer(model_path)
+        ak_ids = gt.encode_files(gigatoken.ParquetFileSource([parquet_path], text_field), parallel=num_threads > 1)
+        return gt, ak_ids
 
-    report_rejected_rows(original_len, valid_count, f"text tokenization of '{split_name}'")
-    fp = hashlib.md5(
-        f"fast_tok:{getattr(dataset, '_fingerprint', '')}:{getattr(tokenizer, 'name_or_path', '')}:{text_field}:{max_length}:{append_eos}:{truncate}:{include_attention_mask}:{valid_count}:{total_out}".encode()
-    ).hexdigest()[:16]
-    return Dataset(InMemoryTable(pa.table(cols)), fingerprint=fp)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            rust_fut = pool.submit(_rust_stream)
+            tok_fut = pool.submit(load_tokenizer_fn)
+            tokenizer = tok_fut.result()
+            gt, ak_ids = rust_fut.result()
+    except Exception as exc:
+        logger.debug("Direct ParquetFileSource streaming unavailable (%s); falling back.", exc)
+        return None
+
+    register_gigatoken_for_tokenizer(tokenizer, gt)
+    if not _verify_gigatoken_parity(gt, tokenizer, sample_texts):
+        return None
+
+    raw_offs = np.asarray(ak_ids.layout.offsets.data, dtype=np.int64)
+    if len(raw_offs) - 1 != num_rows:
+        return None
+    # If any null/empty document produced 0 tokens, fall back so exact empty-row rejection semantics run unchanged.
+    if not bool(np.all(raw_offs[1:] > raw_offs[:-1])):
+        return None
+
+    st = os.stat(parquet_path)
+    src_tag = f"pqstream:{os.path.realpath(parquet_path)}:{st.st_size}:{st.st_mtime_ns}"
+    ds = _finalize_ak_tokenized(
+        ak_ids,
+        tokenizer,
+        original_len=num_rows,
+        valid_count=num_rows,
+        source_tag=src_tag,
+        text_field=text_field,
+        max_length=max_length,
+        append_eos=append_eos,
+        truncate=truncate,
+        include_attention_mask=include_attention_mask,
+        split_name="train",
+        num_threads=num_threads,
+    )
+    if ds is None:
+        return None
+    return tokenizer, ds
 
 
 def fast_bfd_pack_arrow(
