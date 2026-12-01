@@ -8,6 +8,11 @@ import torch.nn.functional as F
 
 from halo.distributed.expert_parallel.moe_layer.layer import EPMoELayerBase
 from halo.kernels.fused_glu import GluCombine, fused_glu_enabled
+from halo.kernels.gpt_oss_fused_moe import (
+    fused_gptoss_interleaved_bias_glu,
+    fused_moe_expert_bias_add,
+    gptoss_fused_moe_enabled,
+)
 from halo.kernels.moe_permute import MoEExpertBiasGather
 from halo.models.moe.balancing import BALANCING_BIASES_ATTR
 from halo.models.moe.expert_layout import split_interleaved_gate_up
@@ -38,7 +43,7 @@ class EPGptOssMoELayer(EPMoELayerBase):
             return
 
         local_gate_up = experts.gate_up_proj.data[start:end]
-        if self._use_grouped_mm:
+        if self._use_grouped_mm and not gptoss_fused_moe_enabled():
             gate, up = split_interleaved_gate_up(local_gate_up)
             self.gate_proj_gmm = nn.Parameter(gate.contiguous())
             self.up_proj_gmm = nn.Parameter(up.contiguous())
@@ -143,11 +148,19 @@ class EPGptOssMoELayer(EPMoELayerBase):
         sorted_expert_ids: torch.Tensor,
         output_dtype: torch.dtype,
     ) -> torch.Tensor:
-        """Three grouped GEMM calls (gate, up, down) with de-interleaved weights, each plus its expert bias."""
-        gate_attr, up_attr = self._deinterleaved_gate_up_attrs()
-        gate = self._grouped_proj_with_bias(sorted_tokens, gate_attr, offs, output_dtype, sorted_expert_ids)
-        up = self._grouped_proj_with_bias(sorted_tokens, up_attr, offs, output_dtype, sorted_expert_ids)
-        gated = self._gptoss_glu(gate, up)
+        """Two grouped GEMM calls (fused ``gate_up_proj`` + ``down_proj``) with fused interleaved bias+GLU and
+        segment-reduced bias backward, or three grouped GEMMs under ETP / ``HALO_GPTOSS_FUSED_MOE=0``."""
+        if hasattr(self, "gate_up_proj"):
+            gate_up = self._expert_proj(sorted_tokens, "gate_up_proj", offs, output_dtype)
+            bias = getattr(self, "gate_up_proj_bias", None)
+            gated = fused_gptoss_interleaved_bias_glu(
+                gate_up, bias, offs, sorted_expert_ids, self._gptoss_glu.alpha, self._gptoss_glu.limit
+            )
+        else:
+            gate_attr, up_attr = self._deinterleaved_gate_up_attrs()
+            gate = self._grouped_proj_with_bias(sorted_tokens, gate_attr, offs, output_dtype, sorted_expert_ids)
+            up = self._grouped_proj_with_bias(sorted_tokens, up_attr, offs, output_dtype, sorted_expert_ids)
+            gated = self._gptoss_glu(gate, up)
         return self._grouped_proj_with_bias(gated.to(output_dtype), "down_proj", offs, output_dtype, sorted_expert_ids)
 
     def _grouped_proj_with_bias(
@@ -155,13 +168,17 @@ class EPGptOssMoELayer(EPMoELayerBase):
     ) -> torch.Tensor:
         out = self._expert_proj(x, weight_attr, offs, out_dtype)
         bias = getattr(self, f"{weight_attr}_bias", None)
+        if bias is None:
+            return out
+        if gptoss_fused_moe_enabled():
+            return fused_moe_expert_bias_add(out, bias, offs, eids, inplace=True)
         # MoEExpertBiasGather's backward is an atomic-free GEMM: index_add's value, no bf16 atomic.
-        return out if bias is None else out + MoEExpertBiasGather.apply(bias, eids)
+        return out + MoEExpertBiasGather.apply(bias, eids)
 
     def _warm_expert_activation(self, gate_up: torch.Tensor) -> torch.Tensor:
-        """Every path runs the same Triton kernel and differs only in how the halves reach it: grouped-GEMM and ETP
-        store them contiguous, the per-expert loop splits one interleaved output."""
-        if self._use_grouped_mm or self.expert_tp_size > 1:
+        """Every path runs the same Triton kernel and differs only in how the halves reach it: split grouped-GEMM
+        and ETP store them contiguous, the fused interleaved path and per-expert loop read interleaved halves."""
+        if (self._use_grouped_mm and not hasattr(self, "gate_up_proj")) or self.expert_tp_size > 1:
             gate, up = (half.contiguous() for half in gate_up.chunk(2, dim=-1))
         else:
             gate, up = split_interleaved_gate_up(gate_up)

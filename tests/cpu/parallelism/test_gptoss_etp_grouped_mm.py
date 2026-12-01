@@ -231,11 +231,16 @@ def test_etp_storage_does_not_depend_on_the_compute_path(layout):
             assert torch.equal(grouped_state[name], upstream), f"rank {rank}: {name} is not upstream's ETP slice"
 
 
-def test_grouped_gemm_outside_etp_reads_the_gmm_pair():
+@pytest.mark.parametrize("fused", (True, False), ids=("fused_gate_up", "legacy_split_gmm"))
+def test_grouped_gemm_outside_etp_reads_the_gmm_pair(monkeypatch, fused):
+    monkeypatch.setenv("HALO_GPTOSS_FUSED_MOE", "1" if fused else "0")
     block = _block()
     for rank in range(LAYOUTS["ep2"][0]):
         layer = _rank_layer(block, "ep2", rank, grouped_at_build=True)
-        assert layer.expert_tp_size == 1 and hasattr(layer, "gate_proj_gmm")
+        if fused:
+            assert layer.expert_tp_size == 1 and hasattr(layer, "gate_up_proj")
+        else:
+            assert layer.expert_tp_size == 1 and hasattr(layer, "gate_proj_gmm")
         tokens, experts, weights = _dispatched_view(layer, padded=False, seed=20 + rank)
         cotangent = torch.randn(tokens.shape, generator=torch.Generator().manual_seed(20 + rank))
         reference_block = copy.deepcopy(block)
@@ -247,14 +252,24 @@ def test_grouped_gemm_outside_etp_reads_the_gmm_pair():
         out, token_grad, weight_grad, grads = _forward_backward(
             layer, tokens, experts, weights, grouped=True, cotangent=cotangent
         )
-        label = f"ep2 rank {rank}"
+        label = f"ep2 rank {rank} ({'fused' if fused else 'split'})"
         _assert_close(out, expected.detach(), f"{label} output")
         _assert_close(token_grad, reference_tokens.grad, f"{label} token grad")
         _assert_close(weight_grad, reference_weights.grad, f"{label} routing-weight grad")
         upstream = reference_block.experts.gate_up_proj.grad[layer.expert_start : layer.expert_end]
-        gate, up = split_interleaved_gate_up(upstream)
-        _assert_close(grads["gate_proj_gmm"], gate, f"{label} gate_proj_gmm grad")
-        _assert_close(grads["up_proj_gmm"], up, f"{label} up_proj_gmm grad")
+        upstream_bias = reference_block.experts.gate_up_proj_bias.grad[layer.expert_start : layer.expert_end]
+        if fused:
+            _assert_close(grads["gate_up_proj"], upstream, f"{label} gate_up_proj grad")
+            _assert_close(grads["gate_up_proj_bias"], upstream_bias, f"{label} gate_up_proj_bias grad")
+        else:
+            gate, up = split_interleaved_gate_up(upstream)
+            _assert_close(grads["gate_proj_gmm"], gate, f"{label} gate_proj_gmm grad")
+            _assert_close(grads["up_proj_gmm"], up, f"{label} up_proj_gmm grad")
+        _assert_close(
+            grads["down_proj_bias"],
+            reference_block.experts.down_proj_bias.grad[layer.expert_start : layer.expert_end],
+            f"{label} down_proj_bias grad",
+        )
 
 
 if __name__ == "__main__":

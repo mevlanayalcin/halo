@@ -13,7 +13,7 @@ from halo.distributed.expert_parallel.deepep.capacity import padded_wire_hidden
 from halo.distributed.expert_parallel.families import gpt_oss as gpt_oss_layer
 from halo.distributed.expert_parallel.moe_layer import compute
 from halo.distributed.expert_parallel.moe_layer.compute import _WARMUP_TOKENS
-from halo.kernels import fused_glu, moe_permute, moe_route_sort
+from halo.kernels import fused_glu, gpt_oss_fused_moe, moe_permute, moe_route_sort
 from halo.kernels.lowp.spec import LowpSpec
 from halo.models.gradient_checkpointing import active_recompute_scope, scoped_checkpoint_func
 from tests.common.ep_stubs import StubEPLayerBase
@@ -345,6 +345,8 @@ _GROUPED_COMPUTE_FUNCTIONS = (
     moe_permute.MoEGatherPermute,
     moe_permute.MoEWeightedUnpermute,
     moe_permute.MoEExpertBiasGather,
+    gpt_oss_fused_moe.FusedGptOssInterleavedBiasGLU,
+    gpt_oss_fused_moe.FusedMoEExpertBiasAdd,
 )
 
 
@@ -389,6 +391,7 @@ def test_the_backward_check_fails_without_the_permute_warm_up(monkeypatch, layou
 
 def test_the_backward_check_fails_with_the_tokens_gradient_only(monkeypatch):
     """GptOss's expert-bias gather takes the bias parameter as input, so the tokens' gradient never reaches it."""
+    monkeypatch.setenv("HALO_GPTOSS_FUSED_MOE", "0")
     layer = gemm_layer("gpt_oss", "ep2", "defaults")
 
     def without_parameters(warmed):
