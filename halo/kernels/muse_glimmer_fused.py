@@ -309,6 +309,8 @@ if _HAS_TRITON:
         N,
         H,
         HAS_SECOND: tl.constexpr,
+        COMPUTE_DW1: tl.constexpr,
+        COMPUTE_DW2: tl.constexpr,
         BLOCK_H: tl.constexpr,
     ):
         pid = tl.program_id(0)
@@ -318,11 +320,13 @@ if _HAS_TRITON:
 
         w1 = tl.load(w1_ptr + offs, mask=mask, other=0.0).to(tl.float32)
         w1_p1 = 1.0 + w1
-        dw1_acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
+        if COMPUTE_DW1:
+            dw1_acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
         if HAS_SECOND:
             w2 = tl.load(w2_ptr + offs, mask=mask, other=0.0).to(tl.float32)
             w2_p1 = 1.0 + w2
-            dw2_acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
+            if COMPUTE_DW2:
+                dw2_acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
 
         for row in range(pid, N, num_progs):
             dmid = tl.load(dmid_ptr + row * stride_dmid + offs, mask=mask, other=0.0).to(tl.float32)
@@ -330,7 +334,8 @@ if _HAS_TRITON:
                 dout = tl.load(dout_ptr + row * stride_dout + offs, mask=mask, other=0.0).to(tl.float32)
                 mid = tl.load(mid_ptr + row * stride_mid + offs, mask=mask, other=0.0).to(tl.float32)
                 r2 = tl.load(r2_ptr + row).to(tl.float32)
-                dw2_acc += dout * (mid * r2)
+                if COMPUTE_DW2:
+                    dw2_acc += dout * (mid * r2)
                 m2 = dout * w2_p1
                 dot2 = tl.sum(m2 * mid, axis=0) / H
                 dmid = dmid + r2 * (m2 - mid * (r2 * r2 * dot2))
@@ -338,15 +343,115 @@ if _HAS_TRITON:
 
             x = tl.load(x_ptr + row * stride_x + offs, mask=mask, other=0.0).to(tl.float32)
             r1 = tl.load(r1_ptr + row).to(tl.float32)
-            dw1_acc += dmid * (x * r1)
+            if COMPUTE_DW1:
+                dw1_acc += dmid * (x * r1)
             m1 = dmid * w1_p1
             dot1 = tl.sum(m1 * x, axis=0) / H
             dx = r1 * (m1 - x * (r1 * r1 * dot1))
             tl.store(dx_ptr + row * stride_dx + offs, dx, mask=mask)
 
-        tl.store(dw1_part_ptr + pid * H + offs, dw1_acc, mask=mask)
-        if HAS_SECOND:
+        if COMPUTE_DW1:
+            tl.store(dw1_part_ptr + pid * H + offs, dw1_acc, mask=mask)
+        if HAS_SECOND and COMPUTE_DW2:
             tl.store(dw2_part_ptr + pid * H + offs, dw2_acc, mask=mask)
+
+    @triton.jit
+    def _centered_rmsnorm_fwd_kernel(
+        x_ptr,
+        w_ptr,
+        out_ptr,
+        r_ptr,
+        stride_x,
+        stride_out,
+        H,
+        eps,
+        BLOCK_H: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        x = tl.load(x_ptr + row * stride_x + offs, mask=mask, other=0.0).to(tl.float32)
+        w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        r = tl.math.rsqrt(tl.sum(x * x, axis=0) / H + eps)
+        tl.store(r_ptr + row, r)
+        y = x * r * (1.0 + w)
+        tl.store(out_ptr + row * stride_out + offs, y, mask=mask)
+
+    @triton.jit
+    def _centered_rmsnorm_bwd_kernel(
+        dy_ptr,
+        x_ptr,
+        w_ptr,
+        r_ptr,
+        dx_ptr,
+        dw_part_ptr,
+        stride_dy,
+        stride_x,
+        stride_dx,
+        N,
+        H,
+        COMPUTE_DW: tl.constexpr,
+        BLOCK_H: tl.constexpr,
+    ):
+        pid = tl.program_id(0)
+        num_progs = tl.num_programs(0)
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        w_p1 = 1.0 + w
+        if COMPUTE_DW:
+            dw_acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
+        for row in range(pid, N, num_progs):
+            dy = tl.load(dy_ptr + row * stride_dy + offs, mask=mask, other=0.0).to(tl.float32)
+            x = tl.load(x_ptr + row * stride_x + offs, mask=mask, other=0.0).to(tl.float32)
+            r = tl.load(r_ptr + row).to(tl.float32)
+            if COMPUTE_DW:
+                dw_acc += dy * (x * r)
+            m = dy * w_p1
+            dot = tl.sum(m * x, axis=0) / H
+            dx = r * (m - x * (r * r * dot))
+            tl.store(dx_ptr + row * stride_dx + offs, dx, mask=mask)
+        if COMPUTE_DW:
+            tl.store(dw_part_ptr + pid * H + offs, dw_acc, mask=mask)
+
+    @triton.jit
+    def _silu_mul_fwd_kernel(
+        gate_ptr,
+        up_ptr,
+        out_ptr,
+        numel,
+        BLOCK: tl.constexpr,
+    ):
+        pid = tl.program_id(0)
+        offs = pid * BLOCK + tl.arange(0, BLOCK)
+        mask = offs < numel
+        g = tl.load(gate_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(up_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        y = (g * tl.sigmoid(g)) * u
+        tl.store(out_ptr + offs, y, mask=mask)
+
+    @triton.jit
+    def _silu_mul_bwd_kernel(
+        dy_ptr,
+        gate_ptr,
+        up_ptr,
+        dg_ptr,
+        du_ptr,
+        numel,
+        BLOCK: tl.constexpr,
+    ):
+        pid = tl.program_id(0)
+        offs = pid * BLOCK + tl.arange(0, BLOCK)
+        mask = offs < numel
+        dy = tl.load(dy_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        g = tl.load(gate_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(up_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        sig = tl.sigmoid(g)
+        silu_g = g * sig
+        du = dy * silu_g
+        dg = dy * u * sig * (1.0 + g * (1.0 - sig))
+        tl.store(dg_ptr + offs, dg, mask=mask)
+        tl.store(du_ptr + offs, du, mask=mask)
 
     @triton.jit
     def _attn_gate_mul_sigmoid_fwd_kernel(
@@ -652,10 +757,13 @@ class _FusedCenteredRMSNormResPreFn(torch.autograd.Function):
         sm_count = torch.cuda.get_device_properties(x2d.device).multi_processor_count
         num_progs = min(N, max(sm_count * 2, 64))
 
+        compute_dw1 = bool(ctx.needs_input_grad[2])
+        compute_dw2 = bool(has_second and ctx.needs_input_grad[4])
+
         dx2d = torch.empty_like(x2d)
         dres2d = torch.empty_like(x2d) if has_second else dmid2d
-        dw1_part = torch.empty((num_progs, H), device=x2d.device, dtype=torch.float32)
-        dw2_part = torch.empty((num_progs, H), device=x2d.device, dtype=torch.float32) if has_second else dw1_part
+        dw1_part = torch.empty((num_progs, H), device=x2d.device, dtype=torch.float32) if compute_dw1 else r1
+        dw2_part = torch.empty((num_progs, H), device=x2d.device, dtype=torch.float32) if compute_dw2 else r1
 
         _centered_rmsnorm_res_pre_bwd_kernel[(num_progs,)](
             dmid2d,
@@ -679,12 +787,14 @@ class _FusedCenteredRMSNormResPreFn(torch.autograd.Function):
             N,
             H,
             HAS_SECOND=has_second,
+            COMPUTE_DW1=compute_dw1,
+            COMPUTE_DW2=compute_dw2,
             BLOCK_H=ctx.block_h,
             num_warps=ctx.num_warps,
         )
-        dw1 = dw1_part.sum(dim=0).to(w1.dtype)
+        dw1 = dw1_part.sum(dim=0).to(w1.dtype) if compute_dw1 else None
         if has_second:
-            dw2 = dw2_part.sum(dim=0).to(w2.dtype)
+            dw2 = dw2_part.sum(dim=0).to(w2.dtype) if compute_dw2 else None
             return dx2d.view(orig_shape), dres2d.view(orig_shape), dw1, None, dw2, None
         return dx2d.view(orig_shape), dmid2d.view(orig_shape), dw1, None, None, None
 
@@ -771,3 +881,107 @@ def fused_attn_gate_mul_sigmoid(attn_out: torch.Tensor, gate: torch.Tensor) -> t
     if _use_triton(attn_out) and attn_out.ndim == 4 and gate.ndim == 3 and attn_out.shape[-1] <= 512:
         return _FusedAttnGateMulSigmoidFn.apply(attn_out, gate)
     return attn_out.reshape(*attn_out.shape[:2], -1).contiguous() * torch.sigmoid(gate)
+
+
+
+class _FusedCenteredRMSNormFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+        orig_shape = x.shape
+        H = orig_shape[-1]
+        x2d = x.reshape(-1, H).contiguous()
+        N = x2d.shape[0]
+        block_h = triton.next_power_of_2(H)
+        num_warps = 8 if block_h >= 4096 else 4
+        out2d = torch.empty_like(x2d)
+        r = torch.empty((N,), device=x.device, dtype=torch.float32)
+        _centered_rmsnorm_fwd_kernel[(N,)](
+            x2d,
+            weight,
+            out2d,
+            r,
+            x2d.stride(0),
+            out2d.stride(0),
+            H,
+            eps,
+            BLOCK_H=block_h,
+            num_warps=num_warps,
+        )
+        ctx.orig_shape = orig_shape
+        ctx.block_h = block_h
+        ctx.num_warps = num_warps
+        ctx.save_for_backward(x2d, weight, r)
+        return out2d.view(orig_shape)
+
+    @staticmethod
+    def backward(ctx: Any, dy: torch.Tensor):
+        x2d, weight, r = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        H = orig_shape[-1]
+        dy2d = dy.reshape(-1, H).contiguous()
+        N = x2d.shape[0]
+        compute_dw = bool(ctx.needs_input_grad[1])
+        sm_count = torch.cuda.get_device_properties(x2d.device).multi_processor_count
+        num_progs = min(N, max(sm_count * 2, 64))
+        dx2d = torch.empty_like(x2d)
+        dw_part = torch.empty((num_progs, H), device=x2d.device, dtype=torch.float32) if compute_dw else r
+        _centered_rmsnorm_bwd_kernel[(num_progs,)](
+            dy2d,
+            x2d,
+            weight,
+            r,
+            dx2d,
+            dw_part,
+            dy2d.stride(0),
+            x2d.stride(0),
+            dx2d.stride(0),
+            N,
+            H,
+            COMPUTE_DW=compute_dw,
+            BLOCK_H=ctx.block_h,
+            num_warps=ctx.num_warps,
+        )
+        dw = dw_part.sum(dim=0).to(weight.dtype) if compute_dw else None
+        return dx2d.view(orig_shape), dw, None
+
+
+def fused_centered_rmsnorm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+    """Computes ``(x.float() * rsqrt(mean(x.float()^2) + eps) * (1 + weight.float())).to(x.dtype)``."""
+    if _use_triton(x) and x.shape[-1] <= 16384:
+        return _FusedCenteredRMSNormFn.apply(x, weight, float(eps))
+    return _centered_rmsnorm_eager(x, weight, eps)
+
+
+class _FusedSiLUMulFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
+        g_c = gate.contiguous()
+        u_c = up.contiguous()
+        out = torch.empty_like(g_c)
+        numel = g_c.numel()
+        if numel > 0:
+            block = 1024
+            grid = ((numel + block - 1) // block,)
+            _silu_mul_fwd_kernel[grid](g_c, u_c, out, numel, BLOCK=block, num_warps=8)
+        ctx.save_for_backward(g_c, u_c)
+        return out
+
+    @staticmethod
+    def backward(ctx: Any, dy: torch.Tensor):
+        g_c, u_c = ctx.saved_tensors
+        dy_c = dy.contiguous()
+        dg = torch.empty_like(g_c)
+        du = torch.empty_like(u_c)
+        numel = g_c.numel()
+        if numel > 0:
+            block = 1024
+            grid = ((numel + block - 1) // block,)
+            _silu_mul_bwd_kernel[grid](dy_c, g_c, u_c, dg, du, numel, BLOCK=block, num_warps=8)
+        return dg, du
+
+
+def fused_silu_mul(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
+    """Fused 1D Triton ``F.silu(gate) * up`` with exact fp32 sigmoid math and zero intermediate tensor."""
+    if _use_triton(gate) and gate.shape == up.shape and gate.dtype == up.dtype:
+        return _FusedSiLUMulFn.apply(gate, up)
+    return torch.nn.functional.silu(gate) * up
