@@ -13,6 +13,8 @@ import torch.nn.functional as F
 import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
 
+from halo.kernels.block_attention_residual import fused_block_attention_residual
+from halo.kernels.dynamic_short_conv import fused_dynamic_short_conv
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.introspection.param_roles import FP32_INTERLAYER_RESIDUAL_ATTR
@@ -46,10 +48,11 @@ def _router_forward(self, hidden_states: torch.Tensor) -> tuple[torch.Tensor, to
 
 
 def _block_attention_residual_forward(self, block_states, partial_block_states):
-    """Each position's queries attend over its block states, as two matmuls and a softmax over the blocks. Under SDPA the
-    memory-efficient kernel's backward holds a gradient tile of a whole query block per position, three times this peak
-    at Inkling-2-Small's width; upstream's attention interface runs the eager attention for this family, the same two
-    matmuls."""
+    """Each position's queries attend over its block states without materializing the stacked fp32 block tensor on
+    CUDA (atomic-free Triton kernels), falling back to the eager matmul form on CPU or when disabled."""
+    fused = fused_block_attention_residual(block_states, partial_block_states, self.norm, self.query)
+    if fused is not None:
+        return fused.unbind(0)
     stacked_states = torch.cat([block_states, partial_block_states.unsqueeze(-2)], dim=-2).float()
     stacked_states = self.norm(stacked_states)
     hidden_size = stacked_states.shape[-1]
@@ -81,6 +84,9 @@ def _message_attention_residual_forward(self, block_states, partial_block_states
     """Inkling-2-Mini's messages: a looped layer's four queries (query, key, value, MLP) attend over the previous
     pass's block states, as :func:`_block_attention_residual_forward`. Upstream hands them to the attention interface,
     which under ``inkling2_relative_flex`` would run the toolkit kernel on a call that has no heads."""
+    fused = fused_block_attention_residual(block_states, partial_block_states, self.norm, self.query[loop_layer_idx])
+    if fused is not None:
+        return fused.movedim(0, -2)
     stacked_states = torch.cat([block_states, partial_block_states.unsqueeze(-2)], dim=-2).float()
     stacked_states = self.norm(stacked_states)
     hidden_size = stacked_states.shape[-1]
@@ -236,12 +242,21 @@ def _short_convolution_forward(upstream):
 
 
 def _dynamic_short_convolution_forward(upstream):
-    """On a packed row, the upstream convolution with each tap's weight zeroed where it reaches into the previous
-    document; a row holding one document runs the upstream forward."""
+    """Fused atomic-free Triton convolution on CUDA (both unpacked and packed rows, avoiding the fp32 unfold tensor),
+    falling back to upstream or eager masked unfold on CPU/cached decode."""
 
     @takes_legacy_cache_names
     def forward(self, hidden_states, dynamic_input, cache=None, conv_mask=None, cache_offset=0, **kwargs):
         taps = () if cache is not None else _layer_crossing_taps(self, hidden_states)
+        if cache is None and hidden_states.is_cuda:
+            batch_size, seq_len, _ = hidden_states.shape
+            dynamic_weights = self.weight_proj(dynamic_input).view(
+                batch_size, seq_len, self.num_heads, self.conv_kernel_size
+            )
+            positions = self.document_positions[0] if taps else None
+            fused = fused_dynamic_short_conv(hidden_states, dynamic_weights, self.static_weight, conv_mask, positions)
+            if fused is not None:
+                return fused
         if not taps:
             return upstream(
                 self,
