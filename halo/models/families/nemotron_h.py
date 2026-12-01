@@ -15,6 +15,7 @@ import transformers.models.nemotron_h_omni.modeling_nemotron_h_omni as omni_mode
 import transformers.models.radio.modeling_radio as radio_modeling
 from torch import nn
 
+from halo.kernels.mamba2_ssd import hybrid_mamba2_chunk_scan
 from halo.models.attention.tensor_memo import TensorMemo
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.row_documents import row_documents
@@ -183,12 +184,20 @@ def _document_chunk_scan(
     }
     with torch.autocast(hidden_states.device.type, enabled=False):
         layout = None if seq_idx is None else _row_layout(seq_idx)
-        if layout is not None and sum(map(len, layout.lengths_per_row)) > hidden_states.shape[0]:
-            if initial_states is not None or return_final_states:
-                raise ValueError(
-                    "A row holding several documents has no one state to carry through a cache; seq_idx marks "
-                    "training rows, which take none."
-                )
+        multi_doc = layout is not None and sum(map(len, layout.lengths_per_row)) > hidden_states.shape[0]
+        if multi_doc and (initial_states is not None or return_final_states):
+            raise ValueError(
+                "A row holding several documents has no one state to carry through a cache; seq_idx marks "
+                "training rows, which take none."
+            )
+        if initial_states is None and not return_final_states:
+            fused = hybrid_mamba2_chunk_scan(
+                hidden_states, dt, A, B, C, chunk_size, D, dt_bias, dt_softplus, dt_limit,
+                seq_idx=seq_idx if multi_doc else None,
+            )
+            if fused is not None:
+                return fused
+        if multi_doc:
             return _scan_documents(layout, hidden_states, dt, A, B, C, initial_states=None, **scan_arguments)
         output, final_state = _grouped_chunk_scan(
             hidden_states, dt, A, B, C, initial_states=initial_states, **scan_arguments
