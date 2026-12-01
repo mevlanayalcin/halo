@@ -1,0 +1,28 @@
+{
+  "train_rows": 2000,
+  "train_unique_prompts": 60,
+  "eval_rows": 40,
+  "eval_unique_prompts": 40,
+  "train_eval_sha256_overlap": 0,
+  "train_families": {
+    "dpll_2sat_solver": 250,
+    "arc_consistency_ac3": 250,
+    "bellman_ford_negative_cycle": 250,
+    "dfa_minimization_equiv": 250,
+    "cellular_automaton_steps": 250,
+    "fixed_point_datalog_eval": 250,
+    "edit_distance_backtrack": 250,
+    "max_flow_edmonds_karp": 250
+  },
+  "eval_families": {
+    "dpll_2sat_solver": 2,
+    "arc_consistency_ac3": 6,
+    "bellman_ford_negative_cycle": 2,
+    "dfa_minimization_equiv": 2,
+    "cellular_automaton_steps": 8,
+    "fixed_point_datalog_eval": 2,
+    "edit_distance_backtrack": 16,
+    "max_flow_edmonds_karp": 2
+  },
+  "all_verified": true
+}
