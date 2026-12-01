@@ -35,6 +35,15 @@ _PATCHED = False
 UPSTREAM_MUSE_ATTN_FORWARD = muse_modeling.MuseGlimmerTextAttention.forward
 UPSTREAM_MUSE_LAYER_FORWARD = muse_modeling.MuseGlimmerTextDecoderLayer.forward
 UPSTREAM_MUSE_MODEL_FORWARD = muse_modeling.MuseGlimmerModel.forward
+UPSTREAM_MUSE_RMSNORM_FORWARD = muse_modeling.MuseGlimmerRMSNorm.forward
+
+
+def _muse_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    if not muse_glimmer_fused_enabled() or not hidden_states.is_cuda:
+        return UPSTREAM_MUSE_RMSNORM_FORWARD(self, hidden_states)
+    weight = self.weight.float() if getattr(self, "with_scale", False) and getattr(self, "weight", None) is not None else None
+    normed = torch.nn.functional.rms_norm(hidden_states.float(), (hidden_states.shape[-1],), weight, self.eps)
+    return normed.to(hidden_states.dtype)
 
 
 def _safe_image_hidden_states(self):
@@ -230,6 +239,7 @@ def apply_muse_glimmer_patches() -> None:
 
     muse_modeling.MuseGlimmerModelOutputWithPast.image_hidden_states = property(_safe_image_hidden_states)
     muse_modeling.MuseGlimmerCausalLMOutputWithPast.image_hidden_states = property(_safe_image_hidden_states)
+    muse_modeling.MuseGlimmerRMSNorm.forward = _muse_rmsnorm_forward
     muse_modeling.MuseGlimmerModel.forward = _muse_model_forward
     muse_modeling.MuseGlimmerTextAttention.forward = _muse_text_attention_forward
     patch_layer_forward(muse_modeling.MuseGlimmerTextDecoderLayer, _muse_decoder_layer_forward)

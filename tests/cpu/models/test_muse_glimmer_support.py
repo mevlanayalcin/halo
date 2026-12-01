@@ -10,6 +10,7 @@ from transformers import MuseGlimmerConfig, MuseGlimmerForConditionalGeneration
 
 from halo.distributed.context_parallel.families import ULYSSES_ATTENTION_MAP, MuseGlimmerUlyssesAttention
 from halo.models.families.muse_glimmer import apply_muse_glimmer_patches
+from halo.models.head_transform import resolve_head_transform_spec, verify_head_transform
 from halo.models.segment_markers import packing_isolation_is_measured
 
 
@@ -98,3 +99,13 @@ def test_muse_glimmer_patched_forward_backward_matches_upstream(monkeypatch, gra
         torch.testing.assert_close(p_cand.grad, p_ref.grad, atol=1e-4, rtol=1e-4, msg=f"Grad mismatch on {name}")
         checked += 1
     assert checked > 20
+
+
+def test_muse_glimmer_head_transform():
+    cfg = _tiny_muse_config()
+    spec = resolve_head_transform_spec(MuseGlimmerForConditionalGeneration)
+    transform = spec.transform(cfg)
+    assert transform.logit_scale == cfg.text_config.output_multiplier
+    assert transform.softcap == cfg.text_config.final_logit_softcapping
+    verified = verify_head_transform(MuseGlimmerForConditionalGeneration, cfg)
+    assert verified == transform

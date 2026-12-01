@@ -444,8 +444,10 @@ class _FusedMuseQKNormRopeFn(torch.autograd.Function):
         half_d = D // 2
         block_half = triton.next_power_of_2(half_d)
 
-        q_out = torch.empty((B, Hq, S, D), device=q_in.device, dtype=q_in.dtype)
-        k_out = torch.empty((B, Hkv, S, D), device=k_in.device, dtype=k_in.dtype)
+        # Allocate in [B, S, H, D] layout and return a zero-copy [B, H, S, D] view:
+        # Triton writes coalesced across heads, and FlashAttention-2/3 .transpose(1, 2) is zero-copy contiguous!
+        q_out = torch.empty((B, S, Hq, D), device=q_in.device, dtype=q_in.dtype).transpose(1, 2)
+        k_out = torch.empty((B, S, Hkv, D), device=k_in.device, dtype=k_in.dtype).transpose(1, 2)
         rstd = torch.empty((B * S, Hq + Hkv), device=q_in.device, dtype=torch.float32)
 
         has_rope = cos is not None and sin is not None
