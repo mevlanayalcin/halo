@@ -16,6 +16,7 @@ import transformers.models.radio.modeling_radio as radio_modeling
 from torch import nn
 
 from halo.kernels.mamba2_ssd import hybrid_mamba2_chunk_scan
+from halo.kernels.nemotron_grouped_rms_norm_gated import fused_nemotron_grouped_rms_norm_gated
 from halo.models.attention.tensor_memo import TensorMemo
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.row_documents import row_documents
@@ -258,6 +259,23 @@ def _patch_peft_mamba_target_check(stock_check) -> None:
     peft_tuners_utils._check_lora_target_modules_mamba = check
 
 
+
+def _patch_grouped_rms_norm_gated() -> None:
+    """Replace ``NemotronHRMSNormGated.forward`` with the fused Triton grouped gated RMSNorm kernel on CUDA."""
+    norm_cls = nemotron_modeling.NemotronHRMSNormGated
+    original_forward = norm_cls.forward
+
+    @functools.wraps(original_forward)
+    def forward(self, hidden_states, gate=None):
+        fused = fused_nemotron_grouped_rms_norm_gated(
+            hidden_states, self.weight, self.group_size, self.variance_epsilon, gate=gate
+        )
+        if fused is not None:
+            return fused
+        return original_forward(self, hidden_states, gate=gate)
+
+    patch_layer_forward(norm_cls, forward)
+
 def _patch_radio_layer_scale() -> None:
     """The release stores no ``lambda1`` and neither engine reads one, so a trained value would serve as 1.0. A buffer,
     since an eager load of a checkpoint carrying it would turn a frozen parameter trainable again."""
@@ -322,12 +340,16 @@ def apply_nemotron_h_patches() -> None:
     verify_upstream_parameters(
         mixer_cls.forward, ("self", "hidden_states", "cache", "attention_mask", "kwargs"), patch
     )
+    verify_upstream_parameters(
+        nemotron_modeling.NemotronHRMSNormGated.forward, ("self", "hidden_states", "gate"), patch
+    )
     verify_upstream_parameters(radio_modeling.RadioLayerScale.__init__, ("self", "config"), patch)
     peft_mamba_check = _require_peft_mamba_target_check()
     verify_upstream_parameters(peft_mamba_check, ("peft_config", "model", "target_name"), patch)
     nemotron_modeling.mamba2_chunk_scan = _document_chunk_scan
     nemotron_modeling.mamba2_split_conv1d_scan_combined = _no_fused_scan
     _patch_mamba_mixer()
+    _patch_grouped_rms_norm_gated()
     _patch_radio_layer_scale()
     _patch_peft_mamba_target_check(peft_mamba_check)
     if is_global_main_process():
