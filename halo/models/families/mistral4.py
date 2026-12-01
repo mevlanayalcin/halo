@@ -1,0 +1,284 @@
+"""Toolkit patches for Mistral 4 (and its ``Mistral3ForConditionalGeneration`` wrapper):
+
+1. Fused linear cross-entropy on ``Mistral3ForConditionalGeneration`` (``HALO_MISTRAL3_FUSED_HEAD_LOSS``, default
+   ``1``), avoiding materializing the ``[B*S, 131072]`` fp32 logits plane (17 GiB/GPU at 32k) that Liger skips on the
+   multimodal wrapper.
+2. Fused Triton MLA query RoPE + transpose + Llama-4 logarithmic query scaling, and fused Triton KV-expand + shared
+   ``k_rot`` RoPE (``HALO_MISTRAL4_MLA_KERNEL``, default ``1``) on ``Mistral4Attention`` when ``cache is None``.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+import os
+
+import torch
+import transformers.models.mistral3.modeling_mistral3 as mistral3_modeling
+import transformers.models.mistral4.modeling_mistral4 as mistral4_modeling
+from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
+
+from halo.kernels.logprobs import LABEL_IGNORE_INDEX
+from halo.kernels.mistral4_mla import (
+    fused_mistral4_kv_prep,
+    fused_mistral4_query_prep,
+    mistral4_mla_kernel_enabled,
+)
+from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
+from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM
+from halo.models.upstream.upstream_guard import verify_upstream_parameters
+from halo.runtime.ranks import is_global_main_process
+
+logger = logging.getLogger(__name__)
+
+_IDENTITY_HEAD = IDENTITY_HEAD_TRANSFORM
+
+
+def mistral3_fused_head_enabled() -> bool:
+    return os.environ.get("HALO_MISTRAL3_FUSED_HEAD_LOSS", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _can_use_fused_mistral3_head(model, labels, shift_labels, logits_to_keep) -> bool:
+    if not mistral3_fused_head_enabled():
+        return False
+    if labels is None and shift_labels is None:
+        return False
+    if not (isinstance(logits_to_keep, int) and logits_to_keep == 0):
+        return False
+    head = getattr(model, "lm_head", None)
+    if not isinstance(head, torch.nn.Linear) or not head.weight.is_cuda:
+        return False
+    return not any(getattr(m, "base_layer", None) is head for m in model.modules())
+
+
+def _patch_mistral3_fused_head() -> None:
+    cls = mistral3_modeling.Mistral3ForConditionalGeneration
+    original_forward = cls.forward
+    if getattr(original_forward, "_halo_mistral3_fused_head", False):
+        return
+
+    @functools.wraps(original_forward)
+    def forward(
+        self,
+        input_ids=None,
+        pixel_values=None,
+        attention_mask=None,
+        position_ids=None,
+        cache=None,
+        inputs_embeds=None,
+        labels=None,
+        use_cache=None,
+        logits_to_keep=0,
+        image_sizes=None,
+        mm_encoder_outputs=None,
+        **kwargs,
+    ):
+        shift_labels = kwargs.get("shift_labels")
+        if not _can_use_fused_mistral3_head(self, labels, shift_labels, logits_to_keep):
+            return original_forward(
+                self,
+                input_ids=input_ids,
+                pixel_values=pixel_values,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                cache=cache,
+                inputs_embeds=inputs_embeds,
+                labels=labels,
+                use_cache=use_cache,
+                logits_to_keep=logits_to_keep,
+                image_sizes=image_sizes,
+                mm_encoder_outputs=mm_encoder_outputs,
+                **kwargs,
+            )
+
+        num_items_in_batch = kwargs.pop("num_items_in_batch", None)
+        return_token_accuracy = kwargs.pop("return_token_accuracy", False)
+        kwargs.pop("shift_labels", None)
+
+        outputs = self.model(
+            input_ids=input_ids,
+            pixel_values=pixel_values,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            cache=cache,
+            inputs_embeds=inputs_embeds,
+            use_cache=use_cache,
+            image_sizes=image_sizes,
+            mm_encoder_outputs=mm_encoder_outputs,
+            **kwargs,
+        )
+
+        hidden_states = outputs[0]
+        if shift_labels is None:
+            flat_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
+            flat_targets = labels[:, 1:].reshape(-1)
+        else:
+            flat_hidden = hidden_states.reshape(-1, hidden_states.shape[-1])
+            flat_targets = shift_labels.reshape(-1)
+
+        frozen_head = not self.lm_head.weight.requires_grad and (
+            self.lm_head.bias is None or not self.lm_head.bias.requires_grad
+        )
+        loss_sum, predicted_tokens = fused_head_ce_sum(
+            self.lm_head,
+            _IDENTITY_HEAD,
+            flat_hidden,
+            flat_targets,
+            frozen_head=frozen_head,
+        )
+        if num_items_in_batch is not None:
+            denom = (
+                num_items_in_batch.to(loss_sum.device)
+                if isinstance(num_items_in_batch, torch.Tensor)
+                else num_items_in_batch
+            )
+            loss = loss_sum / denom
+        else:
+            valid = (flat_targets != LABEL_IGNORE_INDEX).sum().clamp(min=1)
+            loss = loss_sum / valid
+
+        out = mistral3_modeling.Mistral3CausalLMOutputWithPast(
+            loss=loss,
+            logits=None,
+            cache=outputs.cache,
+            hidden_states=outputs.hidden_states,
+            attentions=outputs.attentions,
+            image_outputs=outputs.image_outputs,
+        )
+        if return_token_accuracy:
+            valid_mask = flat_targets != LABEL_IGNORE_INDEX
+            valid_count = valid_mask.sum().clamp(min=1)
+            out.token_accuracy = ((predicted_tokens == flat_targets) & valid_mask).sum().float() / valid_count
+        return out
+
+    forward._halo_mistral3_fused_head = True
+    cls.forward = forward
+
+
+def _patch_mistral4_attention() -> None:
+    attn_cls = mistral4_modeling.Mistral4Attention
+    original_forward = attn_cls.forward
+    if getattr(original_forward, "_halo_mistral4_mla", False):
+        return
+
+    @functools.wraps(original_forward)
+    def forward(
+        self,
+        hidden_states,
+        position_embeddings,
+        attention_mask,
+        position_ids,
+        cache=None,
+        **kwargs,
+    ):
+        if (
+            cache is not None
+            or not mistral4_mla_kernel_enabled()
+            or not hidden_states.is_cuda
+            or self.qk_rope_head_dim % 2 != 0
+        ):
+            return original_forward(
+                self,
+                hidden_states=hidden_states,
+                position_embeddings=position_embeddings,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                cache=cache,
+                **kwargs,
+            )
+
+        batch_size, seq_length = hidden_states.shape[:-1]
+        cos, sin = position_embeddings
+        rope_interleave = bool(self.config.rope_interleave)
+        rope_params = self.config.rope_parameters or {}
+        beta = rope_params.get("llama_4_scaling_beta")
+        max_pos = rope_params.get("original_max_position_embeddings")
+
+        if self.q_lora_rank is None:
+            q_raw = self.q_proj(hidden_states)
+        else:
+            q_raw = self.q_b_proj(self.q_a_layernorm(self.q_a_proj(hidden_states)))
+        q_4d = q_raw.view(batch_size, seq_length, -1, self.qk_head_dim)
+        query_states = fused_mistral4_query_prep(
+            q_4d,
+            cos,
+            sin,
+            position_ids,
+            d_nope=self.qk_nope_head_dim,
+            d_rope=self.qk_rope_head_dim,
+            rope_interleave=rope_interleave,
+            beta=beta,
+            max_pos=max_pos,
+        )
+
+        compressed_kv = self.kv_a_proj_with_mqa(hidden_states)
+        kv_pass, k_rot = torch.split(compressed_kv, [self.kv_lora_rank, self.qk_rope_head_dim], dim=-1)
+        kv_b_out = self.kv_b_proj(self.kv_a_layernorm(kv_pass)).view(
+            batch_size, seq_length, -1, self.qk_nope_head_dim + self.v_head_dim
+        )
+        key_states, value_states = fused_mistral4_kv_prep(
+            kv_b_out,
+            k_rot,
+            cos,
+            sin,
+            d_nope=self.qk_nope_head_dim,
+            d_rope=self.qk_rope_head_dim,
+            d_v=self.v_head_dim,
+            rope_interleave=rope_interleave,
+        )
+
+        attention_interface = ALL_ATTENTION_FUNCTIONS.get_interface(
+            self.config._attn_implementation, mistral4_modeling.eager_attention_forward
+        )
+        attn_output, attn_weights = attention_interface(
+            self,
+            query_states,
+            key_states,
+            value_states,
+            attention_mask,
+            dropout=0.0 if not self.training else self.attention_dropout,
+            scaling=self.scaling,
+            position_ids=position_ids,
+            **kwargs,
+        )
+        attn_output = attn_output.reshape(batch_size, seq_length, -1).contiguous()
+        attn_output = self.o_proj(attn_output)
+        return attn_output, attn_weights
+
+    forward._halo_mistral4_mla = True
+    patch_layer_forward(attn_cls, forward)
+
+
+def apply_mistral4_patches() -> None:
+    if getattr(mistral4_modeling.Mistral4Attention.forward, "_halo_mistral4_mla", False):
+        return
+    patch = "apply_mistral4_patches"
+    verify_upstream_parameters(
+        mistral4_modeling.Mistral4Attention.forward,
+        ("self", "hidden_states", "position_embeddings", "attention_mask", "position_ids", "cache", "kwargs"),
+        patch,
+    )
+    verify_upstream_parameters(
+        mistral3_modeling.Mistral3ForConditionalGeneration.forward,
+        (
+            "self",
+            "input_ids",
+            "pixel_values",
+            "attention_mask",
+            "position_ids",
+            "cache",
+            "inputs_embeds",
+            "labels",
+            "use_cache",
+            "logits_to_keep",
+            "image_sizes",
+            "mm_encoder_outputs",
+            "kwargs",
+        ),
+        patch,
+    )
+    _patch_mistral4_attention()
+    _patch_mistral3_fused_head()
+    if is_global_main_process():
+        logger.info("Patched Mistral 4 with fused Triton MLA RoPE/scale/KV-expand and Mistral3 fused linear CE")
