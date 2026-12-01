@@ -1,0 +1,29 @@
+{
+  "train_rows": 2400,
+  "train_unique_prompts": 359,
+  "eval_rows": 148,
+  "eval_unique_prompts": 148,
+  "train_eval_sha256_overlap": 0,
+  "train_families": {
+    "window_top_k_cumulative_share": 300,
+    "gaps_and_islands_streaks": 300,
+    "outer_join_anti_null_trap": 300,
+    "temporal_concurrency_sweep": 300,
+    "recursive_bom_rollup": 300,
+    "double_entry_ledger_audit": 300,
+    "cohort_retention_rate": 300,
+    "rolling_window_anomaly": 300
+  },
+  "eval_families": {
+    "window_top_k_cumulative_share": 20,
+    "gaps_and_islands_streaks": 20,
+    "outer_join_anti_null_trap": 20,
+    "temporal_concurrency_sweep": 8,
+    "recursive_bom_rollup": 20,
+    "double_entry_ledger_audit": 20,
+    "cohort_retention_rate": 20,
+    "rolling_window_anomaly": 20
+  },
+  "fixtures_per_eval_item": 3,
+  "all_verified": true
+}
