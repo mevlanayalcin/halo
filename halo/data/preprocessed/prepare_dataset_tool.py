@@ -93,7 +93,7 @@ def load_tokenizer(config: PreprocessingConfig, *, prewarm_gigatoken: bool = Tru
     logger.info(f"Loading tokenizer from {config.model_name_or_path}")
     gt_fut = None
     pool = None
-    if prewarm_gigatoken and config.mode == "text" and not config.is_vlm and os.path.isdir(config.model_name_or_path):
+    if prewarm_gigatoken and getattr(config, "mode", None) == "text" and not getattr(config, "is_vlm", False) and os.path.isdir(config.model_name_or_path):
         pool = ThreadPoolExecutor(max_workers=1)
         gt_fut = pool.submit(try_build_gigatoken_from_path, config.model_name_or_path)
     try:
@@ -105,7 +105,7 @@ def load_tokenizer(config: PreprocessingConfig, *, prewarm_gigatoken: bool = Tru
             pool.shutdown(wait=True)
         else:
             gt = None
-    if prewarm_gigatoken and config.mode == "text" and not config.is_vlm:
+    if prewarm_gigatoken and getattr(config, "mode", None) == "text" and not getattr(config, "is_vlm", False):
         if gt is not None:
             register_gigatoken_for_tokenizer(tokenizer, gt)
         else:
@@ -134,7 +134,8 @@ def load_vlm_processor(config: PreprocessingConfig):
 
 def _declared_input_columns(config: PreprocessingConfig) -> list[str] | None:
     """Columns this preparation reads, so a local Parquet source can skip decompressing unused columns."""
-    rendered = config.text_field if config.mode == "text" else config.conversation_field
+    mode = getattr(config, "mode", None)
+    rendered = getattr(config, "text_field", None) if mode == "text" else getattr(config, "conversation_field", None)
     cols = [
         c
         for c in dict.fromkeys((rendered, *(getattr(config, k, None) for k in (*TEMPLATE_COLUMN_KNOBS, "images_field"))))
@@ -307,13 +308,21 @@ def bake(
     logger.info(f"Processing dataset into {output_dir}")
     shutil.rmtree(scratch, ignore_errors=True)
     with scratch_dataset_maps(scratch):
-        metadata = preprocess_dataset(
-            dataset=dataset,
-            tokenizer_or_processor=tokenizer_or_processor,
-            config=config,
-            output_dir=output_dir,
-            pretokenized_train=pretokenized_train,
-        )["metadata"]
+        if pretokenized_train is not None:
+            metadata = preprocess_dataset(
+                dataset=dataset,
+                tokenizer_or_processor=tokenizer_or_processor,
+                config=config,
+                output_dir=output_dir,
+                pretokenized_train=pretokenized_train,
+            )["metadata"]
+        else:
+            metadata = preprocess_dataset(
+                dataset=dataset,
+                tokenizer_or_processor=tokenizer_or_processor,
+                config=config,
+                output_dir=output_dir,
+            )["metadata"]
 
     logger.info("=" * 60)
     logger.info("Preprocessing Complete")
@@ -401,12 +410,16 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
         else:
             streamed = None
             if (
-                config.mode == "text"
-                and not args.test_size
+                getattr(config, "mode", None) == "text"
+                and not getattr(args, "test_size", None)
                 and config.num_shards == 1
+                and isinstance(args.input, str)
                 and os.path.isfile(args.input)
                 and args.input.endswith(".parquet")
             ):
+                has_tok_overrides = bool(
+                    config.pad_token or config.eos_token or config.bos_token or config.chat_template
+                )
                 streamed = fast_stream_parquet_text_and_tokenizer(
                     args.input,
                     config.model_name_or_path,
@@ -418,29 +431,29 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
                     truncate=not config.pack_sequences,
                     include_attention_mask=not config.pack_sequences,
                     num_threads=config.num_proc or available_cpu_count(),
+                    has_tokenizer_overrides=has_tok_overrides,
                 )
             if streamed is not None:
                 tokenizer_or_processor, pretokenized_train = streamed
             else:
-                def _load_ds():
-                    with parquet_columns_hint(needed_cols):
-                        return load_input_dataset(args)
-
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    tok_fut = pool.submit(load_tokenizer, config)
-                    ds_fut = pool.submit(_load_ds)
-                    tokenizer_or_processor = tok_fut.result()
-                    dataset = ds_fut.result()
+                # Run AutoTokenizer before multi-threaded Arrow Parquet reads to prevent Python GIL/allocator
+                # contention from starving large-vocab tokenizers (e.g., 200k-vocab o200k BPE).
+                tokenizer_or_processor = load_tokenizer(config)
+                with parquet_columns_hint(needed_cols):
+                    dataset = load_input_dataset(args)
                 require_declared_columns(dataset, config, args.input)
         try:
-            bake(
-                dataset,
-                tokenizer_or_processor,
-                config,
-                staged,
-                scratch,
-                pretokenized_train=pretokenized_train,
-            )
+            if pretokenized_train is not None:
+                bake(
+                    dataset,
+                    tokenizer_or_processor,
+                    config,
+                    staged,
+                    scratch,
+                    pretokenized_train=pretokenized_train,
+                )
+            else:
+                bake(dataset, tokenizer_or_processor, config, staged, scratch)
             if output_type == "local":
                 publish_local_output(staged, destination)
         except BaseException:

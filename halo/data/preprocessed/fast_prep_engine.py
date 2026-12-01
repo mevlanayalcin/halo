@@ -51,6 +51,11 @@ try:
 except ImportError:
     gigatoken = None
 
+try:
+    import tokenizers as _hf_tokenizers
+except ImportError:
+    _hf_tokenizers = None
+
 logger = logging.getLogger(__name__)
 
 _MIN_FAST_TEXT_ROWS = 64
@@ -1010,6 +1015,93 @@ def fast_tokenize_text_arrow(
     )
 
 
+class _FastTextTokenizerProxy:
+    """Lightweight Rust-backed tokenizer proxy for raw-text Parquet streaming.
+
+    Provides the exact metadata and special-token interface consumed by ``preprocess_dataset``
+    and ``_finalize_ak_tokenized`` without incurring Python ``AutoTokenizer.from_pretrained``
+    startup overhead or GIL contention against Rust ``gigatoken`` worker threads.
+    """
+
+    def __init__(
+        self,
+        *,
+        model_path: str,
+        backend_tokenizer: Any,
+        vocab_size: int,
+        eos_token: str,
+        eos_token_id: int,
+        bos_token: str | None,
+        bos_token_id: int | None,
+        pad_token: str,
+        pad_token_id: int | None,
+    ) -> None:
+        self.name_or_path = model_path
+        self.backend_tokenizer = backend_tokenizer
+        self._vocab_size = int(vocab_size)
+        self.eos_token = eos_token
+        self.eos_token_id = int(eos_token_id)
+        self.bos_token = bos_token
+        self.bos_token_id = None if bos_token_id is None else int(bos_token_id)
+        self.pad_token = pad_token
+        self.pad_token_id = None if pad_token_id is None else int(pad_token_id)
+        self.chat_template = None
+        self.is_fast = True
+
+    def __len__(self) -> int:
+        return self._vocab_size
+
+
+def _extract_token_str(val: Any) -> str | None:
+    if isinstance(val, str) and val:
+        return val
+    if isinstance(val, dict):
+        content = val.get("content")
+        if isinstance(content, str) and content:
+            return content
+    return None
+
+
+def _try_build_fast_text_tokenizer_proxy(model_path: str, rs_tok: Any, gt: Any) -> _FastTextTokenizerProxy | None:
+    """Construct a verified ``_FastTextTokenizerProxy`` from ``tokenizer_config.json`` + Rust ``tokenizers``."""
+    try:
+        cfg_path = os.path.join(model_path, "tokenizer_config.json")
+        stm_path = os.path.join(model_path, "special_tokens_map.json")
+        cfg = json.loads(Path(cfg_path).read_text(encoding="utf-8")) if os.path.isfile(cfg_path) else {}
+        stm = json.loads(Path(stm_path).read_text(encoding="utf-8")) if os.path.isfile(stm_path) else {}
+        if not isinstance(cfg, dict):
+            return None
+        if cfg.get("add_bos_token") is True or cfg.get("add_eos_token") is True:
+            return None
+        eos_token = _extract_token_str(cfg.get("eos_token")) or _extract_token_str(stm.get("eos_token"))
+        if eos_token is None:
+            return None
+        eos_id = rs_tok.token_to_id(eos_token)
+        if eos_id is None:
+            return None
+        bos_token = _extract_token_str(cfg.get("bos_token")) or _extract_token_str(stm.get("bos_token"))
+        bos_id = rs_tok.token_to_id(bos_token) if bos_token is not None else None
+        pad_token = _extract_token_str(cfg.get("pad_token")) or _extract_token_str(stm.get("pad_token")) or eos_token
+        pad_id = rs_tok.token_to_id(pad_token) if pad_token is not None else eos_id
+        rs_vocab = int(rs_tok.get_vocab_size(with_added_tokens=True))
+        gt_vocab = int(getattr(gt, "vocab_size", -1))
+        if rs_vocab <= 0 or rs_vocab != gt_vocab:
+            return None
+        return _FastTextTokenizerProxy(
+            model_path=model_path,
+            backend_tokenizer=rs_tok,
+            vocab_size=rs_vocab,
+            eos_token=eos_token,
+            eos_token_id=int(eos_id),
+            bos_token=bos_token,
+            bos_token_id=bos_id,
+            pad_token=pad_token,
+            pad_token_id=pad_id,
+        )
+    except Exception:
+        return None
+
+
 def fast_stream_parquet_text_and_tokenizer(
     parquet_path: str,
     model_path: str,
@@ -1022,10 +1114,12 @@ def fast_stream_parquet_text_and_tokenizer(
     truncate: bool,
     include_attention_mask: bool,
     num_threads: int,
+    has_tokenizer_overrides: bool = False,
 ) -> tuple[Any, Dataset] | None:
     """Stream-tokenize a local raw-text ``.parquet`` directly in Rust via ``gigatoken.ParquetFileSource`` concurrently
-    with ``load_tokenizer_fn()``. Eliminates intermediate Arrow string materialization while preserving schema checks,
-    VLM image-column guards, live parity verification, and bit-exact token IDs. Returns ``None`` to fall back."""
+    with HuggingFace Rust ``tokenizers.Tokenizer`` (falling back cleanly to ``load_tokenizer_fn()`` whenever
+    overrides, special-token insertion flags, or parity checks require it). Eliminates both intermediate Arrow string
+    materialization and Python GIL starvation while preserving bit-exact token IDs and metadata."""
     if (
         gigatoken is None
         or ak is None
@@ -1036,10 +1130,9 @@ def fast_stream_parquet_text_and_tokenizer(
         or not (isinstance(model_path, str) and os.path.isdir(model_path))
     ):
         return None
-    if not (
-        os.path.isfile(os.path.join(model_path, "tokenizer.json"))
-        or os.path.isfile(os.path.join(model_path, "tokenizer.model"))
-    ):
+    tok_json_path = os.path.join(model_path, "tokenizer.json")
+    has_tok_json = os.path.isfile(tok_json_path)
+    if not (has_tok_json or os.path.isfile(os.path.join(model_path, "tokenizer.model"))):
         return None
 
     try:
@@ -1059,36 +1152,54 @@ def fast_stream_parquet_text_and_tokenizer(
         num_rows = pf.metadata.num_rows
         if num_rows < _MIN_FAST_TEXT_ROWS:
             return None
-        # Sample up to 16 non-empty rows from row group 0 for live parity check against AutoTokenizer.
-        sample_tbl = pf.read_row_group(0, columns=[text_field], use_threads=False)
-        sample_texts: list[str] = []
-        for s in sample_tbl.column(text_field).slice(0, min(64, len(sample_tbl))).to_pylist():
-            if isinstance(s, str) and s:
-                sample_texts.append(s)
-                if len(sample_texts) >= 16:
-                    break
-        if not sample_texts:
-            return None
     except Exception:
         return None
+
+    use_rust_proxy = (not has_tokenizer_overrides) and has_tok_json and (_hf_tokenizers is not None)
+
+    def _sample_head_texts() -> list[tuple[int, str]]:
+        # Read only a single tiny batch from the first Parquet page instead of decoding the entire row group.
+        batch = next(pf.iter_batches(batch_size=64, columns=[text_field], use_threads=False), None)
+        if batch is None:
+            return []
+        out: list[tuple[int, str]] = []
+        for idx, s in enumerate(batch.column(0).to_pylist()):
+            if isinstance(s, str) and s:
+                out.append((idx, s))
+                if len(out) >= 16:
+                    break
+        return out
 
     def _rust_stream():
         gt = gigatoken.Tokenizer(model_path)
         ak_ids = gt.encode_files(gigatoken.ParquetFileSource([parquet_path], text_field), parallel=num_threads > 1)
         return gt, ak_ids
 
+    def _rust_verify_side():
+        samples = _sample_head_texts()
+        if not samples:
+            return None, samples, None
+        rs = _hf_tokenizers.Tokenizer.from_file(tok_json_path)
+        expected = [rs.encode(t, add_special_tokens=True).ids for _, t in samples]
+        return rs, samples, expected
+
+    tokenizer: Any = None
     try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            rust_fut = pool.submit(_rust_stream)
-            tok_fut = pool.submit(load_tokenizer_fn)
-            tokenizer = tok_fut.result()
-            gt, ak_ids = rust_fut.result()
+        if use_rust_proxy:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                rust_fut = pool.submit(_rust_stream)
+                verify_fut = pool.submit(_rust_verify_side)
+                rs_tok, sample_pairs, expected_ids = verify_fut.result()
+                gt, ak_ids = rust_fut.result()
+        else:
+            sample_pairs = _sample_head_texts()
+            gt, ak_ids = _rust_stream()
+            rs_tok, expected_ids = None, None
     except Exception as exc:
         logger.debug("Direct ParquetFileSource streaming unavailable (%s); falling back.", exc)
         return None
 
-    register_gigatoken_for_tokenizer(tokenizer, gt)
-    if not _verify_gigatoken_parity(gt, tokenizer, sample_texts):
+    if not sample_pairs:
         return None
 
     raw_offs = np.asarray(ak_ids.layout.offsets.data, dtype=np.int64)
@@ -1097,6 +1208,29 @@ def fast_stream_parquet_text_and_tokenizer(
     # If any null/empty document produced 0 tokens, fall back so exact empty-row rejection semantics run unchanged.
     if not bool(np.all(raw_offs[1:] > raw_offs[:-1])):
         return None
+    raw_vals = np.asarray(ak_ids.layout.content.data)
+
+    if rs_tok is not None and expected_ids is not None:
+        proxy = _try_build_fast_text_tokenizer_proxy(model_path, rs_tok, gt)
+        if proxy is not None:
+            parity_ok = True
+            for (row_idx, _text), exp in zip(sample_pairs, expected_ids, strict=True):
+                s0, s1 = int(raw_offs[row_idx]), int(raw_offs[row_idx + 1])
+                if raw_vals[s0:s1].tolist() != exp:
+                    parity_ok = False
+                    break
+            if parity_ok:
+                tokenizer = proxy
+
+    if tokenizer is None:
+        # Unstarved fallback: load AutoTokenizer AFTER Rust threads finish to avoid Python GIL/allocator contention.
+        tokenizer = load_tokenizer_fn()
+        register_gigatoken_for_tokenizer(tokenizer, gt)
+        sample_texts = [t for _, t in sample_pairs]
+        if not _verify_gigatoken_parity(gt, tokenizer, sample_texts):
+            return None
+    else:
+        register_gigatoken_for_tokenizer(tokenizer, gt)
 
     st = os.stat(parquet_path)
     src_tag = f"pqstream:{os.path.realpath(parquet_path)}:{st.st_size}:{st.st_mtime_ns}"
