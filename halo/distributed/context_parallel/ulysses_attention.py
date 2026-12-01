@@ -139,8 +139,9 @@ class UlyssesAttention(nn.Module):
         training-only, and the flash call takes causal masking from ``causal=``."""
         batch_size, local_seq_len, _ = hidden_states.shape
         query, key, value, *extras = self._project_qkv(hidden_states, batch_size, local_seq_len)
-        cos, sin = position_embeddings
-        query, key = self._apply_rotary(query, key, cos.unsqueeze(2), sin.unsqueeze(2), position_ids)
+        if position_embeddings is not None:
+            cos, sin = position_embeddings
+            query, key = self._apply_rotary(query, key, cos.unsqueeze(2), sin.unsqueeze(2), position_ids)
         query, key, value = sequence_to_heads(query, key, value, self.cp_group)
         attn_output = heads_to_sequence(self._attend(query, key, value), self.cp_group)
         attn_output = self._post_attention(attn_output.reshape(batch_size, local_seq_len, -1), *extras)
