@@ -27,7 +27,7 @@ def _pick(rng: random.Random, split: str, tr: list, ev: list):
 
 # 1. Recursive-descent arithmetic expression parser & evaluator (right-assoc **, unary -, //)
 def gen_expr_parser(rng: random.Random, split: str, idx: int) -> CompilerTask:
-    fn = _pick(rng, split, ["eval_arith_expr", "parse_int_expr", "compute_expr_ast"], ["interpret_arith", "evaluate_prec_expr"])
+    fn = _pick(rng, split, ["eval_arith_expr", "parse_int_expr", "compute_expr_ast", "run_arith_parser", "exec_int_expr"], ["interpret_arith", "evaluate_prec_expr", "parse_arith_int", "eval_rd_expr", "solve_int_grammar", "compute_prec_int", "run_rd_parser", "eval_strict_arith", "calc_grammar_expr", "parse_prec_tree", "exec_arith_rd", "eval_int_syntax", "reduce_arith_expr", "eval_prec_int", "parse_and_eval_int", "interpret_rd_arith"])
     prompt = (
         f"Implement `{fn}(expr: str) -> int` in pure Python WITHOUT using `eval`, `exec`, `ast`, or `compile`.\n\n"
         f"Grammar (from lowest to highest precedence):\n"
@@ -157,7 +157,7 @@ except ZeroDivisionError:
 
 # 2. Linear-Time Thompson NFA Regex Matcher (Zero ReDoS!)
 def gen_thompson_nfa(rng: random.Random, split: str, idx: int) -> CompilerTask:
-    fn = _pick(rng, split, ["nfa_fullmatch", "thompson_regex_match", "linear_regex_match"], ["eval_nfa_match", "check_thompson_regex"])
+    fn = _pick(rng, split, ["nfa_fullmatch", "thompson_regex_match", "linear_regex_match", "sim_nfa_regex", "run_thompson_nfa"], ["eval_nfa_match", "check_thompson_regex", "match_linear_nfa", "run_nfa_fullmatch", "test_thompson_nfa", "exec_nfa_regex", "verify_nfa_string", "linear_nfa_match", "thompson_fullmatch", "nfa_accepts_str", "sim_linear_regex", "check_nfa_full", "eval_thompson_str", "regex_nfa_check", "fullmatch_nfa_set", "parse_nfa_match"])
     prompt = (
         f"Implement `{fn}(pattern: str, text: str) -> bool` in pure Python WITHOUT using `re`.\n\n"
         f"Support full-string regex matching for literals, `.` (any char), `*` (0+), `+` (1+), `?` (0 or 1), `|` (alternation), and `(...)` grouping.\n"
@@ -283,7 +283,7 @@ assert {fn}("a?" * 25 + "a" * 25, "a" * 24) is False
 
 # 3. First-Order Unification with Occurs Check
 def gen_unifier(rng: random.Random, split: str, idx: int) -> CompilerTask:
-    fn = _pick(rng, split, ["unify_terms", "hm_unify", "solve_term_equations"], ["unify_type_terms", "resolve_unification"])
+    fn = _pick(rng, split, ["unify_terms", "hm_unify", "solve_term_equations", "compute_mgu", "unify_ast_terms"], ["unify_type_terms", "resolve_unification", "find_term_mgu", "eval_hm_unify", "check_occurs_unify", "derive_mgu_subst", "solve_hm_mgu", "match_type_terms", "compute_hm_mgu", "run_term_unify", "infer_term_mgu", "unify_first_order", "bind_type_mgu", "resolve_hm_terms", "verify_term_mgu", "build_term_unifier"])
     prompt = (
         f"Implement `{fn}(t1, t2) -> dict[str, object] | None` in pure Python.\n\n"
         f"Terms are represented as:\n"
@@ -348,7 +348,7 @@ assert {fn}(V("X"), V("X")) == {{}}
 
 # 4. SSA Constant Folding + Dead-Code Elimination
 def gen_ssa_opt(rng: random.Random, split: str, idx: int) -> CompilerTask:
-    fn = _pick(rng, split, ["optimize_ssa_ir", "fold_and_dce_ir", "simplify_ssa_block"], ["run_ssa_passes", "compact_ssa_ir"])
+    fn = _pick(rng, split, ["optimize_ssa_ir", "fold_and_dce_ir", "simplify_ssa_block", "reduce_ssa_ir", "clean_ssa_block"], ["run_ssa_passes", "compact_ssa_ir", "prune_ssa_block", "fold_ssa_block", "optimize_ir_block", "dce_and_fold_ssa", "elim_dead_ssa", "rewrite_ssa_ir", "shrink_ssa_block", "pass_fold_dce", "simplify_ir_ssa", "const_prop_dce", "eval_ssa_opt", "transform_ssa_ir", "refine_ssa_block", "clean_ir_passes"])
     prompt = (
         f"Implement `{fn}(instrs: list[tuple]) -> list[tuple]` in pure Python.\n\n"
         f"An SSA basic block is a list of instructions:\n"
@@ -451,7 +451,7 @@ assert len(opt) <= 3, f"expected <=3 instrs after folding+DCE, got {{opt}}"
 
 # 5. Deterministic Stack Bytecode VM with Gas Limit
 def gen_stack_vm(rng: random.Random, split: str, idx: int) -> CompilerTask:
-    fn = _pick(rng, split, ["exec_stack_vm", "run_bytecode_vm", "eval_stack_prog"], ["step_stack_vm", "interpret_bytecode"])
+    fn = _pick(rng, split, ["exec_stack_vm", "run_bytecode_vm", "eval_stack_prog", "sim_stack_vm", "vm_exec_prog"], ["step_stack_vm", "interpret_bytecode", "run_gas_vm", "eval_bytecode_vm", "exec_gas_stack", "sim_bytecode_vm", "dispatch_vm_ops", "process_stack_vm"])
     gas_lim = _pick(rng, split, [500, 1000], [400, 800])
     prompt = (
         f"Implement `{fn}(prog: list[tuple]) -> tuple[str, int | None]` in pure Python.\n\n"
@@ -537,7 +537,7 @@ assert {fn}([("JMP", 99)]) == ("BAD_PC", None)
 
 # 6. Linear-Scan Register Allocator
 def gen_regalloc(rng: random.Random, split: str, idx: int) -> CompilerTask:
-    fn = _pick(rng, split, ["linear_scan_regalloc", "allocate_registers_ls", "assign_phys_regs"], ["run_linear_scan", "map_virtual_regs"])
+    fn = _pick(rng, split, ["linear_scan_regalloc", "allocate_registers_ls", "assign_phys_regs", "regalloc_linear", "pack_live_regs"], ["run_linear_scan", "map_virtual_regs", "alloc_phys_regs", "assign_ls_regs", "eval_reg_scan", "solve_regalloc"])
     k_regs = _pick(rng, split, [2, 3, 4], [2, 3, 5])
     prompt = (
         f"Implement `{fn}(intervals: list[tuple[str, int, int]]) -> tuple[dict[str, int], set[str]]` in pure Python.\n\n"
@@ -600,7 +600,7 @@ for v1, r1 in reg_of.items():
 
 # 7. Strict RFC 3629 UTF-8 Byte Decoder (Rejecting Overlongs & Surrogates)
 def gen_utf8_decoder(rng: random.Random, split: str, idx: int) -> CompilerTask:
-    fn = _pick(rng, split, ["decode_strict_utf8", "parse_utf8_codepoints", "validate_utf8_bytes"], ["decode_rfc3629", "scan_utf8_strict"])
+    fn = _pick(rng, split, ["decode_strict_utf8", "parse_utf8_codepoints", "validate_utf8_bytes", "utf8_to_scalars", "strict_utf8_decode"], ["decode_rfc3629", "scan_utf8_strict", "parse_rfc3629_bytes", "extract_utf8_cps", "read_strict_utf8", "check_utf8_scalars", "utf8_scalar_decode", "eval_utf8_bytes", "verify_utf8_stream", "decode_utf8_ints", "convert_utf8_strict", "stream_utf8_cps", "audit_utf8_bytes", "unpack_strict_utf8", "parse_utf8_scalars", "strict_rfc3629"])
     prompt = (
         f"Implement `{fn}(data: bytes) -> list[int]` in pure Python WITHOUT calling `bytes.decode()` or `codecs`.\n\n"
         f"Decode `data` into Unicode scalar values (`list[int]`) strictly enforcing RFC 3629:\n"
@@ -657,7 +657,7 @@ for bad in [b"\\xc0\\xaf", b"\\xe0\\x80\\xaf", b"\\xed\\xa0\\x80", b"\\xf4\\x90\
 
 # 8. Strict Recursive JSON Schema Subset Validator
 def gen_json_schema(rng: random.Random, split: str, idx: int) -> CompilerTask:
-    fn = _pick(rng, split, ["validate_json_schema", "check_schema_errors", "audit_json_doc"], ["verify_schema_doc", "collect_schema_errors"])
+    fn = _pick(rng, split, ["validate_json_schema", "check_schema_errors", "audit_json_doc", "lint_json_schema", "eval_json_schema"], ["verify_schema_doc", "collect_schema_errors", "inspect_json_schema", "report_schema_errs", "run_json_validator", "check_doc_schema", "test_json_schema", "match_schema_doc", "find_schema_errors", "validate_doc_tree", "scan_json_schema", "enforce_json_schema", "eval_schema_errs", "verify_json_tree", "audit_schema_doc", "parse_schema_errs"])
     prompt = (
         f"Implement `{fn}(doc, schema: dict) -> list[str]` in pure Python.\n\n"
         f"Validate `doc` against a recursive JSON Schema subset and return a sorted list of error strings `'path: reason'` (empty list if valid):\n"
