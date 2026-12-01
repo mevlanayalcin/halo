@@ -1,8 +1,8 @@
 {
   "train_rows": 2000,
-  "train_unique_prompts": 48,
-  "eval_rows": 32,
-  "eval_unique_prompts": 32,
+  "train_unique_prompts": 85,
+  "eval_rows": 128,
+  "eval_unique_prompts": 128,
   "train_eval_sha256_overlap": 0,
   "train_families": {
     "amm_constant_product_fee": 250,
@@ -15,14 +15,14 @@
     "clmm_tick_liquidity_math": 250
   },
   "eval_families": {
-    "amm_constant_product_fee": 6,
-    "clob_price_time_matcher": 2,
-    "perp_margin_liquidation": 6,
-    "merkle_proof_verifier": 4,
-    "twap_vwap_oracle_guard": 6,
-    "fixed_point_interest_accrual": 4,
-    "settlement_netting_clearing": 2,
-    "clmm_tick_liquidity_math": 2
+    "amm_constant_product_fee": 16,
+    "clob_price_time_matcher": 16,
+    "perp_margin_liquidation": 16,
+    "merkle_proof_verifier": 16,
+    "twap_vwap_oracle_guard": 16,
+    "fixed_point_interest_accrual": 16,
+    "settlement_netting_clearing": 16,
+    "clmm_tick_liquidity_math": 16
   },
   "all_verified": true
 }

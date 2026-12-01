@@ -28,8 +28,8 @@ def _pick(rng: random.Random, split: str, tr: list, ev: list):
 
 # 1. Constant-Product AMM Exact Integer Swap + Fee
 def gen_amm_swap(rng: random.Random, split: str, idx: int) -> QuantTask:
-    fn = _pick(rng, split, ["simulate_cpmm_swaps", "execute_v2_pool", "run_xyk_swaps"], ["apply_cpmm_trades", "evaluate_xyk_pool"])
-    fee_bps = _pick(rng, split, [20, 30, 50], [15, 25, 40])
+    fn = _pick(rng, split, ["simulate_cpmm_swaps", "execute_v2_pool", "run_xyk_swaps", "step_amm_pool", "price_cpmm_batch"], ["apply_cpmm_trades", "evaluate_xyk_pool", "settle_cpmm_swaps", "run_v2_trades", "calc_xyk_swaps", "exec_amm_batch"])
+    fee_bps = _pick(rng, split, [20, 30, 50, 100], [15, 25, 40, 60])
     prompt = (
         f"Implement `{fn}(res_a: int, res_b: int, trades: list[tuple[str, int]]) -> tuple[int, int, list[int]]` in pure integer Python.\n\n"
         f"Simulate an exact constant-product AMM (`x * y = k`) with fee `{fee_bps}` bps (`fee_num = {10000 - fee_bps}`, `fee_den = 10000`):\n"
@@ -82,7 +82,7 @@ assert {fn}(100, 100, [("A_TO_B", 0)]) == (100, 100, [0])
 
 # 2. Central Limit Order Book (CLOB) Matching Engine (LIMIT / IOC / FOK)
 def gen_clob_matcher(rng: random.Random, split: str, idx: int) -> QuantTask:
-    fn = _pick(rng, split, ["match_clob_orders", "run_orderbook", "process_limit_book"], ["execute_clob_stream", "clear_order_book"])
+    fn = _pick(rng, split, ["match_clob_orders", "run_orderbook", "process_limit_book", "match_exchange_book", "step_limit_orders"], ["execute_clob_stream", "clear_order_book", "eval_clob_engine", "dispatch_book_orders", "settle_clob_queue", "fill_limit_orders", "run_matching_core", "apply_clob_batch", "process_clob_events", "book_match_stream", "cross_order_book", "sim_clob_engine", "route_limit_book", "orderbook_fill_run", "clob_clear_events", "match_tif_orders"])
     prompt = (
         f"Implement `{fn}(orders: list[tuple[str, str, str, int, int]]) -> tuple[list[tuple[str, str, int, int]], dict[str, list[tuple[int, int]]]]` in pure Python.\n\n"
         f"Each order is `(order_id, side, tif, price, qty)` where `side in ('BUY', 'SELL')`, `tif in ('GTC', 'IOC', 'FOK')`, `price > 0`, `qty > 0`.\n"
@@ -160,7 +160,7 @@ assert book == {{"bids": [(101, 4)], "asks": []}}, f"book={{book}}"
 
 # 3. Exact Decimal Perpetual Margin & Liquidation Risk Engine
 def gen_perp_margin(rng: random.Random, split: str, idx: int) -> QuantTask:
-    fn = _pick(rng, split, ["evaluate_perp_margin", "check_cross_margin", "compute_account_risk"], ["audit_perp_account", "assess_margin_health"])
+    fn = _pick(rng, split, ["evaluate_perp_margin", "check_cross_margin", "compute_account_risk", "calc_perp_risk", "score_margin_acct"], ["audit_perp_account", "assess_margin_health", "check_perp_liq", "compute_cross_risk", "inspect_perp_margin", "verify_margin_ratio"])
     mmr_bps = _pick(rng, split, [500, 600, 750], [400, 650, 800])
     prompt = (
         f"Implement `{fn}(collateral: str, positions: list[tuple[str, str, str, str]]) -> dict[str, str | bool]` in pure Python using `decimal.Decimal` (never float!).\n\n"
@@ -210,8 +210,8 @@ assert {fn}("0", [])["is_liquidatable"] is False
 
 # 4. Domain-Separated SHA-256 Merkle Tree & Proof Verifier
 def gen_merkle_proof(rng: random.Random, split: str, idx: int) -> QuantTask:
-    fn_build = _pick(rng, split, ["build_merkle_proof", "generate_merkle_proof", "merkle_root_and_proof"], ["create_merkle_witness", "compute_merkle_path"])
-    fn_ver = fn_build.replace("build", "verify").replace("generate", "verify").replace("merkle_root_and", "verify_merkle_").replace("create", "check").replace("compute", "validate")
+    fn_build = _pick(rng, split, ["build_merkle_proof", "generate_merkle_proof", "merkle_root_and_proof", "make_merkle_proof", "derive_merkle_proof"], ["create_merkle_witness", "compute_merkle_path", "create_merkle_proof", "compute_merkle_witness", "create_hash_witness", "compute_hash_path", "create_tree_witness", "compute_tree_path"])
+    fn_ver = f"verify_{fn_build}" 
     odd_rule = _pick(rng, split, ["duplicate", "promote"], ["duplicate", "promote"])
     odd_desc = "duplicate the last node `(h, h)`" if odd_rule == "duplicate" else "promote the unpaired last node unchanged to the next level"
     prompt = (
@@ -289,7 +289,7 @@ assert p1 == [] and {fn_ver}(b"solo", p1, r1) is True
 
 # 5. Manipulation-Resistant TWAP & Outlier-Clamped Oracle
 def gen_twap_oracle(rng: random.Random, split: str, idx: int) -> QuantTask:
-    fn = _pick(rng, split, ["compute_guarded_twap", "eval_clamped_twap", "oracle_twap_bps"], ["calc_clamped_twap", "run_guarded_oracle"])
+    fn = _pick(rng, split, ["compute_guarded_twap", "eval_clamped_twap", "oracle_twap_bps", "measure_clamped_twap", "smooth_oracle_twap"], ["calc_clamped_twap", "run_guarded_oracle", "derive_safe_twap", "eval_oracle_window", "score_clamped_twap", "step_guarded_twap"])
     max_jump = _pick(rng, split, [500, 1000, 1500], [400, 800, 1200])
     prompt = (
         f"Implement `{fn}(obs: list[tuple[int, int]], window_start: int, window_end: int) -> int | None` in pure integer Python.\n\n"
@@ -337,7 +337,7 @@ assert {fn}(obs, 20, 20) is None
 
 # 6. Kinked Utilization Interest Rate + RAY Fixed-Point Compounding
 def gen_kinked_rate(rng: random.Random, split: str, idx: int) -> QuantTask:
-    fn = _pick(rng, split, ["accrue_kinked_interest", "update_lending_index", "compound_ray_borrow"], ["calc_kinked_accrual", "step_lending_pool"])
+    fn = _pick(rng, split, ["accrue_kinked_interest", "update_lending_index", "compound_ray_borrow", "eval_kink_rate", "price_borrow_curve"], ["calc_kinked_accrual", "step_lending_pool", "compute_kink_borrow", "accrue_pool_debt", "apply_kinked_curve", "eval_lending_rate", "update_borrow_debt", "calc_pool_interest"])
     u_opt = _pick(rng, split, [8000, 8500], [7500, 9000])
     prompt = (
         f"Implement `{fn}(principal: int, total_borrows: int, total_cash: int, base_bps: int, slope1_bps: int, slope2_bps: int, dt_sec: int) -> tuple[int, int]` in pure integer Python.\n\n"
@@ -382,7 +382,7 @@ assert {fn}(1000, 0, 0, 100, 400, 5000, 100) == (100, 1000)
 
 # 7. Multilateral Clearinghouse Netting & Settlement
 def gen_clearing_netting(rng: random.Random, split: str, idx: int) -> QuantTask:
-    fn = _pick(rng, split, ["settle_multilateral_net", "clear_net_obligations", "net_clearing_batch"], ["resolve_clearing_netting", "run_settlement_cycle"])
+    fn = _pick(rng, split, ["settle_multilateral_net", "clear_net_obligations", "net_clearing_batch", "execute_net_clearing", "balance_clearing_set"], ["resolve_clearing_netting", "run_settlement_cycle", "clear_multilateral_set", "settle_payment_net", "eval_clearing_house", "net_settlement_run", "prune_clearing_batch", "compute_net_settlement", "apply_clearing_rules", "process_net_transfers", "reconcile_clearing_net", "batch_net_settle", "audit_net_clearing", "enforce_clearing_cap", "dispatch_net_settle", "sim_clearing_cycle"])
     prompt = (
         f"Implement `{fn}(balances: dict[str, int], transfers: list[tuple[str, str, int]]) -> tuple[dict[str, int], list[int]]` in pure integer Python.\n\n"
         f"Each transfer `(src, dst, amt)` (0-indexed) has `amt > 0` and `src != dst`.\n"
@@ -436,7 +436,7 @@ assert r3 == [2] and b3 == {{"A": 0, "B": 0, "C": 20}}, f"got {{b3}} {{r3}}"
 
 # 8. Concentrated Liquidity Tick-Step Exact Math (Integer Scaled)
 def gen_clmm_step(rng: random.Random, split: str, idx: int) -> QuantTask:
-    fn = _pick(rng, split, ["clmm_swap_across_ticks", "eval_tick_liquidity_swap", "step_concentrated_pool"], ["route_clmm_ticks", "compute_tick_swap"])
+    fn = _pick(rng, split, ["clmm_swap_across_ticks", "eval_tick_liquidity_swap", "step_concentrated_pool", "fill_tick_bands", "run_clmm_bands"], ["route_clmm_ticks", "compute_tick_swap", "exec_tick_bands", "swap_clmm_ranges", "eval_tick_bands", "fill_clmm_liquidity", "step_tick_ranges", "apply_clmm_swap", "calc_band_swap", "traverse_clmm_ticks", "consume_tick_ranges", "price_clmm_bands", "sim_clmm_swap", "dispatch_tick_swap", "clear_clmm_bands", "run_tick_routing"])
     prompt = (
         f"Implement `{fn}(amount_in: int, ranges: list[tuple[int, int, int]]) -> tuple[int, int]` in pure integer Python.\n\n"
         f"Given ordered liquidity bands `ranges = [(p_low, p_high, liquidity_L), ...]` where `0 < p_low < p_high` represent integer-scaled square-root prices (`scale = 1000`, so `delta_x = L * (p_high - p_low) // (p_low * p_high) * ...` — use the EXACT simplified linear-band integer specification below):\n"
