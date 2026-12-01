@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 
 import torch
@@ -9,6 +10,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from halo.distributed.expert_parallel.moe_layer.shared_experts_layer import EPGroupLimitedMoELayerBase
+from halo.kernels.relu2 import fused_relu2
 from halo.models.moe.family_specs import NEMOTRON_H
 
 
@@ -43,9 +45,39 @@ class EPNemotronHMoELayer(EPGroupLimitedMoELayerBase):
         self.down_proj = nn.Parameter(down.transpose(1, 2).contiguous())
 
     def _expert_activation(self, tokens: torch.Tensor) -> torch.Tensor:
-        """Autocast off: its relu2 squares, which autocast returns in fp32, and ``grouped_mm`` casts nothing back."""
+        """Fused single-pass Triton relu2 on CUDA; falls back to autocast-off eager ``act_fn``."""
+        if tokens.is_cuda and (getattr(self.act_fn, "__name__", "") == "relu2" or type(self.act_fn).__name__ == "ReLUSquaredActivation"):
+            out = fused_relu2(tokens)
+            if out is not None:
+                return out
         with torch.amp.autocast("cuda", enabled=False):
             return self.act_fn(tokens)
+
+    def _dispatch_compute_combine_shared(self, flat, experts, weights, input_dtype, orig_shape, shared_fn):
+        """Overlap Nemotron-H's shared expert on a side CUDA stream beside DeepEP dispatch/combine by default when
+        ``ep_size > 1`` (opt out with ``HALO_EP_SHARED_OVERLAP=0``)."""
+        if (
+            shared_fn is not None
+            and self.ep_size > 1
+            and flat.is_cuda
+            and os.environ.get("HALO_EP_SHARED_OVERLAP", "1").strip().lower() not in ("0", "false", "no", "off")
+        ):
+            from halo.distributed.expert_parallel.moe_layer.layer import _shared_overlap_streams  # noqa: PLC0415
+
+            idx = flat.device.index if flat.device.index is not None else torch.cuda.current_device()
+            side = _shared_overlap_streams.get(idx)
+            if side is None:
+                side = torch.cuda.Stream(device=idx)
+                _shared_overlap_streams[idx] = side
+            current = torch.cuda.current_stream(device=idx)
+            side.wait_stream(current)
+            with torch.cuda.stream(side):
+                shared = shared_fn()
+            routed = self._dispatch_compute_combine(flat, experts, weights, input_dtype).view(*orig_shape)
+            current.wait_stream(side)
+            shared.record_stream(current)
+            return routed + shared
+        return super()._dispatch_compute_combine_shared(flat, experts, weights, input_dtype, orig_shape, shared_fn)
 
     def _glu_ffn(self, x: torch.Tensor, proj: Callable[[torch.Tensor, str], torch.Tensor]) -> torch.Tensor:
         return proj(self._expert_activation(proj(x, "up_proj")), "down_proj")
