@@ -1,0 +1,7 @@
+{
+  "train_rows": 2000,
+  "train_unique_prompts": 216,
+  "eval_rows": 79,
+  "train_eval_overlap": 0,
+  "verified_unique_tasks": 295
+}

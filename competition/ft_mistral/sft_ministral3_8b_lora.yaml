@@ -1,0 +1,43 @@
+# Verifiable Systems & Security Patching — Ministral-3-8B-Instruct-2512-BF16 LoRA r64 (ft-mistral)
+model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
+use_liger_kernel: false
+
+dataset:
+- competition/ft_mistral/data/train.jsonl
+conversation_field: messages
+train_on_completions_only: true
+test_size: 0.02
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.05
+lora_target_modules: ".*language_model\\.layers\\.\\d+\\.(self_attn\\.(q_proj|k_proj|v_proj|o_proj)|mlp\\.(gate_proj|up_proj|down_proj))"
+
+per_device_train_batch_size: 2
+per_device_eval_batch_size: 2
+num_train_epochs: 3.0
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_ratio: 0.06
+weight_decay: 0.01
+max_grad_norm: 1.0
+seed: 42
+data_seed: 42
+
+max_length: 4096
+packing: false
+
+output_dir: checkpoints/ft-mistral-ministral3-8b-lora
+eval_strategy: steps
+eval_steps: 50
+save_strategy: "no"
+save_only_model: true
+logging_steps: 5
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
