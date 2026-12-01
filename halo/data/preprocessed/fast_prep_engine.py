@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -33,7 +34,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from datasets import Dataset, DatasetDict
-from datasets.table import InMemoryTable
+from datasets.table import InMemoryTable, MemoryMappedTable
+from datasets.utils.py_utils import asdict as hf_asdict
 
 from halo.data.pipeline.rejected_rows import report_rejected_rows
 from halo.data.vlm_detection import VLM_IMAGE_COLUMNS
@@ -1090,3 +1092,137 @@ def fast_bfd_pack_arrow(
         return Dataset(InMemoryTable(out_table), fingerprint=fp)
     finally:
         c_lib.bfd_plan_free(plan)
+
+
+def fast_save_disk_enabled() -> bool:
+    """Enabled by default; set ``HALO_FAST_SAVE_DISK=0`` to fall back to HF ``save_to_disk``."""
+    return os.environ.get("HALO_FAST_SAVE_DISK", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _table_with_hf_metadata(ds: Dataset, table: pa.Table) -> pa.Table:
+    meta = dict(table.schema.metadata or {})
+    if b"huggingface" not in meta:
+        meta[b"huggingface"] = json.dumps({"info": {"features": ds.features.to_dict()}}).encode("utf-8")
+        return table.replace_schema_metadata(meta)
+    return table
+
+
+def _can_fast_save_dataset(ds: Dataset) -> bool:
+    return (
+        fast_save_disk_enabled()
+        and ds._indices is None
+        and len(ds) > 0
+        and ds._format_type is None
+        and not ds._format_kwargs
+        and isinstance(ds._data, (InMemoryTable, MemoryMappedTable))
+    )
+
+
+def _write_arrow_ipc_table(table: pa.Table, fpath: str, max_chunksize: int = 4096) -> int:
+    with pa.OSFile(fpath, "wb") as sink, pa.ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table, max_chunksize=max_chunksize)
+    return os.path.getsize(fpath)
+
+
+def _write_hf_dataset_sidecars(ds: Dataset, dest_dir: str, filenames: list[str], fingerprint: str | None = None) -> None:
+    state = {
+        "_data_files": [{"filename": name} for name in filenames],
+        "_fingerprint": fingerprint if fingerprint is not None else ds._fingerprint,
+        "_format_columns": ds._format_columns,
+        "_format_kwargs": ds._format_kwargs,
+        "_format_type": ds._format_type,
+        "_output_all_columns": ds._output_all_columns,
+        "_split": str(ds._split) if ds._split is not None else None,
+    }
+    with open(os.path.join(dest_dir, "state.json"), "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2, sort_keys=True)
+    info_dict = hf_asdict(ds._info)
+    sorted_info = {k: info_dict[k] for k in sorted(info_dict)}
+    with open(os.path.join(dest_dir, "dataset_info.json"), "w", encoding="utf-8") as f:
+        json.dump(sorted_info, f, indent=2)
+
+
+def fast_save_dataset_to_disk(ds: Dataset, dest_dir: str, *, num_files: int | None = None) -> bool:
+    """Write a single HF ``Dataset`` directory using parallel zero-copy PyArrow IPC streams.
+
+    Returns ``True`` if written via the fast path, ``False`` if caller should use ``ds.save_to_disk(dest_dir)``.
+    """
+    if not _can_fast_save_dataset(ds):
+        return False
+    os.makedirs(dest_dir, exist_ok=True)
+    raw_tbl = _table_with_hf_metadata(ds, ds._data.table)
+    n_rows = len(raw_tbl)
+    cpu_budget = max(1, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1))
+    if num_files is None:
+        # Use parallel shard files of >=64 MiB each when the table is large; single file for small datasets.
+        target_files = max(1, raw_tbl.nbytes // (64 * 1024 * 1024))
+        n_files = min(cpu_budget, target_files, n_rows)
+    else:
+        n_files = max(1, min(num_files, n_rows))
+
+    base, rem = divmod(n_rows, n_files)
+    jobs: list[tuple[int, int, str, str]] = []
+    pos = 0
+    for idx in range(n_files):
+        sz = base + (1 if idx < rem else 0)
+        if sz > 0:
+            fname = f"data-{idx:05d}-of-{n_files:05d}.arrow"
+            jobs.append((pos, sz, os.path.join(dest_dir, fname), fname))
+            pos += sz
+
+    if len(jobs) == 1:
+        s_pos, s_sz, fpath, _ = jobs[0]
+        _write_arrow_ipc_table(raw_tbl.slice(s_pos, s_sz), fpath)
+    else:
+        def _run(job: tuple[int, int, str, str]) -> int:
+            s_pos, s_sz, fpath, _ = job
+            return _write_arrow_ipc_table(raw_tbl.slice(s_pos, s_sz), fpath)
+
+        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+            list(pool.map(_run, jobs))
+
+    _write_hf_dataset_sidecars(ds, dest_dir, [j[3] for j in jobs])
+    return True
+
+
+def fast_save_dataset_dict_to_disk(splits: dict[str, Dataset], output_dir: str) -> bool:
+    """Write a ``DatasetDict`` directory using :func:`fast_save_dataset_to_disk` for every split."""
+    if not fast_save_disk_enabled() or not splits or not all(_can_fast_save_dataset(ds) for ds in splits.values()):
+        return False
+    os.makedirs(output_dir, exist_ok=True)
+    for split_name, ds in splits.items():
+        if not fast_save_dataset_to_disk(ds, os.path.join(output_dir, split_name)):
+            return False
+    with open(os.path.join(output_dir, "dataset_dict.json"), "w", encoding="utf-8") as f:
+        json.dump({"splits": list(splits.keys())}, f)
+    return True
+
+
+def fast_write_shards(
+    dataset: Dataset,
+    shard_specs: list[tuple[int, int, int, str]],
+) -> list[int] | None:
+    """Write ``shard_dataset`` output folders concurrently via zero-copy PyArrow IPC slices.
+
+    ``shard_specs`` entries are ``(shard_id, start_idx, shard_size, shard_folder)``.
+    Returns per-shard directory byte sizes or ``None`` if the dataset requires standard HF ``save_to_disk``.
+    """
+    if not shard_specs or not _can_fast_save_dataset(dataset):
+        return None
+    raw_tbl = _table_with_hf_metadata(dataset, dataset._data.table)
+    cpu_budget = max(1, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1))
+    workers = min(cpu_budget, len(shard_specs))
+
+    def _write_shard(spec: tuple[int, int, int, str]) -> int:
+        shard_id, start_idx, shard_size, folder = spec
+        os.makedirs(folder, exist_ok=True)
+        fname = "data-00000-of-00001.arrow"
+        _write_arrow_ipc_table(raw_tbl.slice(start_idx, shard_size), os.path.join(folder, fname))
+        fp = hashlib.md5(f"{dataset._fingerprint}:shard:{shard_id}:{start_idx}:{shard_size}".encode()).hexdigest()[:16]
+        _write_hf_dataset_sidecars(dataset, folder, [fname], fingerprint=fp)
+        return sum(os.path.getsize(os.path.join(folder, f)) for f in os.listdir(folder))
+
+    if workers <= 1:
+        return [_write_shard(spec) for spec in shard_specs]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(_write_shard, shard_specs))

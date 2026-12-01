@@ -9,6 +9,7 @@ from datasets import Dataset, DatasetDict
 
 from halo.data.chat_render import resolve_final_turn_closers
 from halo.data.pipeline.coordinated_map import coordinated_pack, resolve_map_num_proc
+from halo.data.preprocessed.fast_prep_engine import fast_save_dataset_dict_to_disk, fast_write_shards
 from halo.data.preprocessed.metadata import PreprocessedDatasetMetadata, PreprocessingConfig, is_chat_bake
 from halo.data.preprocessed.shard_index import SHARD_INDEX_FILE, ShardIndex, ShardInfo, write_stamped_sidecar
 from halo.data.preprocessed.tokenization import resolve_label_eos_token_ids, tokenize_dataset, tokenize_vlm_dataset
@@ -38,30 +39,41 @@ def shard_dataset(
 
     logger.info(f"Sharding {split_name} into {num_shards} shards...")
 
+    shard_specs: list[tuple[int, int, int, str]] = []
     for shard_id in range(num_shards):
         shard_size = base_shard_size + (1 if shard_id < remainder else 0)
         end_idx = start_idx + shard_size
-
         if shard_size == 0:
             continue
-
         shard_folder = os.path.join(shard_dir, f"shard_{shard_id:04d}")
-        dataset.select(range(start_idx, end_idx)).save_to_disk(shard_folder)
-        byte_size = sum(os.path.getsize(os.path.join(shard_folder, f)) for f in os.listdir(shard_folder))
-
-        shards.append(
-            ShardInfo(
-                id=shard_id,
-                path=f"{split_name}/shard_{shard_id:04d}",
-                num_examples=shard_size,
-                byte_size=byte_size,
-            )
-        )
-
+        shard_specs.append((shard_id, start_idx, shard_size, shard_folder))
         start_idx = end_idx
 
-        if (shard_id + 1) % 10 == 0:
-            logger.info(f"  Created {shard_id + 1}/{num_shards} shards")
+    fast_sizes = fast_write_shards(dataset, shard_specs)
+    if fast_sizes is not None:
+        for (shard_id, _s_idx, shard_size, _folder), byte_size in zip(shard_specs, fast_sizes, strict=True):
+            shards.append(
+                ShardInfo(
+                    id=shard_id,
+                    path=f"{split_name}/shard_{shard_id:04d}",
+                    num_examples=shard_size,
+                    byte_size=byte_size,
+                )
+            )
+    else:
+        for shard_id, s_idx, shard_size, shard_folder in shard_specs:
+            dataset.select(range(s_idx, s_idx + shard_size)).save_to_disk(shard_folder)
+            byte_size = sum(os.path.getsize(os.path.join(shard_folder, f)) for f in os.listdir(shard_folder))
+            shards.append(
+                ShardInfo(
+                    id=shard_id,
+                    path=f"{split_name}/shard_{shard_id:04d}",
+                    num_examples=shard_size,
+                    byte_size=byte_size,
+                )
+            )
+            if (shard_id + 1) % 10 == 0:
+                logger.info(f"  Created {shard_id + 1}/{num_shards} shards")
 
     logger.info(f"Created {len(shards)} shards for {split_name}")
 
@@ -185,7 +197,8 @@ def _write_artifact(
         _warn_on_shard_count_ceiling(shard_indices, config.num_shards)
     else:
         # No shard index: every rank loads the whole dataset and its DataLoader splits by DP rank, at any DP size.
-        DatasetDict(splits).save_to_disk(output_dir)
+        if not fast_save_dataset_dict_to_disk(splits, output_dir):
+            DatasetDict(splits).save_to_disk(output_dir)
 
     write_stamped_sidecar(os.path.join(output_dir, METADATA_FILE), metadata)
     logger.info(f"Saved metadata to {os.path.join(output_dir, METADATA_FILE)}")
