@@ -16,6 +16,11 @@ import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop
 from halo.env import env_flag
 from halo.kernels.block_attention_residual import fused_block_attention_residual
 from halo.kernels.dynamic_short_conv import fused_dynamic_short_conv
+from halo.kernels.inkling2_gates import (
+    fused_dual_unweighted_rmsnorm_cat,
+    fused_gated_attn_output,
+    fused_tanh_message_gate_blend,
+)
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
@@ -73,15 +78,21 @@ def _gate_projection(linear: nn.Module, inputs: torch.Tensor) -> torch.Tensor:
     return linear(inputs.to(linear.weight.dtype)).float()
 
 
+def _gated_output_projection_forward(self, attn_output: torch.Tensor, hidden_states: torch.Tensor) -> torch.Tensor:
+    """Fused attention output sigmoid gating avoiding fp32 full-tensor intermediates."""
+    gate_logits = self.gate_proj(hidden_states)
+    return self.linear(fused_gated_attn_output(attn_output, gate_logits))
+
+
 def _message_gate_forward(self, hidden_states: torch.Tensor, message: torch.Tensor) -> torch.Tensor:
-    """Inkling-2-Mini's ``(1 - forget) * hidden + gain * message``. Upstream runs the two gate projections on fp32
-    inputs against the weights it pins to fp32, which the run dtype casts."""
-    hidden_states, message = hidden_states.float(), message.float()
-    gate_hidden_states = torch.cat([self.norm(hidden_states), self.norm(message)], dim=-1)
-    gate_hidden_states = self.down_proj(gate_hidden_states.to(self.down_proj.weight.dtype)).float()
-    forget_gate = torch.tanh(_gate_projection(self.forget_gate_proj, gate_hidden_states))
-    message_gate = torch.tanh(_gate_projection(self.message_gate_proj, gate_hidden_states))
-    return (1 - forget_gate) * hidden_states + message_gate * message
+    """Inkling-2-Mini's ``(1 - forget) * hidden + gain * message`` with fused dual unweighted RMSNorm+concat and
+    fused tanh blend (preserves exact fp32 output and PEFT/FSDP2 linear hook compatibility)."""
+    eps = float(getattr(self.norm, "eps", 1.0e-6))
+    gate_in = fused_dual_unweighted_rmsnorm_cat(hidden_states, message, eps, self.down_proj.weight.dtype)
+    gate_hidden_states = self.down_proj(gate_in)
+    forget_raw = self.forget_gate_proj(gate_hidden_states.to(self.forget_gate_proj.weight.dtype))
+    message_raw = self.message_gate_proj(gate_hidden_states.to(self.message_gate_proj.weight.dtype))
+    return fused_tanh_message_gate_blend(hidden_states, message, forget_raw, message_raw)
 
 
 def _message_attention_residual_forward(self, block_states, partial_block_states, loop_layer_idx):
@@ -492,6 +503,18 @@ def apply_inkling2_patches() -> None:
     # FSDP2 wrap's forward-input cast would round them to the run dtype at every looped layer, so it is left off.
     for name in ("SlidingLoopDecoderLayer", "FullLoopDecoderLayer"):
         setattr(getattr(inkling2_loop_modeling, f"Inkling2Loop{name}"), FP32_INTERLAYER_RESIDUAL_ATTR, True)
+    for mod, gated_name in (
+        (inkling2_modeling, "Inkling2GatedOutputProjection"),
+        (inkling2_loop_modeling, "Inkling2LoopGatedOutputProjection"),
+    ):
+        gated_cls = getattr(mod, gated_name, None)
+        if gated_cls is not None and gated_cls.forward is not _gated_output_projection_forward:
+            verify_upstream_parameters(
+                gated_cls.forward,
+                ("self", "attn_output", "hidden_states"),
+                "_gated_output_projection_forward",
+            )
+            gated_cls.forward = _gated_output_projection_forward
     for mod, cls_name, out_name in (
         (inkling2_modeling, "Inkling2ForConditionalGeneration", "Inkling2CausalLMOutputWithPast"),
         (inkling2_loop_modeling, "Inkling2LoopForConditionalGeneration", "Inkling2LoopCausalLMOutputWithPast"),

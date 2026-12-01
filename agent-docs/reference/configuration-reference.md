@@ -189,6 +189,7 @@ Read from the environment (not the YAML); set in the launch command / `.env`. To
 | `WANDB_RESUME` | unset | Consumed by the wandb SDK, not by Halo: set `allow` alongside a fixed `WANDB_RUN_ID` to append to that run instead of starting a new one. |
 | `TOKENIZERS_PARALLELISM` | `false` | Set with `setdefault` at package import (`halo/__init__.py`), before tokenizers loads: the Rust tokenizer's thread pool deadlocks against the dataset-map worker processes that fork around it. An exported value wins, so a single-process tool can opt back into parallel encoding. |
 | `CLEARML_PROJECT` / `CLEARML_TASK` | `project_name` arg / `run_name` basename | Set by the same trainer setup, same unconditional overwrite, and read by the transformers ClearML integration when `report_to` includes `clearml` — which is why the task name IS an env var here and is not one for wandb. |
+| `HALO_INKLING2_FUSED_GATES` | `1` | Enables fused Triton kernels for Inkling-2/Inkling-2-Mini message gates and gated attention output projections (`0` falls back to eager). |
 
 ## Trainer-to-config quick reference
 
