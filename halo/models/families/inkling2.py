@@ -15,11 +15,13 @@ import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop
 
 from halo.env import env_flag
 from halo.kernels.block_attention_residual import fused_block_attention_residual
-from halo.kernels.dynamic_short_conv import fused_dynamic_short_conv
+from halo.kernels.dynamic_short_conv import fused_dynamic_short_conv, fused_static_short_conv
 from halo.kernels.inkling2_gates import (
     fused_dual_unweighted_rmsnorm_cat,
     fused_gated_attn_output,
+    fused_l2_clip,
     fused_tanh_message_gate_blend,
+    fused_unweighted_rmsnorm,
 )
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
@@ -76,6 +78,29 @@ def _gate_projection(linear: nn.Module, inputs: torch.Tensor) -> torch.Tensor:
     dtype: fp32 where the run keeps the pin (fp32 masters), the run dtype where it casts it, which upstream's fp32
     input would not meet."""
     return linear(inputs.to(linear.weight.dtype)).float()
+
+
+def _l2_clip_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    return fused_l2_clip(hidden_states, self.threshold)
+
+
+def _scaled_l2_clip_forward(self, hidden_states: torch.Tensor, position_ids: torch.Tensor | None = None) -> torch.Tensor:
+    return fused_l2_clip(hidden_states, self.threshold, scale=self.scale)
+
+
+def _log_scaled_l2_clip_forward(self, hidden_states: torch.Tensor, position_ids: torch.Tensor) -> torch.Tensor:
+    return fused_l2_clip(
+        hidden_states,
+        self.l2_clip.threshold,
+        scale=self.scale,
+        position_ids=position_ids,
+        log_alpha=self.log_scale.log_scaling_alpha,
+        log_n_floor=self.log_scale.log_scaling_n_floor,
+    )
+
+
+def _unweighted_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    return fused_unweighted_rmsnorm(hidden_states, self.eps)
 
 
 def _gated_output_projection_forward(self, attn_output: torch.Tensor, hidden_states: torch.Tensor) -> torch.Tensor:
@@ -225,12 +250,18 @@ def _layer_crossing_taps(convolution, hidden_states: torch.Tensor) -> tuple[tupl
 
 
 def _short_convolution_forward(upstream):
-    """On a packed row, the upstream convolution less the taps that reach into the previous document; a row holding
-    one document runs the upstream forward."""
+    """Fused atomic-free Triton static causal short convolution on CUDA (both unpacked and packed rows, eliminating
+    the fp32 upcast, [B,S,H]<->[B,H,S] transposes, and packed index_add loop), falling back on CPU/cached decode."""
 
     @takes_legacy_cache_names
     def forward(self, hidden_states, dynamic_input=None, cache=None, conv_mask=None, cache_offset=0, **kwargs):
         taps = () if cache is not None else _layer_crossing_taps(self, hidden_states)
+        if cache is None and hidden_states.is_cuda:
+            positions = self.document_positions[0] if taps else None
+            weight = self.conv1d.weight.squeeze(1)
+            fused = fused_static_short_conv(hidden_states, weight, self.conv1d.bias, conv_mask, positions)
+            if fused is not None:
+                return fused
         if not taps:
             return upstream(
                 self,
@@ -350,6 +381,16 @@ def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> Non
     patch_layer_forward(
         cls("DynamicShortConvolution"), _dynamic_short_convolution_forward(upstream["dynamic_short_convolution"])
     )
+    for name, fn, params in (
+        ("L2Clip", _l2_clip_forward, ("self", "hidden_states")),
+        ("ScaledL2Clip", _scaled_l2_clip_forward, ("self", "hidden_states", "position_ids")),
+        ("LogScaledL2Clip", _log_scaled_l2_clip_forward, ("self", "hidden_states", "position_ids")),
+        ("UnweightedRMSNorm", _unweighted_rmsnorm_forward, ("self", "hidden_states")),
+    ):
+        target = getattr(modeling, f"{prefix}{name}", None)
+        if target is not None:
+            verify_upstream_parameters(target.forward, params, fn.__name__)
+            patch_layer_forward(target, fn)
     for name in decoder_layers:
         layer = cls(name)
         patch_layer_forward(layer, _decoder_layer_forward(layer.forward))
