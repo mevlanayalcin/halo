@@ -13,6 +13,12 @@ from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 from halo.env import env_flag
 from halo.hardware import is_blackwell_gpu
 from halo.kernels.fp32_matmul import bmm_fp32, to_autocast_dtype
+from halo.kernels.gemma4_wide_attention import (
+    folded_gqa_causal_attention,
+    folded_gqa_varlen_causal_attention,
+    warm_wide_attention,
+    wide_attention_kernel_enabled,
+)
 from halo.log import warn_once
 from halo.models.attention.gpt_oss_sinks import uses_gpt_oss_sinks
 from halo.models.attention.layout import AttentionCall, attention_call, attention_calls, has_sliding_window_layers
@@ -438,11 +444,21 @@ def flex_sliding_attention(
         and (query.shape[-1] > FLASH_MAX_HEAD_DIM or not torch.backends.cuda.flash_sdp_enabled())
     )
     scale = query.shape[-1] ** -0.5 if scaling is None else scaling
+    causal = module.is_causal if is_causal is None else is_causal
+    if (
+        mem_efficient_only
+        and wide_attention_kernel_enabled()
+        and attention_mask is None
+        and causal
+        and query.shape[-2] == key.shape[-2]
+        and query.shape[1] % key.shape[1] == 0
+        and query.shape[-2] >= 1024
+    ):
+        return folded_gqa_causal_attention(query, key, value, scale), None
     if (
         mem_efficient_only
         and query.shape[:-1].numel() * key.shape[-2] * _SAVED_BYTES_PER_SCORE <= MATMUL_GLOBAL_BUDGET_BYTES
     ):
-        causal = module.is_causal if is_causal is None else is_causal
         return _matmul_global_attention(query, key, value, attention_mask, scale, causal), None
     if eligible and _flex_serves(module, query, key, value, attention_mask, sliding_window, scaling):
         block_masks = row_block_masks(attention_mask)
@@ -451,7 +467,19 @@ def flex_sliding_attention(
     if mem_efficient_only and _varlen_serves(query, key, attention_mask):
         documents = causal_documents(attention_mask)
         if documents is not None:
+            if wide_attention_kernel_enabled() and query.shape[1] % key.shape[1] == 0:
+                return folded_gqa_varlen_causal_attention(query, key, value, documents, scale), None
             return _varlen_causal_attention(query, key, value, documents, scale), None
+    causal = module.is_causal if is_causal is None else is_causal
+    if (
+        mem_efficient_only
+        and wide_attention_kernel_enabled()
+        and attention_mask is None
+        and causal
+        and query.shape[-2] == key.shape[-2]
+        and query.shape[1] % key.shape[1] == 0
+    ):
+        return folded_gqa_causal_attention(query, key, value, scale), None
     return ALL_ATTENTION_FUNCTIONS["sdpa"](
         module, query, key, value, attention_mask, dropout=dropout, scaling=scaling, is_causal=is_causal, **kwargs
     )
@@ -509,6 +537,8 @@ def warm_flex_sliding_kernels(
     global _warmed_deterministic
     if effective_attn_implementation(model.config) != SDPA_FLEX_SLIDING:
         return
+    if has_head_dim_beyond_flash(model.config) and wide_attention_kernel_enabled():
+        warm_wide_attention(device or torch.device(f"cuda:{torch.cuda.current_device()}"), dtype)
     calls = flex_attention_calls(model)
     if not calls:  # no graph for a later mode to miss
         return
