@@ -40,6 +40,7 @@ from halo.models.attention.selection import (
     is_flash_attn_implementation,
     verify_live_sinks_carried,
 )
+from halo.models.families.gemma4 import apply_gemma4_patches
 from halo.models.families.inkling2 import apply_inkling2_patches
 from halo.models.families.nemotron_h import apply_nemotron_h_patches
 from halo.models.families.qwen4_exp.forwards import apply_qwen4_exp_patches, verify_qwen4_exp_patched
@@ -191,6 +192,8 @@ def apply_family_patches(model_config, attn_implementation: str | None) -> str |
     if model_type_matches(model_config, "zaya"):
         apply_zaya_patches()
     # Else its router matmuls fp32 hidden states against the weight the run dtype cast to bf16.
+    if model_type_matches(model_config, "gemma4"):
+        apply_gemma4_patches()
     if model_type_matches(model_config, "inkling2"):
         apply_inkling2_patches()
     # Else packed documents cross the Mamba scan, autocast runs its fp32 body in bf16, the trainer clamps a time step
