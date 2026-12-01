@@ -19,12 +19,13 @@ import triton.language as tl
 
 from halo.env import env_flag
 
-_FWD_BLOCK_I = 256
+_FWD_BLOCK_I = 512
 _FWD_ROWS = 4
-_BWD_BLOCK_I = 128
+_BWD_BLOCK_I = 256
 _BIAS_BLOCK_H = 512
 _BIAS_ROWS = 4
-_TARGET_BWD_CTAS = 512
+_TARGET_BWD_CTAS = 2048
+_MAX_SPLIT_R = 64
 
 
 def gptoss_fused_moe_enabled() -> bool:
@@ -287,7 +288,8 @@ def _choose_split_r(num_experts: int, num_col_blocks: int, n_rows: int) -> int:
     base = max(1, num_experts * num_col_blocks)
     if n_rows < num_experts * 4:
         return 1
-    return max(1, min(16, triton.cdiv(_TARGET_BWD_CTAS, base)))
+    max_by_rows = max(1, n_rows // max(1, num_experts * 64))
+    return max(1, min(_MAX_SPLIT_R, max_by_rows, triton.cdiv(_TARGET_BWD_CTAS, base)))
 
 
 def _cpu_segment_sum(x: torch.Tensor, offs: torch.Tensor, num_experts: int) -> torch.Tensor:
@@ -350,7 +352,7 @@ class FusedGptOssInterleavedBiasGLU(torch.autograd.Function):
                 HAS_BIAS=has_bias,
                 BLOCK_I=_FWD_BLOCK_I,
                 ROWS=_FWD_ROWS,
-                num_warps=4,
+                num_warps=8,
             )
             return out
 
@@ -407,7 +409,7 @@ class FusedGptOssInterleavedBiasGLU(torch.autograd.Function):
                 HAS_BIAS=has_bias,
                 NEEDS_BIAS_GRAD=needs_bias,
                 BLOCK_I=_BWD_BLOCK_I,
-                num_warps=4,
+                num_warps=8,
             )
             d_bias = (
                 (partial_dbias.sum(dim=0) if split_r > 1 else partial_dbias[0]).to(bias_c.dtype)
@@ -480,7 +482,7 @@ class FusedMoEExpertBiasAdd(torch.autograd.Function):
                 out.stride(0),
                 BLOCK_H=_BIAS_BLOCK_H,
                 ROWS=_BIAS_ROWS,
-                num_warps=4,
+                num_warps=8,
             )
             if do_inplace:
                 ctx.mark_dirty(x)
@@ -520,7 +522,7 @@ class FusedMoEExpertBiasAdd(torch.autograd.Function):
                 width,
                 split_r,
                 BLOCK_H=_BIAS_BLOCK_H,
-                num_warps=4,
+                num_warps=8,
             )
             d_bias = (partial_dbias.sum(dim=0) if split_r > 1 else partial_dbias[0]).to(ctx.bias_dtype)
             return grad_x, d_bias, None, None, None
@@ -610,6 +612,7 @@ class FusedMoEBiasWeightedUnpermute(torch.autograd.Function):
                 bias_c.stride(0),
                 TOP_K=top_k,
                 BLOCK_H=block_h,
+                num_warps=8,
             )
             return out
 
@@ -660,6 +663,7 @@ class FusedMoEBiasWeightedUnpermute(torch.autograd.Function):
                 bias_c.stride(0) if weight_grad else 0,
                 int(weight_grad),
                 BLOCK_H=1024,
+                num_warps=8,
             )
 
         if needs_bias:
@@ -681,7 +685,7 @@ class FusedMoEBiasWeightedUnpermute(torch.autograd.Function):
                     hidden,
                     split_r,
                     BLOCK_H=_BIAS_BLOCK_H,
-                    num_warps=4,
+                    num_warps=8,
                 )
                 d_bias = (partial_dbias.sum(dim=0) if split_r > 1 else partial_dbias[0]).to(ctx.bias_dtype)
         else:
