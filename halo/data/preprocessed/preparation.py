@@ -240,10 +240,10 @@ def preprocess_dataset(
             num_proc = resolve_map_num_proc(config.num_proc)
             packed_train = coordinated_pack(
                 pretokenized_train,
-                max_length=config.max_length,
+                seq_length=config.max_length,
                 strategy=config.packing_strategy,
+                split="train",
                 num_proc=num_proc,
-                description="packing the train split",
             )
             tokenized = {"train": packed_train}
         else:
