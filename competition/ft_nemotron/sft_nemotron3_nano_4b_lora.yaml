@@ -16,12 +16,11 @@ lora_target_modules:
 - o_proj
 - in_proj
 - out_proj
-- up_proj
-- down_proj
 
 dataset:
 - competition/ft_nemotron/data/train.jsonl
 conversation_field: messages
+assistant_message_template: "<|im_start|>assistant\n"
 train_on_completions_only: true
 remove_unused_columns: false
 
