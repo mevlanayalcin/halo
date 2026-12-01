@@ -1,0 +1,54 @@
+# PatchGuard-Ministral3-8B: Stage-2b Halo Online GRPO with native White Circle policy scorer.
+# Requires WHITECIRCLE_API_KEY and a White Circle environment_id configured with security/guardrail policies.
+# Launch: WHITECIRCLE_API_KEY=wc-... halo launch grpo/online competition/ft_mistral/online_grpo_whitecircle_policy.yaml -n 1
+
+model_name_or_path: checkpoints/patchguard-ministral3-8b-sft-merged
+use_liger_kernel: false
+
+dataset: competition/ft_mistral/data/train.jsonl
+test_size: 0.02
+
+rewards:
+  - source: whitecircle
+    name: security_guardrail_compliance
+    environment_id: ${WHITECIRCLE_ENV_ID}
+    policies: [prompt_injection_defense, secret_leak_prevention, unsafe_code_rejection]
+    weight: 1.0
+    max_concurrency: 16
+
+beta: 0.04
+num_iterations: 1
+epsilon: 0.2
+scale_rewards: group
+num_generations: 6
+temperature: 0.9
+loss_type: grpo
+
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 4
+max_steps: 100
+learning_rate: 2.0e-06
+lr_scheduler_type: constant
+max_prompt_length: 1024
+max_completion_length: 768
+
+use_vllm: true
+vllm_mode: server
+vllm_server_host: 127.0.0.1
+
+output_dir: checkpoints/patchguard-ministral3-8b-whitecircle-grpo
+save_strategy: "no"
+logging_steps: 1
+report_to: none
