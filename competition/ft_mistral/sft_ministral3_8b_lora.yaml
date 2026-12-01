@@ -5,6 +5,7 @@ use_liger_kernel: false
 dataset:
 - competition/ft_mistral/data/train.jsonl
 conversation_field: messages
+assistant_message_template: "[/INST]"
 train_on_completions_only: true
 test_size: 0.02
 
