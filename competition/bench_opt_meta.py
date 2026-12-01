@@ -165,7 +165,7 @@ def main() -> None:
                     if res["ok"] and res["tok_s"] is not None:
                         (head_vals if side == "head" else base_vals).append(res["tok_s"])
                         (head_gb if side == "head" else base_gb).append(res["peak_gb"] or 0.0)
-                    print(f"[{label} {side}-{r+1}] ok={res[ok]} oom={res[oom]} tok_s={res.get(tok_s)} peak_gb={res.get(peak_gb)}", flush=True)
+                    print(f"[{label} {side}-{r+1}] ok={res['ok']} oom={res['oom']} tok_s={res.get('tok_s')} peak_gb={res.get('peak_gb')}", flush=True)
             b_med = statistics.median(base_vals) if base_vals else None
             h_med = statistics.median(head_vals) if head_vals else None
             sp = (h_med / b_med) if (b_med and h_med) else None
