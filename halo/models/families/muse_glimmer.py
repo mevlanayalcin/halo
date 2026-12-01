@@ -17,9 +17,11 @@ import functools
 from collections.abc import Callable
 
 import torch
+import torch.nn as nn
 import transformers.models.muse_glimmer.modeling_muse_glimmer as muse_modeling
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 
+from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.kernels.muse_glimmer_fused import (
     fused_attn_gate_mul_sigmoid,
     fused_centered_rmsnorm_res_add,
@@ -27,7 +29,9 @@ from halo.kernels.muse_glimmer_fused import (
     fused_muse_qk_norm_rope,
     muse_glimmer_fused_enabled,
 )
+from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
 from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.head_transform import resolve_head_transform_spec
 from halo.models.upstream.upstream_guard import takes_legacy_cache_names, verify_upstream_parameters
 
 _PATCHED = False
@@ -36,6 +40,7 @@ UPSTREAM_MUSE_ATTN_FORWARD = muse_modeling.MuseGlimmerTextAttention.forward
 UPSTREAM_MUSE_LAYER_FORWARD = muse_modeling.MuseGlimmerTextDecoderLayer.forward
 UPSTREAM_MUSE_MODEL_FORWARD = muse_modeling.MuseGlimmerModel.forward
 UPSTREAM_MUSE_RMSNORM_FORWARD = muse_modeling.MuseGlimmerRMSNorm.forward
+UPSTREAM_MUSE_CAUSAL_FORWARD = muse_modeling.MuseGlimmerForConditionalGeneration.forward
 
 
 def _muse_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
@@ -220,6 +225,127 @@ def _muse_model_forward(
     )
 
 
+
+
+def _can_use_fused_muse_head(
+    model: nn.Module,
+    labels: torch.Tensor | None,
+    shift_labels: torch.Tensor | None,
+    logits_to_keep: int | torch.Tensor,
+) -> bool:
+    if not (muse_glimmer_fused_enabled() and model.training):
+        return False
+    if labels is None and shift_labels is None:
+        return False
+    if not (isinstance(logits_to_keep, int) and logits_to_keep == 0):
+        return False
+    head = getattr(model, "lm_head", None)
+    if not isinstance(head, nn.Linear) or type(head).forward is not nn.Linear.forward or not head.weight.is_cuda:
+        return False
+    return not any(getattr(m, "base_layer", None) is head for m in model.modules())
+
+
+@functools.wraps(UPSTREAM_MUSE_CAUSAL_FORWARD)
+def _muse_causal_forward(
+    self,
+    input_ids=None,
+    pixel_values=None,
+    image_grid_thw=None,
+    pixel_values_videos=None,
+    video_grid_thw=None,
+    attention_mask=None,
+    position_ids=None,
+    cache=None,
+    inputs_embeds=None,
+    labels=None,
+    use_cache=None,
+    logits_to_keep=0,
+    mm_encoder_outputs=None,
+    **kwargs,
+):
+    shift_labels = kwargs.get("shift_labels")
+    if not _can_use_fused_muse_head(self, labels, shift_labels, logits_to_keep):
+        return UPSTREAM_MUSE_CAUSAL_FORWARD(
+            self,
+            input_ids=input_ids,
+            pixel_values=pixel_values,
+            image_grid_thw=image_grid_thw,
+            pixel_values_videos=pixel_values_videos,
+            video_grid_thw=video_grid_thw,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            cache=cache,
+            inputs_embeds=inputs_embeds,
+            labels=labels,
+            use_cache=use_cache,
+            logits_to_keep=logits_to_keep,
+            mm_encoder_outputs=mm_encoder_outputs,
+            **kwargs,
+        )
+
+    num_items_in_batch = kwargs.pop("num_items_in_batch", None)
+    return_token_accuracy = kwargs.pop("return_token_accuracy", False)
+    kwargs.pop("shift_labels", None)
+
+    outputs = self.model(
+        input_ids=input_ids,
+        pixel_values=pixel_values,
+        image_grid_thw=image_grid_thw,
+        pixel_values_videos=pixel_values_videos,
+        video_grid_thw=video_grid_thw,
+        attention_mask=attention_mask,
+        position_ids=position_ids,
+        cache=cache,
+        inputs_embeds=inputs_embeds,
+        use_cache=use_cache,
+        mm_encoder_outputs=mm_encoder_outputs,
+        **kwargs,
+    )
+
+    hidden_states = outputs.last_hidden_state
+    if shift_labels is None:
+        flat_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
+        flat_targets = labels[:, 1:].reshape(-1)
+    else:
+        flat_hidden = hidden_states.reshape(-1, hidden_states.shape[-1])
+        flat_targets = shift_labels.reshape(-1)
+
+    transform = resolve_head_transform_spec(type(self)).transform(self.config)
+    frozen_head = not self.lm_head.weight.requires_grad and (
+        self.lm_head.bias is None or not self.lm_head.bias.requires_grad
+    )
+    loss_sum, predicted_tokens = fused_head_ce_sum(
+        self.lm_head,
+        transform,
+        flat_hidden,
+        flat_targets,
+        frozen_head=frozen_head,
+    )
+    if num_items_in_batch is not None:
+        denom = (
+            num_items_in_batch.to(loss_sum.device) if isinstance(num_items_in_batch, torch.Tensor) else num_items_in_batch
+        )
+        loss = loss_sum / denom
+    else:
+        valid = (flat_targets != LABEL_IGNORE_INDEX).sum().clamp(min=1)
+        loss = loss_sum / valid
+
+    out = muse_modeling.MuseGlimmerCausalLMOutputWithPast(
+        loss=loss,
+        logits=None,
+        cache=outputs.cache,
+        hidden_states=outputs.hidden_states,
+        attentions=outputs.attentions,
+        image_outputs=outputs.image_outputs,
+        video_outputs=outputs.video_outputs,
+    )
+    if return_token_accuracy:
+        valid_mask = flat_targets != LABEL_IGNORE_INDEX
+        valid_count = valid_mask.sum().clamp(min=1)
+        out.token_accuracy = ((predicted_tokens == flat_targets) & valid_mask).sum().float() / valid_count
+    return out
+
+
 def apply_muse_glimmer_patches() -> None:
     """Install Halo Muse Glimmer compatibility fixes and fused Triton kernels (idempotent)."""
     global _PATCHED
@@ -241,6 +367,7 @@ def apply_muse_glimmer_patches() -> None:
     muse_modeling.MuseGlimmerCausalLMOutputWithPast.image_hidden_states = property(_safe_image_hidden_states)
     muse_modeling.MuseGlimmerRMSNorm.forward = _muse_rmsnorm_forward
     muse_modeling.MuseGlimmerModel.forward = _muse_model_forward
+    muse_modeling.MuseGlimmerForConditionalGeneration.forward = _muse_causal_forward
     muse_modeling.MuseGlimmerTextAttention.forward = _muse_text_attention_forward
     patch_layer_forward(muse_modeling.MuseGlimmerTextDecoderLayer, _muse_decoder_layer_forward)
     _PATCHED = True
