@@ -302,13 +302,22 @@ def bake(
     scratch: str,
     *,
     pretokenized_train: Dataset | None = None,
+    prepacked_train: Dataset | None = None,
 ) -> None:
     """Every intermediate map writes ``scratch``, cleared of a killed bake's first and removed afterwards, since no
     later run re-reads them."""
     logger.info(f"Processing dataset into {output_dir}")
     shutil.rmtree(scratch, ignore_errors=True)
     with scratch_dataset_maps(scratch):
-        if pretokenized_train is not None:
+        if prepacked_train is not None:
+            metadata = preprocess_dataset(
+                dataset=dataset,
+                tokenizer_or_processor=tokenizer_or_processor,
+                config=config,
+                output_dir=output_dir,
+                prepacked_train=prepacked_train,
+            )["metadata"]
+        elif pretokenized_train is not None:
             metadata = preprocess_dataset(
                 dataset=dataset,
                 tokenizer_or_processor=tokenizer_or_processor,
@@ -401,6 +410,7 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
             staged = stage_remote_output(output_type, output_key, scratch, args)
         needed_cols = _declared_input_columns(config)
         pretokenized_train = None
+        prepacked_train = None
         dataset = None
         if config.is_vlm:
             tokenizer_or_processor = load_vlm_processor(config)
@@ -432,9 +442,17 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
                     include_attention_mask=not config.pack_sequences,
                     num_threads=config.num_proc or available_cpu_count(),
                     has_tokenizer_overrides=has_tok_overrides,
+                    pack_strategy=config.packing_strategy if config.pack_sequences else None,
                 )
             if streamed is not None:
-                tokenizer_or_processor, pretokenized_train = streamed
+                if len(streamed) == 3:
+                    tokenizer_or_processor, streamed_ds, is_prepacked = streamed
+                    if is_prepacked:
+                        prepacked_train = streamed_ds
+                    else:
+                        pretokenized_train = streamed_ds
+                else:
+                    tokenizer_or_processor, pretokenized_train = streamed
             else:
                 # Run AutoTokenizer before multi-threaded Arrow Parquet reads to prevent Python GIL/allocator
                 # contention from starving large-vocab tokenizers (e.g., 200k-vocab o200k BPE).
@@ -443,7 +461,16 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
                     dataset = load_input_dataset(args)
                 require_declared_columns(dataset, config, args.input)
         try:
-            if pretokenized_train is not None:
+            if prepacked_train is not None:
+                bake(
+                    dataset,
+                    tokenizer_or_processor,
+                    config,
+                    staged,
+                    scratch,
+                    prepacked_train=prepacked_train,
+                )
+            elif pretokenized_train is not None:
                 bake(
                     dataset,
                     tokenizer_or_processor,

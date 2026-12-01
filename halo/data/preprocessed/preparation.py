@@ -212,9 +212,12 @@ def preprocess_dataset(
     output_dir: str | None = None,
     *,
     pretokenized_train: Dataset | None = None,
+    prepacked_train: Dataset | None = None,
 ) -> dict[str, Any]:
     """Returns the baked ``train``/``test`` splits, ``metadata`` and, when sharded, ``shard_indices``."""
-    if pretokenized_train is None:
+    if prepacked_train is not None:
+        train_data, test_data = prepacked_train, None
+    elif pretokenized_train is None:
         assert dataset is not None
         _reject_unconsumed_image_columns(dataset, config)
         train_data, test_data = _resolve_baked_splits(dataset)
@@ -235,7 +238,9 @@ def preprocess_dataset(
     eos_token_ids = (
         resolve_label_eos_token_ids(config, tokenizer) if is_chat_bake(config.mode, config.is_vlm) else None
     )
-    if pretokenized_train is not None:
+    if prepacked_train is not None:
+        tokenized = {"train": prepacked_train}
+    elif pretokenized_train is not None:
         if config.pack_sequences:
             num_proc = resolve_map_num_proc(config.num_proc)
             packed_train = coordinated_pack(
