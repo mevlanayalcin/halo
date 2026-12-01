@@ -10,6 +10,7 @@ from halo.distributed.expert_parallel.moe_layer.layer import EPMoELayerBase
 from halo.kernels.fused_glu import GluCombine, fused_glu_enabled
 from halo.kernels.gpt_oss_fused_moe import (
     fused_gptoss_interleaved_bias_glu,
+    fused_moe_bias_weighted_unpermute,
     fused_moe_expert_bias_add,
     gptoss_fused_moe_enabled,
 )
@@ -141,15 +142,14 @@ class EPGptOssMoELayer(EPMoELayerBase):
     def _deinterleaved_gate_up_attrs(self) -> tuple[str, str]:
         return ("gate_proj_gmm", "up_proj_gmm") if hasattr(self, "gate_proj_gmm") else ("gate_proj", "up_proj")
 
-    def _grouped_expert_ffn(
+    def _grouped_expert_down_raw(
         self,
         sorted_tokens: torch.Tensor,
         offs: torch.Tensor,
         sorted_expert_ids: torch.Tensor,
         output_dtype: torch.dtype,
     ) -> torch.Tensor:
-        """Two grouped GEMM calls (fused ``gate_up_proj`` + ``down_proj``) with fused interleaved bias+GLU and
-        segment-reduced bias backward, or three grouped GEMMs under ETP / ``HALO_GPTOSS_FUSED_MOE=0``."""
+        """Gate+up+GLU and raw ``down_proj`` grouped GEMM (before ``down_proj_bias``)."""
         if hasattr(self, "gate_up_proj"):
             gate_up = self._expert_proj(sorted_tokens, "gate_up_proj", offs, output_dtype)
             bias = getattr(self, "gate_up_proj_bias", None)
@@ -161,7 +161,52 @@ class EPGptOssMoELayer(EPMoELayerBase):
             gate = self._grouped_proj_with_bias(sorted_tokens, gate_attr, offs, output_dtype, sorted_expert_ids)
             up = self._grouped_proj_with_bias(sorted_tokens, up_attr, offs, output_dtype, sorted_expert_ids)
             gated = self._gptoss_glu(gate, up)
-        return self._grouped_proj_with_bias(gated.to(output_dtype), "down_proj", offs, output_dtype, sorted_expert_ids)
+        return self._expert_proj(gated.to(output_dtype), "down_proj", offs, output_dtype)
+
+    def _grouped_expert_ffn(
+        self,
+        sorted_tokens: torch.Tensor,
+        offs: torch.Tensor,
+        sorted_expert_ids: torch.Tensor,
+        output_dtype: torch.dtype,
+    ) -> torch.Tensor:
+        """Two grouped GEMM calls (fused ``gate_up_proj`` + ``down_proj``) with fused interleaved bias+GLU and
+        segment-reduced bias backward, or three grouped GEMMs under ETP / ``HALO_GPTOSS_FUSED_MOE=0``."""
+        out = self._grouped_expert_down_raw(sorted_tokens, offs, sorted_expert_ids, output_dtype)
+        bias = getattr(self, "down_proj_bias", None)
+        if bias is None:
+            return out
+        if gptoss_fused_moe_enabled():
+            return fused_moe_expert_bias_add(out, bias, offs, sorted_expert_ids, inplace=True)
+        return out + MoEExpertBiasGather.apply(bias, sorted_expert_ids)
+
+    def _compute_experts_grouped(
+        self,
+        tokens: torch.Tensor,
+        experts: torch.Tensor,
+        weights: torch.Tensor,
+        output_dtype: torch.dtype,
+        *,
+        recv_counts: tuple[int, ...] | None,
+    ) -> torch.Tensor:
+        """Fuses ``down_proj_bias`` directly into weighted unpermute when ``HALO_GPTOSS_FUSED_MOE=1``."""
+        down_bias = getattr(self, "down_proj_bias", None)
+        if not gptoss_fused_moe_enabled() or down_bias is None:
+            return super()._compute_experts_grouped(tokens, experts, weights, output_dtype, recv_counts=recv_counts)
+        sorted_tokens, offs, sorted_token_idx, sorted_weights, sorted_expert_ids, inv_map = (
+            self._sort_tokens_for_grouped_mm(tokens, experts, weights, recv_counts=recv_counts)
+        )
+        with torch.amp.autocast("cuda", dtype=output_dtype):
+            raw_out = self._grouped_expert_down_raw(sorted_tokens, offs, sorted_expert_ids, output_dtype)
+        return fused_moe_bias_weighted_unpermute(
+            raw_out.to(output_dtype).contiguous(),
+            down_bias.to(output_dtype),
+            offs,
+            sorted_expert_ids,
+            sorted_weights.to(output_dtype),
+            sorted_token_idx,
+            inv_map,
+        )
 
     def _grouped_proj_with_bias(
         self, x: torch.Tensor, weight_attr: str, offs: torch.Tensor, out_dtype: torch.dtype, eids: torch.Tensor
