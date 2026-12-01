@@ -30,7 +30,7 @@ gradient_checkpointing_kwargs:
 num_train_epochs: 2.0
 learning_rate: 1.0e-04
 lr_scheduler_type: cosine
-warmup_ratio: 0.05
+warmup_steps: 15
 weight_decay: 0.01
 max_grad_norm: 1.0
 optim: adamw_torch_fused
