@@ -24,9 +24,11 @@ from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.kernels.muse_glimmer_fused import (
     fused_attn_gate_mul_sigmoid,
+    fused_centered_rmsnorm,
     fused_centered_rmsnorm_res_add,
     fused_centered_rmsnorm_res_add_centered_rmsnorm,
     fused_muse_qk_norm_rope,
+    fused_silu_mul,
     muse_glimmer_fused_enabled,
 )
 from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
@@ -40,6 +42,8 @@ UPSTREAM_MUSE_ATTN_FORWARD = muse_modeling.MuseGlimmerTextAttention.forward
 UPSTREAM_MUSE_LAYER_FORWARD = muse_modeling.MuseGlimmerTextDecoderLayer.forward
 UPSTREAM_MUSE_MODEL_FORWARD = muse_modeling.MuseGlimmerModel.forward
 UPSTREAM_MUSE_RMSNORM_FORWARD = muse_modeling.MuseGlimmerRMSNorm.forward
+UPSTREAM_MUSE_CENTERED_RMSNORM_FORWARD = muse_modeling.MuseGlimmerTextCenteredRMSNorm.forward
+UPSTREAM_MUSE_MLP_FORWARD = muse_modeling.MuseGlimmerTextMLP.forward
 UPSTREAM_MUSE_CAUSAL_FORWARD = muse_modeling.MuseGlimmerForConditionalGeneration.forward
 
 
@@ -49,6 +53,23 @@ def _muse_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
     weight = self.weight.float() if getattr(self, "with_scale", False) and getattr(self, "weight", None) is not None else None
     normed = torch.nn.functional.rms_norm(hidden_states.float(), (hidden_states.shape[-1],), weight, self.eps)
     return normed.to(hidden_states.dtype)
+
+
+def _muse_centered_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    if not muse_glimmer_fused_enabled() or not hidden_states.is_cuda:
+        return UPSTREAM_MUSE_CENTERED_RMSNORM_FORWARD(self, hidden_states)
+    eps = float(getattr(self, "eps", getattr(self, "variance_epsilon", 1e-6)))
+    return fused_centered_rmsnorm(hidden_states, self.weight, eps)
+
+
+def _muse_text_mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
+    if (
+        not muse_glimmer_fused_enabled()
+        or not x.is_cuda
+        or getattr(self.config, "hidden_activation", None) != "silu"
+    ):
+        return UPSTREAM_MUSE_MLP_FORWARD(self, x)
+    return self.down_proj(fused_silu_mul(self.gate_proj(x), self.up_proj(x)))
 
 
 def _safe_image_hidden_states(self):
@@ -366,6 +387,8 @@ def apply_muse_glimmer_patches() -> None:
     muse_modeling.MuseGlimmerModelOutputWithPast.image_hidden_states = property(_safe_image_hidden_states)
     muse_modeling.MuseGlimmerCausalLMOutputWithPast.image_hidden_states = property(_safe_image_hidden_states)
     muse_modeling.MuseGlimmerRMSNorm.forward = _muse_rmsnorm_forward
+    muse_modeling.MuseGlimmerTextCenteredRMSNorm.forward = _muse_centered_rmsnorm_forward
+    muse_modeling.MuseGlimmerTextMLP.forward = _muse_text_mlp_forward
     muse_modeling.MuseGlimmerModel.forward = _muse_model_forward
     muse_modeling.MuseGlimmerForConditionalGeneration.forward = _muse_causal_forward
     muse_modeling.MuseGlimmerTextAttention.forward = _muse_text_attention_forward
