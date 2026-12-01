@@ -568,3 +568,158 @@ def fused_mistral4_kv_prep(
     rope_interleave: bool,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     return _FusedMistral4KVPrep.apply(kv_b_out, k_rot, cos, sin, d_nope, d_rope, d_v, rope_interleave)
+
+
+@triton.jit
+def _mistral4_res_add_rmsnorm_fwd_kernel(
+    x_ptr,
+    res_ptr,
+    w_ptr,
+    mid_ptr,
+    out_ptr,
+    r_ptr,
+    stride_x,
+    stride_res,
+    stride_mid,
+    stride_out,
+    H,
+    eps,
+    BLOCK_H: tl.constexpr,
+):
+    row = tl.program_id(0)
+    offs = tl.arange(0, BLOCK_H)
+    mask = offs < H
+    x = tl.load(x_ptr + row * stride_x + offs, mask=mask, other=0.0).to(tl.float32)
+    res = tl.load(res_ptr + row * stride_res + offs, mask=mask, other=0.0).to(tl.float32)
+    mid_out = (res + x).to(mid_ptr.dtype.element_ty)
+    tl.store(mid_ptr + row * stride_mid + offs, mid_out, mask=mask)
+
+    mid_f = mid_out.to(tl.float32)
+    r = tl.math.rsqrt(tl.sum(mid_f * mid_f, axis=0) / H + eps)
+    tl.store(r_ptr + row, r)
+    normed = (mid_f * r).to(out_ptr.dtype.element_ty).to(tl.float32)
+    w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    tl.store(out_ptr + row * stride_out + offs, normed * w, mask=mask)
+
+@triton.jit
+def _mistral4_res_add_rmsnorm_bwd_kernel(
+    dmid_ptr,
+    dout_ptr,
+    mid_ptr,
+    w_ptr,
+    r_ptr,
+    dx_ptr,
+    dw_part_ptr,
+    stride_dmid,
+    stride_dout,
+    stride_mid,
+    stride_dx,
+    N,
+    H,
+    COMPUTE_DW: tl.constexpr,
+    BLOCK_H: tl.constexpr,
+):
+    pid = tl.program_id(0)
+    num_progs = tl.num_programs(0)
+    offs = tl.arange(0, BLOCK_H)
+    mask = offs < H
+    w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    if COMPUTE_DW:
+        dw_acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
+
+    for row in range(pid, N, num_progs):
+        dmid = tl.load(dmid_ptr + row * stride_dmid + offs, mask=mask, other=0.0).to(tl.float32)
+        dout = tl.load(dout_ptr + row * stride_dout + offs, mask=mask, other=0.0).to(tl.float32)
+        mid = tl.load(mid_ptr + row * stride_mid + offs, mask=mask, other=0.0).to(tl.float32)
+        r = tl.load(r_ptr + row).to(tl.float32)
+        if COMPUTE_DW:
+            dw_acc += dout * ((mid * r).to(mid_ptr.dtype.element_ty).to(tl.float32))
+        m = dout * w
+        dot = tl.sum(m * mid, axis=0) / H
+        d_total = dmid + r * (m - mid * (r * r * dot))
+        tl.store(dx_ptr + row * stride_dx + offs, d_total, mask=mask)
+
+    if COMPUTE_DW:
+        tl.store(dw_part_ptr + pid * H + offs, dw_acc, mask=mask)
+
+class _FusedMistral4ResAddRMSNormFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor, eps: float):
+        orig_shape = x.shape
+        H = orig_shape[-1]
+        x2d = x.reshape(-1, H).contiguous()
+        res2d = residual.reshape(-1, H).contiguous()
+        N = x2d.shape[0]
+        block_h = triton.next_power_of_2(H)
+        num_warps = 8 if block_h >= 4096 else 4
+        mid2d = torch.empty_like(x2d)
+        out2d = torch.empty_like(x2d)
+        r = torch.empty((N,), device=x2d.device, dtype=torch.float32)
+        _mistral4_res_add_rmsnorm_fwd_kernel[(N,)](
+            x2d,
+            res2d,
+            weight,
+            mid2d,
+            out2d,
+            r,
+            x2d.stride(0),
+            res2d.stride(0),
+            mid2d.stride(0),
+            out2d.stride(0),
+            H,
+            eps,
+            BLOCK_H=block_h,
+            num_warps=num_warps,
+        )
+        ctx.orig_shape = orig_shape
+        ctx.block_h = block_h
+        ctx.num_warps = num_warps
+        ctx.save_for_backward(mid2d, weight, r)
+        return mid2d.view(orig_shape), out2d.view(orig_shape)
+
+    @staticmethod
+    def backward(ctx, dmid: torch.Tensor, dout: torch.Tensor):
+        mid2d, weight, r = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        H = orig_shape[-1]
+        dmid2d = dmid.reshape(-1, H).contiguous()
+        dout2d = dout.reshape(-1, H).contiguous()
+        N = mid2d.shape[0]
+        compute_dw = bool(ctx.needs_input_grad[2])
+        sm_count = torch.cuda.get_device_properties(mid2d.device).multi_processor_count
+        num_progs = min(N, max(sm_count * 2, 64))
+        dx2d = torch.empty_like(mid2d)
+        dw_part = torch.empty((num_progs, H), device=mid2d.device, dtype=torch.float32) if compute_dw else r
+        _mistral4_res_add_rmsnorm_bwd_kernel[(num_progs,)](
+            dmid2d,
+            dout2d,
+            mid2d,
+            weight,
+            r,
+            dx2d,
+            dw_part,
+            dmid2d.stride(0),
+            dout2d.stride(0),
+            mid2d.stride(0),
+            dx2d.stride(0),
+            N,
+            H,
+            COMPUTE_DW=compute_dw,
+            BLOCK_H=ctx.block_h,
+            num_warps=ctx.num_warps,
+        )
+        dw = dw_part.sum(dim=0).to(weight.dtype) if compute_dw else None
+        dx = dx2d.view(orig_shape)
+        return dx, dx, dw, None
+
+
+def fused_mistral4_res_add_rmsnorm(
+    x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor, eps: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Computes ``mid = residual + x`` and ``out = weight * (mid_f32 * rsqrt(mean(mid_f32^2) + eps)).to(x.dtype)``."""
+    if mistral4_mla_kernel_enabled() and x.is_cuda and x.shape[-1] <= 16384:
+        return _FusedMistral4ResAddRMSNormFn.apply(x, residual, weight, float(eps))
+    mid = residual + x
+    mf = mid.float()
+    out = weight * (mf * torch.rsqrt(mf.pow(2).mean(-1, keepdim=True) + eps)).to(x.dtype)
+    return mid, out

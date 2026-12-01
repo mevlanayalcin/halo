@@ -22,6 +22,7 @@ from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.kernels.mistral4_mla import (
     fused_mistral4_kv_prep,
     fused_mistral4_query_prep,
+    fused_mistral4_res_add_rmsnorm,
     mistral4_mla_kernel_enabled,
 )
 from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
@@ -250,6 +251,66 @@ def _patch_mistral4_attention() -> None:
     patch_layer_forward(attn_cls, forward)
 
 
+
+
+def _patch_mistral4_decoder_layer() -> None:
+    layer_cls = mistral4_modeling.Mistral4DecoderLayer
+    original_forward = layer_cls.forward
+    if getattr(original_forward, "_halo_mistral4_res_norm", False):
+        return
+
+    @functools.wraps(original_forward)
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        attention_mask: torch.Tensor | None = None,
+        position_ids: torch.LongTensor | None = None,
+        cache=None,
+        use_cache: bool | None = False,
+        position_embeddings: tuple[torch.Tensor, torch.Tensor] | None = None,
+        **kwargs,
+    ) -> torch.Tensor:
+        if not (mistral4_mla_kernel_enabled() and hidden_states.is_cuda):
+            return original_forward(
+                self,
+                hidden_states=hidden_states,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                cache=cache,
+                use_cache=use_cache,
+                position_embeddings=position_embeddings,
+                **kwargs,
+            )
+
+        residual = hidden_states
+        hidden_states = self.input_layernorm(hidden_states)
+        hidden_states, _ = self.self_attn(
+            hidden_states=hidden_states,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            cache=cache,
+            use_cache=use_cache,
+            position_embeddings=position_embeddings,
+            **kwargs,
+        )
+
+        post_norm = self.post_attention_layernorm
+        w = getattr(post_norm, "weight", None)
+        eps = getattr(post_norm, "variance_epsilon", getattr(post_norm, "eps", None))
+        if w is not None and eps is not None:
+            residual, hidden_states = fused_mistral4_res_add_rmsnorm(hidden_states, residual, w, float(eps))
+        else:
+            hidden_states = residual + hidden_states
+            residual = hidden_states
+            hidden_states = post_norm(hidden_states)
+
+        hidden_states = self.mlp(hidden_states)
+        return residual + hidden_states
+
+    forward._halo_mistral4_res_norm = True
+    patch_layer_forward(layer_cls, forward)
+
+
 def apply_mistral4_patches() -> None:
     if getattr(mistral4_modeling.Mistral4Attention.forward, "_halo_mistral4_mla", False):
         return
@@ -278,7 +339,13 @@ def apply_mistral4_patches() -> None:
         ),
         patch,
     )
+    verify_upstream_parameters(
+        mistral4_modeling.Mistral4DecoderLayer.forward,
+        ("self", "hidden_states", "attention_mask", "position_ids", "cache", "use_cache", "position_embeddings", "kwargs"),
+        patch,
+    )
     _patch_mistral4_attention()
+    _patch_mistral4_decoder_layer()
     _patch_mistral3_fused_head()
     if is_global_main_process():
         logger.info("Patched Mistral 4 with fused Triton MLA RoPE/scale/KV-expand and Mistral3 fused linear CE")
