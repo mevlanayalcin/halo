@@ -156,7 +156,7 @@ def _patch_gemma4_decoder_layer() -> None:
             q2 = _norm_weight_eps(self.post_feedforward_layernorm_2) if fuse_norms else None
             qpf = _norm_weight_eps(self.post_feedforward_layernorm) if fuse_norms else None
             if q1 is not None and q2 is not None and qpf is not None:
-                fuse_scale = not self.hidden_size_per_layer_input
+                fuse_scale = (not self.hidden_size_per_layer_input) and (not self.layer_scalar.requires_grad)
                 hidden_states = fused_gemma4_post_ffn_merge_res_scale(
                     mlp_out,
                     moe_out,
