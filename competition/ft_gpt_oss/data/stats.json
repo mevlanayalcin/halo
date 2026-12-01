@@ -1,0 +1,28 @@
+{
+  "train_rows": 2000,
+  "train_unique_prompts": 48,
+  "eval_rows": 32,
+  "eval_unique_prompts": 32,
+  "train_eval_sha256_overlap": 0,
+  "train_families": {
+    "amm_constant_product_fee": 250,
+    "clob_price_time_matcher": 250,
+    "perp_margin_liquidation": 250,
+    "merkle_proof_verifier": 250,
+    "twap_vwap_oracle_guard": 250,
+    "fixed_point_interest_accrual": 250,
+    "settlement_netting_clearing": 250,
+    "clmm_tick_liquidity_math": 250
+  },
+  "eval_families": {
+    "amm_constant_product_fee": 6,
+    "clob_price_time_matcher": 2,
+    "perp_margin_liquidation": 6,
+    "merkle_proof_verifier": 4,
+    "twap_vwap_oracle_guard": 6,
+    "fixed_point_interest_accrual": 4,
+    "settlement_netting_clearing": 2,
+    "clmm_tick_liquidity_math": 2
+  },
+  "all_verified": true
+}
