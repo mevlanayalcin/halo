@@ -5,18 +5,64 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evaluate import extract_sql, score_sql_on_task
-SYSTEM_PROMPT = "You are an expert SQLite3 analytical SQL engineer. Return only a single executable SQL query inside a ```sql code block."
+from generate_dataset import SYSTEM_PROMPT, verify_task
+from tasks import FAMILIES, prompt_sha256
 
 
-def load_tasks(path: Path, limit: int | None = None, seed: int = 42) -> list[dict[str, Any]]:
-    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-    if limit is not None and limit < len(rows):
-        rows = random.Random(seed).sample(rows, limit)
-    return rows
+def load_eval_hashes(eval_path: Path) -> set[str]:
+    if not eval_path.exists():
+        return set()
+    return {json.loads(l)["prompt_sha256"] for l in eval_path.read_text().splitlines() if l.strip()}
+
+
+def build_disjoint_rlvr_tasks(eval_path: Path, limit: int, seed: int) -> list[dict[str, Any]]:
+    eval_hashes = load_eval_hashes(eval_path)
+    rng = random.Random(seed)
+    per_fam = max(1, (limit + len(FAMILIES) - 1) // len(FAMILIES))
+    tasks: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for fam in FAMILIES:
+        idx = got = 0
+        while got < per_fam and idx < per_fam * 20:
+            t = fam(rng, "train", idx)
+            idx += 1
+            h = prompt_sha256(t.prompt)
+            if h in eval_hashes or h in seen:
+                continue
+            fixtures = verify_task(t)
+            seen.add(h)
+            got += 1
+            tasks.append(
+                {
+                    "task_id": f"rlvr_{t.task_id}",
+                    "family": t.family,
+                    "prompt_sha256": h,
+                    "schema_ddl": t.schema_ddl,
+                    "prompt": t.prompt,
+                    "system_prompt": SYSTEM_PROMPT,
+                    "reference_sql": t.reference_sql,
+                    "expected_columns": t.expected_columns,
+                    "fixtures": fixtures,
+                }
+            )
+    assert not (seen & eval_hashes), "Contamination detected between RLVR tasks and eval.jsonl!"
+    rng.shuffle(tasks)
+    return tasks[:limit]
+
+
+def load_tasks(path: Path | None, eval_path: Path, limit: int, seed: int) -> list[dict[str, Any]]:
+    if path is not None and path.exists():
+        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        if limit < len(rows):
+            rows = random.Random(seed).sample(rows, limit)
+        return rows
+    return build_disjoint_rlvr_tasks(eval_path, limit=limit, seed=seed)
 
 
 def build_offline_grpo_rows(
@@ -60,24 +106,26 @@ def build_offline_grpo_rows(
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", required=True)
+    ap.add_argument("--model", default="dummy")
     ap.add_argument("--adapter", default=None)
-    ap.add_argument("--tasks-data", default="competition/ft_gemma/data/train_tasks.jsonl")
+    ap.add_argument("--tasks-data", default=None)
+    ap.add_argument("--eval-data", default="competition/ft_gemma/data/eval.jsonl")
     ap.add_argument("--out", default="competition/ft_gemma/data/rlvr_rollouts.jsonl")
     ap.add_argument("--num-generations", type=int, default=6)
-    ap.add_argument("--limit", type=int, default=200)
+    ap.add_argument("--limit", type=int, default=160)
     ap.add_argument("--batch-size", type=int, default=4)
     ap.add_argument("--max-new-tokens", type=int, default=768)
     ap.add_argument("--temperature", type=float, default=0.7)
-    ap.add_argument("--seed", type=int, default=101)
+    ap.add_argument("--seed", type=int, default=55555)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
 
+    eval_p = Path(args.eval_data)
     if args.self_test:
-        eval_rows = load_tasks(Path("competition/ft_gemma/data/eval.jsonl"), limit=4, seed=42)
-        grouped = [[f"```sql\n{r['reference_sql']}\n```", "```sql\nSELECT * FROM nonexistent_table;\n```"] for r in eval_rows]
-        out_rows, stats = build_offline_grpo_rows(eval_rows, grouped)
-        assert stats["kept_groups"] == 4 and stats["rollout_pass_rate"] == 50.0, stats
+        tasks = build_disjoint_rlvr_tasks(eval_p, limit=8, seed=args.seed)
+        grouped = [[f"```sql\n{r['reference_sql']}\n```", "```sql\nSELECT * FROM nonexistent_table;\n```"] for r in tasks]
+        out_rows, stats = build_offline_grpo_rows(tasks, grouped)
+        assert stats["kept_groups"] == len(tasks) and stats["rollout_pass_rate"] == 50.0, stats
         print("FT_GEMMA_RLVR_SELF_TEST_OK:", stats)
         return
 
@@ -95,7 +143,7 @@ def main() -> None:
         model = model.merge_and_unload()
     model.eval()
 
-    tasks = load_tasks(Path(args.tasks_data), limit=args.limit, seed=args.seed)
+    tasks = load_tasks(Path(args.tasks_data) if args.tasks_data else None, eval_p, limit=args.limit, seed=args.seed)
     prompts = [
         tok.apply_chat_template(
             [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": t["prompt"]}],
@@ -121,6 +169,7 @@ def main() -> None:
                 )
             for j, seq in enumerate(out):
                 grouped[i + j].append(tok.decode(seq[in_len:], skip_special_tokens=True))
+        print(f"[rollout gen {g+1}/{args.num_generations}] done", flush=True)
     out_rows, stats = build_offline_grpo_rows(tasks, grouped)
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
