@@ -6,7 +6,7 @@ import weakref
 from dataclasses import dataclass
 from typing import Any
 
-from transformers import PreTrainedTokenizer
+from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 
 from halo.data.conversation import (
     chat_template_kwargs,
@@ -263,6 +263,73 @@ def tokenize_rendered(tokenizer: PreTrainedTokenizer, text: str, *, for_generati
     if specials.trailing_special_ids and (for_generation or render_terminated):
         _strip_trailing_special_ids(encoded, specials.trailing_special_ids)
     return encoded
+
+
+def _can_batch_tokenize(tokenizer: Any) -> bool:
+    """True for real HF tokenizers whose ``__call__`` encodes a ``list[str]`` in Rust; false for lightweight test
+    mocks and transparent proxies (whose ``type()`` is not a ``PreTrainedTokenizerBase`` subclass)."""
+    return issubclass(type(tokenizer), PreTrainedTokenizerBase)
+
+
+def _strip_trailing_ids_list(ids: list[int], trailing_special_ids: tuple[int, ...]) -> list[int]:
+    n_trailing = len(trailing_special_ids)
+    if len(ids) >= n_trailing and tuple(ids[-n_trailing:]) == trailing_special_ids:
+        return ids[: len(ids) - n_trailing]
+    return ids
+
+
+def tokenize_rendered_batch(
+    tokenizer: PreTrainedTokenizer,
+    texts: list[str],
+    *,
+    for_generation: bool = False,
+    **tokenizer_kwargs,
+) -> list[list[int]]:
+    """Batched equivalent of :func:`tokenize_rendered` returning each text's ``input_ids`` list: probes specials once
+    and encodes real HF tokenizers in one Rust call without allocating redundant ``attention_mask`` buffers."""
+    if not texts:
+        return []
+    if not _can_batch_tokenize(tokenizer):
+        return [
+            list(tokenize_rendered(tokenizer, text, for_generation=for_generation, **tokenizer_kwargs)["input_ids"])
+            for text in texts
+        ]
+    specials = probe_tokenizer_specials(tokenizer)
+    if specials.adds_leading_bos:
+        prepared = [_strip_leading_bos(text, tokenizer) for text in texts]
+        add_special_tokens = True
+    else:
+        prepared = texts
+        add_special_tokens = bool(specials.trailing_special_ids)
+    backend = getattr(tokenizer, "backend_tokenizer", None)
+    if (
+        backend is not None
+        and hasattr(backend, "encode_batch_fast")
+        and not tokenizer_kwargs.get("truncation", False)
+        and not tokenizer_kwargs.get("padding", False)
+        and not getattr(tokenizer, "split_special_tokens", False)
+    ):
+        backend.no_padding()
+        backend.no_truncation()
+        id_batches = [enc.ids for enc in backend.encode_batch_fast(prepared, add_special_tokens=add_special_tokens)]
+    else:
+        call_kwargs = dict(tokenizer_kwargs)
+        call_kwargs.setdefault("return_attention_mask", False)
+        call_kwargs.setdefault("return_token_type_ids", False)
+        id_batches = tokenizer(prepared, add_special_tokens=add_special_tokens, **call_kwargs)["input_ids"]
+    if not specials.trailing_special_ids:
+        return id_batches
+    trailing = specials.trailing_special_ids
+    trailing_text = specials.trailing_special_text
+    cleaned: list[list[int]] = []
+    for text, ids in zip(texts, id_batches, strict=True):
+        if for_generation or (
+            text.rstrip().endswith(trailing_text)
+            and _render_terminator_survived({"input_ids": ids}, tokenizer, specials)
+        ):
+            ids = _strip_trailing_ids_list(ids, trailing)
+        cleaned.append(ids)
+    return cleaned
 
 
 def has_open_final_assistant_turn(

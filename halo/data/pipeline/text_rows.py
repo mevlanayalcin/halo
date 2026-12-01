@@ -4,12 +4,16 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
-from transformers import PreTrainedTokenizer
+import numpy as np
+import pyarrow as pa
+from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 
 from halo.data.chat_render import (
+    close_final_assistant_turn,
     render_chat_template,
     render_conversation,
     tokenize_rendered,
+    tokenize_rendered_batch,
     tokenize_training_conversation,
 )
 from halo.data.conversation import (
@@ -17,8 +21,10 @@ from halo.data.conversation import (
     chat_template_kwargs,
     reject_image_content,
     resolve_json_value,
+    resolve_row_tools,
 )
 from halo.data.pipeline.rejected_rows import build_rejection_row
+from halo.env import env_int
 from halo.models.introspection.context_window import is_bounded_length
 
 _TEXT_RENDER_KNOBS = (
@@ -180,3 +186,169 @@ def build_text_row_processor(
         return {"input_ids": ids, "attention_mask": [1] * len(ids)}
 
     return process_row
+
+
+
+def resolve_tokenize_batch_size() -> int:
+    """Rows per batched tokenization call (``HALO_TOKENIZE_BATCH_SIZE``, default 1024; <= 1 disables batching)."""
+    return env_int("HALO_TOKENIZE_BATCH_SIZE", 1024)
+
+
+def _encode_raw_text_batch(tokenizer: PreTrainedTokenizer, texts: list[str]) -> list[list[int]]:
+    """Encode raw documents without special tokens in one Rust call for HF tokenizers, falling back for mocks."""
+    if not texts:
+        return []
+    if issubclass(type(tokenizer), PreTrainedTokenizerBase):
+        backend = getattr(tokenizer, "backend_tokenizer", None)
+        if backend is not None and hasattr(backend, "encode_batch_fast") and not getattr(tokenizer, "split_special_tokens", False):
+            backend.no_padding()
+            backend.no_truncation()
+            return [enc.ids for enc in backend.encode_batch_fast(texts, add_special_tokens=False)]
+        return tokenizer(
+            texts,
+            add_special_tokens=False,
+            truncation=False,
+            return_attention_mask=False,
+            return_token_type_ids=False,
+        )["input_ids"]
+    return [list(tokenizer(text, add_special_tokens=False, truncation=False)["input_ids"]) for text in texts]
+
+
+def _lists_to_arrow_token_table(
+    input_ids_list: list[list[int]],
+    *,
+    include_attention_mask: bool = True,
+    labels_list: list[list[int]] | None = None,
+) -> pa.Table:
+    """Pack token sequences directly into a typed Arrow table: int32 ``input_ids``/``labels`` and zero-Python-list
+    int8 ``attention_mask``, preserving schema even on an empty all-rejected batch."""
+    n = len(input_ids_list)
+    if n == 0:
+        columns: dict[str, pa.Array] = {"input_ids": pa.array([], type=pa.list_(pa.int32()))}
+        if include_attention_mask:
+            columns["attention_mask"] = pa.array([], type=pa.list_(pa.int8()))
+        if labels_list is not None:
+            columns["labels"] = pa.array([], type=pa.list_(pa.int32()))
+        return pa.table(columns)
+
+    ids_arr = pa.array(input_ids_list, type=pa.list_(pa.int32()))
+    columns = {"input_ids": ids_arr}
+    if include_attention_mask:
+        pa_offsets = ids_arr.offsets
+        total = int(pa_offsets[-1].as_py())
+        columns["attention_mask"] = pa.ListArray.from_arrays(pa_offsets, pa.array(np.ones(total, dtype=np.int8), type=pa.int8()))
+    if labels_list is not None:
+        columns["labels"] = pa.array(labels_list, type=pa.list_(pa.int32()))
+    return pa.table(columns)
+
+
+def build_text_batch_processor(
+    tokenizer: PreTrainedTokenizer,
+    max_length: int,
+    text_field: str = "text",
+    append_eos: bool = True,
+    truncate: bool = True,
+    *,
+    include_attention_mask: bool = True,
+) -> Callable[[dict[str, list[Any]]], pa.Table]:
+    """Batched raw-text processor: drops empty documents in-place, encodes in one Rust batch, truncates/appends EOS,
+    and emits a typed Arrow table directly."""
+    eos_id = tokenizer.eos_token_id
+    add_eos = append_eos and eos_id is not None
+    cap = max_length - 1 if add_eos else max_length
+
+    def process_batch(batch: dict[str, list[Any]]) -> pa.Table:
+        raw_texts = batch.get(text_field) or []
+        valid_texts = [text for text in raw_texts if isinstance(text, str) and text]
+        if not valid_texts:
+            return _lists_to_arrow_token_table([], include_attention_mask=include_attention_mask)
+        encoded_ids = _encode_raw_text_batch(tokenizer, valid_texts)
+        kept: list[list[int]] = []
+        for ids in encoded_ids:
+            if truncate and len(ids) > cap:
+                ids = ids[:cap]
+            if add_eos:
+                ids = [*ids, eos_id]
+            kept.append(ids)
+        return _lists_to_arrow_token_table(kept, include_attention_mask=include_attention_mask)
+
+    return process_batch
+
+
+def build_chat_batch_processor(
+    tokenizer: PreTrainedTokenizer,
+    max_length: int,
+    conversation_field: str,
+    system_prompt: str | None = None,
+    model_supports_system_role: bool = True,
+    add_generation_prompt: bool = False,
+    interleaved_thinking: bool = False,
+    tools_field: str | None = None,
+    reasoning_effort_field: str | None = None,
+    *,
+    eos_token_ids: frozenset[int],
+    include_attention_mask: bool = True,
+    label_builder: Callable[[list[int]], list[int]] | None = None,
+) -> Callable[[dict[str, list[Any]]], pa.Table]:
+    """Batched chat processor: renders conversations through :func:`render_conversation`, tokenizes the batch in one
+    Rust call, closes open final turns, drops rows over ``max_length`` in-place, and optionally bakes labels."""
+    knobs = {
+        "conversation_field": conversation_field,
+        "system_prompt": system_prompt,
+        "model_supports_system_role": model_supports_system_role,
+        "interleaved_thinking": interleaved_thinking,
+        "tools_field": tools_field,
+        "reasoning_effort_field": reasoning_effort_field,
+    }
+    extra_fields = tuple(f for f in (tools_field, reasoning_effort_field) if f)
+    # Partials keep every output-affecting knob visible to map_cache_key's closure fingerprinter.
+    render_conv = functools.partial(
+        render_conversation, tokenizer=tokenizer, add_generation_prompt=add_generation_prompt, **knobs
+    )
+
+    def process_batch(batch: dict[str, list[Any]]) -> pa.Table:
+        conv_col = batch[conversation_field]
+        n = len(conv_col)
+        if n == 0:
+            return _lists_to_arrow_token_table(
+                [], include_attention_mask=include_attention_mask, labels_list=[] if label_builder else None
+            )
+        extra_cols = {field: batch[field] for field in extra_fields if field in batch}
+        conversations: list[list[dict[str, Any]]] = []
+        rendered_texts: list[str] = []
+        with_tools_flags: list[bool] = []
+        for i in range(n):
+            row: dict[str, Any] = {conversation_field: conv_col[i]}
+            for field, col in extra_cols.items():
+                row[field] = col[i]
+            conversation = resolve_json_value(row[conversation_field])
+            if add_generation_prompt:
+                conversation = conversation[:-1]
+            conversations.append(conversation)
+            rendered_texts.append(render_conv(conversation=conversation, row=row))
+            if not add_generation_prompt:
+                with_tools_flags.append(resolve_row_tools(row, tools_field) is not None)
+
+        id_batches = tokenize_rendered_batch(
+            tokenizer, rendered_texts, for_generation=add_generation_prompt, truncation=False, padding=False
+        )
+        kept_ids: list[list[int]] = []
+        kept_labels: list[list[int]] | None = [] if label_builder is not None else None
+        for i, ids in enumerate(id_batches):
+            if not add_generation_prompt:
+                encoded = {"input_ids": ids}
+                close_final_assistant_turn(
+                    encoded, conversations[i], tokenizer, eos_token_ids, with_tools=with_tools_flags[i]
+                )
+                ids = encoded["input_ids"]
+            if len(ids) > max_length:
+                continue
+            kept_ids.append(ids)
+            if kept_labels is not None:
+                kept_labels.append(label_builder(ids))
+
+        return _lists_to_arrow_token_table(
+            kept_ids, include_attention_mask=include_attention_mask, labels_list=kept_labels
+        )
+
+    return process_batch

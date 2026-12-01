@@ -16,14 +16,22 @@ from halo.data.completion_spans import (
     PACKED_SPAN_POLICY,
     PADDED_SPAN_POLICY,
     SpanBounds,
+    build_span_labels,
     build_training_labels,
-    mask_batch_to_completion_spans,
     resolve_span_bounds,
+    resolve_spans_or_warn,
 )
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS, reject_unsupported_media_parts, resolve_json_value
 from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map, resolve_map_num_proc
 from halo.data.pipeline.rejected_rows import is_valid_example, report_rejected_rows
-from halo.data.pipeline.text_rows import build_chat_row_processor, build_text_row_processor, text_render_kwargs
+from halo.data.pipeline.text_rows import (
+    build_chat_batch_processor,
+    build_chat_row_processor,
+    build_text_batch_processor,
+    build_text_row_processor,
+    resolve_tokenize_batch_size,
+    text_render_kwargs,
+)
 from halo.data.pipeline.vlm_rows import build_vlm_history
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.turn_markers import resolve_eos_token_ids, tokenize_response_template
@@ -73,20 +81,24 @@ def _completion_only_labels(
 ) -> list[int]:
     """By the span rule every runtime collator labels through, so a baked row masks exactly like an untouched one;
     ``span_policy`` is that collator's, ``extra_ignore_token_ids`` (image tokens) are masked on top."""
-    ids = torch.tensor(input_ids, dtype=torch.long).unsqueeze(0)
-    batch = {"input_ids": ids, "labels": ids.clone()}
-    batch = mask_batch_to_completion_spans(
-        batch,
+    if not input_ids:
+        return []
+    spans = resolve_spans_or_warn(
+        input_ids,
         response_token_ids,
         eos_token_ids,
         train_on_last_assistant_only=False,
+        span_policy=span_policy,
         response_prompt_template=assistant_template,
         tokenizer=tokenizer,
-        span_policy=span_policy,
-        extra_ignore_token_ids=extra_ignore_token_ids,
+        row_label="example 0",
         span_bounds=span_bounds,
     )
-    return batch["labels"][0].tolist()
+    labels = build_span_labels(input_ids, input_ids, spans)
+    if extra_ignore_token_ids:
+        ignore = set(extra_ignore_token_ids)
+        labels = [LABEL_IGNORE_INDEX if token in ignore else token for token in labels]
+    return labels
 
 
 def resolve_label_eos_token_ids(config: PreprocessingConfig, tokenizer: PreTrainedTokenizer) -> frozenset[int]:
@@ -214,6 +226,39 @@ def _bake_labels(
     )
 
 
+def _fused_label_builder(
+    config: PreprocessingConfig,
+    tokenizer: PreTrainedTokenizer,
+    eos_token_ids: frozenset[int] | None,
+) -> tuple[Callable[[list[int]], list[int]] | None, dict[str, Any]]:
+    """Inline completion-only labeler and its cache-key extras for single-pass batched tokenization."""
+    if not config.train_on_completions_only:
+        return None, {}
+    marker = config.assistant_message_template
+    response_token_ids = tokenize_response_template(marker, tokenizer)
+    span_bounds = resolve_span_bounds(tokenizer, marker, eos_token_ids)
+    span_policy = PACKED_SPAN_POLICY if config.pack_sequences else PADDED_SPAN_POLICY
+
+    def build_labels(input_ids: list[int]) -> list[int]:
+        return _completion_only_labels(
+            input_ids,
+            tokenizer,
+            marker,
+            response_token_ids,
+            eos_token_ids=eos_token_ids,
+            span_bounds=span_bounds,
+            span_policy=span_policy,
+        )
+
+    extras = {
+        "completion_only": True,
+        "assistant_template": marker,
+        "eos_token_ids": sorted(eos_token_ids),
+        "span_policy": span_policy,
+    }
+    return build_labels, extras
+
+
 def tokenize_dataset(
     dataset: Dataset,
     tokenizer: PreTrainedTokenizer,
@@ -221,6 +266,7 @@ def tokenize_dataset(
     split_name: str = "train",
     *,
     eos_token_ids: frozenset[int] | None = None,
+    include_attention_mask: bool = True,
 ) -> Dataset:
     """Input_ids and attention_mask, plus labels under ``train_on_completions_only``; resolves unset terminators.
     Refuses ``reasoning_effort_field`` under a template that renders no level, as run setup does, since a run training
@@ -231,6 +277,73 @@ def tokenize_dataset(
         eos_token_ids = resolve_label_eos_token_ids(config, tokenizer)
 
     logger.info(f"Tokenizing {split_name} split ({len(dataset)} examples)...")
+    batch_size = resolve_tokenize_batch_size()
+    if batch_size > 1:
+        original_len = len(dataset)
+        label_builder, label_extras = _fused_label_builder(config, tokenizer, eos_token_ids)
+        if config.mode == "text":
+            batch_fn = build_text_batch_processor(
+                tokenizer=tokenizer,
+                max_length=config.max_length,
+                text_field=config.text_field,
+                append_eos=config.append_eos,
+                truncate=not config.pack_sequences,
+                include_attention_mask=include_attention_mask,
+            )
+            cache_extras: dict[str, Any] = {
+                "mode": "text",
+                "text_field": config.text_field,
+                "append_eos": config.append_eos,
+                "truncate": not config.pack_sequences,
+                "max_length": config.max_length,
+                "include_attention_mask": include_attention_mask,
+                "batched_single_pass": True,
+            }
+        else:
+            render_kwargs = text_render_kwargs(config)
+            batch_fn = build_chat_batch_processor(
+                tokenizer=tokenizer,
+                max_length=config.max_length,
+                add_generation_prompt=False,
+                eos_token_ids=eos_token_ids,
+                include_attention_mask=include_attention_mask,
+                label_builder=label_builder,
+                **render_kwargs,
+            )
+            cache_extras = {
+                "mode": "chat",
+                "max_length": config.max_length,
+                "eos_token_ids": sorted(eos_token_ids),
+                "include_attention_mask": include_attention_mask,
+                "batched_single_pass": True,
+                **render_kwargs,
+                **label_extras,
+            }
+        tokenized = coordinated_map(
+            dataset,
+            batch_fn,
+            desc=f"tokenizing {split_name}",
+            num_proc=resolve_map_num_proc(config.num_proc),
+            batched=True,
+            batch_size=batch_size,
+            # Every source column goes, as at runtime: a source `labels` column would otherwise be baked as targets.
+            remove_columns=list(dataset.column_names),
+            cache_key_extras=cache_extras,
+        )
+        filtered_len = len(tokenized)
+        if original_len > 0 and filtered_len == 0:
+            raise ValueError(
+                f"Every example in the '{split_name}' split was dropped during tokenization "
+                f"({original_len} → 0). The usual cause is a wrong field name (check conversation_field / text_field) "
+                f"or an assistant_message_template that does not match the rendered assistant turn, not "
+                f"max_length={config.max_length}. Inspect one raw example against the config."
+            )
+        report_rejected_rows(
+            original_len, filtered_len, f"tokenization of '{split_name}' (rows over max_length={config.max_length})"
+        )
+        _reject_fully_masked_labels(tokenized, split_name)
+        return tokenized
+
     tokenized = coordinated_map(
         dataset,
         _row_processor(config, tokenizer, eos_token_ids),
