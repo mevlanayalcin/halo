@@ -21,7 +21,10 @@ from halo.kernels.inkling2_gates import (
     fused_gated_attn_output,
     fused_l2_clip,
     fused_tanh_message_gate_blend,
+    fused_tanh_message_gate_blend_rmsnorm,
     fused_unweighted_rmsnorm,
+    fused_weighted_rmsnorm_cast,
+    inkling2_fused_gates_enabled,
 )
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
@@ -103,6 +106,51 @@ def _unweighted_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.Tens
     return fused_unweighted_rmsnorm(hidden_states, self.eps)
 
 
+def _norm_weight_eps(norm_module: nn.Module) -> tuple[torch.Tensor, float] | None:
+    w = getattr(norm_module, "weight", None)
+    if w is None:
+        return None
+    eps = getattr(norm_module, "variance_epsilon", getattr(norm_module, "eps", None))
+    if eps is None:
+        return None
+    return w, float(eps)
+
+
+def _weighted_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    return fused_weighted_rmsnorm_cast(hidden_states, self.weight, self.variance_epsilon, hidden_states.dtype)
+
+
+def _rmsnorm_cast(norm_module: nn.Module, hidden_states: torch.Tensor, out_dtype: torch.dtype) -> torch.Tensor:
+    if inkling2_fused_gates_enabled() and hidden_states.is_cuda:
+        p = _norm_weight_eps(norm_module)
+        if p is not None:
+            return fused_weighted_rmsnorm_cast(hidden_states, p[0], p[1], out_dtype)
+    return norm_module(hidden_states).to(out_dtype)
+
+
+def _message_gate_and_norm(
+    gate_module: nn.Module,
+    norm_module: nn.Module,
+    hidden_states: torch.Tensor,
+    message: torch.Tensor,
+    out_dtype: torch.dtype,
+) -> torch.Tensor:
+    if inkling2_fused_gates_enabled() and hidden_states.is_cuda:
+        p = _norm_weight_eps(norm_module)
+        if p is not None:
+            eps_g = float(getattr(gate_module.norm, "eps", 1.0e-6))
+            gate_in = fused_dual_unweighted_rmsnorm_cat(
+                hidden_states, message, eps_g, gate_module.down_proj.weight.dtype
+            )
+            gate_hidden = gate_module.down_proj(gate_in)
+            forget_raw = gate_module.forget_gate_proj(gate_hidden.to(gate_module.forget_gate_proj.weight.dtype))
+            message_raw = gate_module.message_gate_proj(gate_hidden.to(gate_module.message_gate_proj.weight.dtype))
+            return fused_tanh_message_gate_blend_rmsnorm(
+                hidden_states, message, forget_raw, message_raw, p[0], p[1], out_dtype
+            )
+    return norm_module(gate_module(hidden_states, message)).to(out_dtype)
+
+
 def _gated_output_projection_forward(self, attn_output: torch.Tensor, hidden_states: torch.Tensor) -> torch.Tensor:
     """Fused attention output sigmoid gating avoiding fp32 full-tensor intermediates."""
     gate_logits = self.gate_proj(hidden_states)
@@ -172,6 +220,110 @@ def _relative_position_bias_forward(upstream):
     return forward
 
 
+def _fused_decoder_layer_body(
+    self,
+    hidden_states: torch.Tensor,
+    block_states: torch.Tensor,
+    messages: torch.Tensor | None,
+    attention_mask: torch.Tensor | None,
+    relative_distance: torch.Tensor | None,
+    conv_mask: torch.Tensor | None,
+    cache,
+    cache_offset: int | None,
+    **kwargs,
+) -> torch.Tensor:
+    dtype = hidden_states.dtype
+    block_residual = hidden_states
+    is_full = hasattr(self, "q_input_layernorm")
+    is_loop = cache_offset is not None
+
+    if is_full:
+        if getattr(self, "attention_input", None) is None:
+            q_h = k_h = v_h = hidden_states
+        else:
+            q_h, k_h, v_h = self.attention_input(block_states, hidden_states)
+        if messages is not None:
+            q_msg, k_msg, v_msg, mlp_msg = messages.unbind(-2)
+            q_in = _message_gate_and_norm(self.q_message_gate, self.q_input_layernorm, q_h, q_msg, dtype)
+            k_in = _message_gate_and_norm(self.k_message_gate, self.k_input_layernorm, k_h, k_msg, dtype)
+            v_in = _message_gate_and_norm(self.v_message_gate, self.v_input_layernorm, v_h, v_msg, dtype)
+        else:
+            mlp_msg = None
+            q_in = _rmsnorm_cast(self.q_input_layernorm, q_h, dtype)
+            k_in = _rmsnorm_cast(self.k_input_layernorm, k_h, dtype)
+            v_in = _rmsnorm_cast(self.v_input_layernorm, v_h, dtype)
+        attn_kw = dict(
+            hidden_states=q_in,
+            key_hidden_states=k_in,
+            value_hidden_states=v_in,
+            attention_mask=attention_mask,
+            relative_distance=relative_distance,
+            conv_mask=conv_mask,
+            cache=cache,
+            **kwargs,
+        )
+        if is_loop:
+            attn_kw["cache_offset"] = cache_offset
+        hidden_states, _ = self.self_attn(**attn_kw)
+    else:
+        if getattr(self, "attention_input", None) is not None:
+            hidden_states = self.attention_input(block_states, hidden_states)[0]
+        if messages is not None:
+            q_msg, k_msg, v_msg, mlp_msg = messages.unbind(-2)
+            q_in = _message_gate_and_norm(self.q_message_gate, self.input_layernorm, hidden_states, q_msg, dtype)
+            k_in = _message_gate_and_norm(self.k_message_gate, self.input_layernorm, hidden_states, k_msg, dtype)
+            v_in = _message_gate_and_norm(self.v_message_gate, self.input_layernorm, hidden_states, v_msg, dtype)
+            attn_kw = dict(
+                hidden_states=q_in,
+                key_hidden_states=k_in,
+                value_hidden_states=v_in,
+                attention_mask=attention_mask,
+                relative_distance=relative_distance,
+                conv_mask=conv_mask,
+                cache=cache,
+                **kwargs,
+            )
+        else:
+            mlp_msg = None
+            q_in = _rmsnorm_cast(self.input_layernorm, hidden_states, dtype)
+            attn_kw = dict(
+                hidden_states=q_in,
+                attention_mask=attention_mask,
+                relative_distance=relative_distance,
+                conv_mask=conv_mask,
+                cache=cache,
+                **kwargs,
+            )
+            if is_loop:
+                attn_kw["key_hidden_states"] = q_in
+                attn_kw["value_hidden_states"] = q_in
+        if is_loop:
+            attn_kw["cache_offset"] = cache_offset
+        hidden_states, _ = self.self_attn(**attn_kw)
+
+    conv_kw = dict(cache=cache, conv_mask=conv_mask, **kwargs)
+    if is_loop:
+        conv_kw["cache_offset"] = cache_offset
+    hidden_states = self.post_attention_convolution(hidden_states, **conv_kw)
+
+    residual = hidden_states = hidden_states.float()
+    if self.is_block_boundary:
+        block_states = torch.cat([block_states, block_residual.unsqueeze(-2)], dim=-2)
+    else:
+        residual = hidden_states = block_residual.float() + hidden_states
+
+    hidden_states = self.mlp_input(block_states, hidden_states)[0]
+    if mlp_msg is not None:
+        mlp_in = _message_gate_and_norm(
+            self.mlp_message_gate, self.post_attention_layernorm, hidden_states, mlp_msg, dtype
+        )
+    else:
+        mlp_in = _rmsnorm_cast(self.post_attention_layernorm, hidden_states, dtype)
+    hidden_states = self.mlp(mlp_in)
+    hidden_states = self.post_mlp_convolution(hidden_states, **conv_kw)
+    return (residual + hidden_states).to(dtype)
+
+
 def _decoder_layer_forward(upstream):
     """Sets what the layer's patched modules read for this call: whether the relative logits stay compact, and on each
     short convolution the ``position_ids`` of a full-sequence forward (None under a KV cache). Set per layer call, so
@@ -194,6 +346,44 @@ def _decoder_layer_forward(upstream):
         for convolution in convolutions:
             convolution.document_positions = positions
         try:
+            if (
+                inkling2_fused_gates_enabled()
+                and kwargs.get("cache") is None
+                and len(args) >= 2
+                and isinstance(args[0], torch.Tensor)
+                and args[0].is_cuda
+            ):
+                is_loop = hasattr(self, "q_message_gate")
+                hidden_states = args[0]
+                block_states = args[1]
+                if is_loop:
+                    messages = args[2] if len(args) >= 3 else kwargs.get("messages", None)
+                    cache_offset = kwargs.get("cache_offset", 0)
+                    extra = {
+                        k: v
+                        for k, v in kwargs.items()
+                        if k not in ("messages", "attention_mask", "relative_distance", "conv_mask", "cache", "cache_offset")
+                    }
+                else:
+                    messages = None
+                    cache_offset = None
+                    extra = {
+                        k: v
+                        for k, v in kwargs.items()
+                        if k not in ("attention_mask", "relative_distance", "conv_mask", "cache")
+                    }
+                return _fused_decoder_layer_body(
+                    self,
+                    hidden_states=hidden_states,
+                    block_states=block_states,
+                    messages=messages,
+                    attention_mask=kwargs.get("attention_mask"),
+                    relative_distance=kwargs.get("relative_distance"),
+                    conv_mask=kwargs.get("conv_mask"),
+                    cache=None,
+                    cache_offset=cache_offset,
+                    **extra,
+                )
             return upstream(self, *args, **kwargs)
         finally:
             for convolution in convolutions:
@@ -386,6 +576,7 @@ def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> Non
         ("ScaledL2Clip", _scaled_l2_clip_forward, ("self", "hidden_states", "position_ids")),
         ("LogScaledL2Clip", _log_scaled_l2_clip_forward, ("self", "hidden_states", "position_ids")),
         ("UnweightedRMSNorm", _unweighted_rmsnorm_forward, ("self", "hidden_states")),
+        ("RMSNorm", _weighted_rmsnorm_forward, ("self", "hidden_states")),
     ):
         target = getattr(modeling, f"{prefix}{name}", None)
         if target is not None:

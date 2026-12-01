@@ -662,3 +662,358 @@ def fused_unweighted_rmsnorm(hidden_states: torch.Tensor, eps: float) -> torch.T
     input_dtype = hidden_states.dtype
     h = hidden_states.float()
     return (h * torch.rsqrt(h.square().mean(-1, keepdim=True) + eps)).to(input_dtype)
+
+
+# ---------------------------------------------------------------------------
+# Weapon #9B: Fused weighted RMSNorm+cast & fused tanh message-gate blend+RMSNorm+cast
+# (eliminates fp32 norm intermediates, trailing .to(bf16) passes, and frozen-weight dw under LoRA)
+# ---------------------------------------------------------------------------
+if _HAS_TRITON:
+
+    @triton.jit
+    def _weighted_rmsnorm_cast_fwd_kernel(
+        x_ptr,
+        w_ptr,
+        out_ptr,
+        r_ptr,
+        stride_x,
+        stride_out,
+        H,
+        eps,
+        BLOCK_H: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        x = tl.load(x_ptr + row * stride_x + offs, mask=mask, other=0.0).to(tl.float32)
+        w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        r = tl.rsqrt(tl.sum(x * x, axis=0) / H + eps)
+        tl.store(r_ptr + row, r)
+        y = x * r * w
+        tl.store(out_ptr + row * stride_out + offs, y.to(out_ptr.dtype.element_ty), mask=mask)
+
+    @triton.jit
+    def _weighted_rmsnorm_cast_bwd_kernel(
+        dy_ptr,
+        x_ptr,
+        w_ptr,
+        r_ptr,
+        dx_ptr,
+        dw_part_ptr,
+        stride_dy,
+        stride_x,
+        stride_dx,
+        N,
+        H,
+        COMPUTE_DW: tl.constexpr,
+        BLOCK_H: tl.constexpr,
+    ):
+        pid = tl.program_id(0)
+        num_progs = tl.num_programs(0)
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        if COMPUTE_DW:
+            dw_acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
+
+        for row in range(pid, N, num_progs):
+            dy = tl.load(dy_ptr + row * stride_dy + offs, mask=mask, other=0.0).to(tl.float32)
+            x = tl.load(x_ptr + row * stride_x + offs, mask=mask, other=0.0).to(tl.float32)
+            r = tl.load(r_ptr + row).to(tl.float32)
+            if COMPUTE_DW:
+                dw_acc += dy * (x * r)
+            m = dy * w
+            dot = tl.sum(m * x, axis=0) / H
+            dx = r * (m - x * (r * r * dot))
+            tl.store(dx_ptr + row * stride_dx + offs, dx.to(dx_ptr.dtype.element_ty), mask=mask)
+
+        if COMPUTE_DW:
+            tl.store(dw_part_ptr + pid * H + offs, dw_acc, mask=mask)
+
+    @triton.jit
+    def _tanh_blend_rmsnorm_fwd_kernel(
+        h_ptr,
+        m_ptr,
+        f_ptr,
+        g_ptr,
+        w_ptr,
+        out_ptr,
+        r_ptr,
+        stride_h,
+        stride_m,
+        stride_f,
+        stride_g,
+        stride_out,
+        H,
+        eps,
+        BLOCK_H: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        h = tl.load(h_ptr + row * stride_h + offs, mask=mask, other=0.0).to(tl.float32)
+        m = tl.load(m_ptr + row * stride_m + offs, mask=mask, other=0.0).to(tl.float32)
+        f = tl.load(f_ptr + row * stride_f + offs, mask=mask, other=0.0).to(tl.float32)
+        g = tl.load(g_ptr + row * stride_g + offs, mask=mask, other=0.0).to(tl.float32)
+        w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+
+        ef = tl.exp(-2.0 * tl.abs(f))
+        tf = tl.where(f >= 0.0, (1.0 - ef) / (1.0 + ef), (ef - 1.0) / (1.0 + ef))
+        eg = tl.exp(-2.0 * tl.abs(g))
+        tg = tl.where(g >= 0.0, (1.0 - eg) / (1.0 + eg), (eg - 1.0) / (1.0 + eg))
+
+        u = (1.0 - tf) * h + tg * m
+        r = tl.rsqrt(tl.sum(u * u, axis=0) / H + eps)
+        tl.store(r_ptr + row, r)
+        y = u * r * w
+        tl.store(out_ptr + row * stride_out + offs, y.to(out_ptr.dtype.element_ty), mask=mask)
+
+    @triton.jit
+    def _tanh_blend_rmsnorm_bwd_kernel(
+        dy_ptr,
+        h_ptr,
+        m_ptr,
+        f_ptr,
+        g_ptr,
+        w_ptr,
+        r_ptr,
+        dh_ptr,
+        dm_ptr,
+        df_ptr,
+        dg_ptr,
+        dw_part_ptr,
+        stride_dy,
+        stride_h,
+        stride_m,
+        stride_f,
+        stride_g,
+        stride_dh,
+        stride_dm,
+        stride_df,
+        stride_dg,
+        N,
+        H,
+        COMPUTE_DW: tl.constexpr,
+        BLOCK_H: tl.constexpr,
+    ):
+        pid = tl.program_id(0)
+        num_progs = tl.num_programs(0)
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        if COMPUTE_DW:
+            dw_acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
+
+        for row in range(pid, N, num_progs):
+            dy = tl.load(dy_ptr + row * stride_dy + offs, mask=mask, other=0.0).to(tl.float32)
+            h = tl.load(h_ptr + row * stride_h + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(m_ptr + row * stride_m + offs, mask=mask, other=0.0).to(tl.float32)
+            f = tl.load(f_ptr + row * stride_f + offs, mask=mask, other=0.0).to(tl.float32)
+            g = tl.load(g_ptr + row * stride_g + offs, mask=mask, other=0.0).to(tl.float32)
+            r = tl.load(r_ptr + row).to(tl.float32)
+
+            ef = tl.exp(-2.0 * tl.abs(f))
+            tf = tl.where(f >= 0.0, (1.0 - ef) / (1.0 + ef), (ef - 1.0) / (1.0 + ef))
+            eg = tl.exp(-2.0 * tl.abs(g))
+            tg = tl.where(g >= 0.0, (1.0 - eg) / (1.0 + eg), (eg - 1.0) / (1.0 + eg))
+
+            u = (1.0 - tf) * h + tg * m
+            if COMPUTE_DW:
+                dw_acc += dy * (u * r)
+            mw = dy * w
+            dot = tl.sum(mw * u, axis=0) / H
+            du = r * (mw - u * (r * r * dot))
+
+            dh = du * (1.0 - tf)
+            dm = du * tg
+            df = -du * h * (1.0 - tf * tf)
+            dg = du * m * (1.0 - tg * tg)
+            tl.store(dh_ptr + row * stride_dh + offs, dh.to(dh_ptr.dtype.element_ty), mask=mask)
+            tl.store(dm_ptr + row * stride_dm + offs, dm.to(dm_ptr.dtype.element_ty), mask=mask)
+            tl.store(df_ptr + row * stride_df + offs, df.to(df_ptr.dtype.element_ty), mask=mask)
+            tl.store(dg_ptr + row * stride_dg + offs, dg.to(dg_ptr.dtype.element_ty), mask=mask)
+
+        if COMPUTE_DW:
+            tl.store(dw_part_ptr + pid * H + offs, dw_acc, mask=mask)
+
+
+class _WeightedRMSNormCastFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, x: torch.Tensor, w: torch.Tensor, eps: float, out_dtype: torch.dtype) -> torch.Tensor:
+        orig_shape = x.shape
+        H = orig_shape[-1]
+        x2d = x.reshape(-1, H).contiguous()
+        N = x2d.shape[0]
+        block_h = triton.next_power_of_2(H)
+        num_warps = 8 if block_h >= 4096 else 4
+        out2d = torch.empty((N, H), device=x2d.device, dtype=out_dtype)
+        r = torch.empty((N,), device=x2d.device, dtype=torch.float32)
+        _weighted_rmsnorm_cast_fwd_kernel[(N,)](
+            x2d, w, out2d, r, x2d.stride(0), out2d.stride(0), H, eps, BLOCK_H=block_h, num_warps=num_warps
+        )
+        ctx.save_for_backward(x2d, w, r)
+        ctx.orig_shape = orig_shape
+        ctx.block_h = block_h
+        ctx.num_warps = num_warps
+        return out2d.view(orig_shape)
+
+    @staticmethod
+    def backward(ctx: Any, dy: torch.Tensor):
+        x2d, w, r = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        H = orig_shape[-1]
+        dy2d = dy.reshape(-1, H).contiguous()
+        N = x2d.shape[0]
+        compute_dw = bool(ctx.needs_input_grad[1])
+        sm_count = torch.cuda.get_device_properties(x2d.device).multi_processor_count
+        num_progs = min(N, max(sm_count * 2, 64))
+        dx2d = torch.empty_like(x2d)
+        dw_part = torch.empty((num_progs, H), device=x2d.device, dtype=torch.float32) if compute_dw else r
+        _weighted_rmsnorm_cast_bwd_kernel[(num_progs,)](
+            dy2d,
+            x2d,
+            w,
+            r,
+            dx2d,
+            dw_part,
+            dy2d.stride(0),
+            x2d.stride(0),
+            dx2d.stride(0),
+            N,
+            H,
+            COMPUTE_DW=compute_dw,
+            BLOCK_H=ctx.block_h,
+            num_warps=ctx.num_warps,
+        )
+        dw = dw_part.sum(dim=0).to(w.dtype) if compute_dw else None
+        return dx2d.view(orig_shape), dw, None, None
+
+
+class _TanhBlendRMSNormFn(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx: Any,
+        h: torch.Tensor,
+        m: torch.Tensor,
+        f_raw: torch.Tensor,
+        g_raw: torch.Tensor,
+        w: torch.Tensor,
+        eps: float,
+        out_dtype: torch.dtype,
+    ) -> torch.Tensor:
+        orig_shape = h.shape
+        H = orig_shape[-1]
+        h2d = h.reshape(-1, H).contiguous()
+        m2d = m.reshape(-1, H).contiguous()
+        f2d = f_raw.reshape(-1, H).contiguous()
+        g2d = g_raw.reshape(-1, H).contiguous()
+        N = h2d.shape[0]
+        block_h = triton.next_power_of_2(H)
+        num_warps = 8 if block_h >= 4096 else 4
+        out2d = torch.empty((N, H), device=h2d.device, dtype=out_dtype)
+        r = torch.empty((N,), device=h2d.device, dtype=torch.float32)
+        _tanh_blend_rmsnorm_fwd_kernel[(N,)](
+            h2d,
+            m2d,
+            f2d,
+            g2d,
+            w,
+            out2d,
+            r,
+            h2d.stride(0),
+            m2d.stride(0),
+            f2d.stride(0),
+            g2d.stride(0),
+            out2d.stride(0),
+            H,
+            eps,
+            BLOCK_H=block_h,
+            num_warps=num_warps,
+        )
+        ctx.save_for_backward(h2d, m2d, f2d, g2d, w, r)
+        ctx.orig_shape = orig_shape
+        ctx.block_h = block_h
+        ctx.num_warps = num_warps
+        return out2d.view(orig_shape)
+
+    @staticmethod
+    def backward(ctx: Any, dy: torch.Tensor):
+        h2d, m2d, f2d, g2d, w, r = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        H = orig_shape[-1]
+        dy2d = dy.reshape(-1, H).contiguous()
+        N = h2d.shape[0]
+        compute_dw = bool(ctx.needs_input_grad[4])
+        sm_count = torch.cuda.get_device_properties(h2d.device).multi_processor_count
+        num_progs = min(N, max(sm_count * 2, 64))
+        dh2d = torch.empty_like(h2d)
+        dm2d = torch.empty_like(m2d)
+        df2d = torch.empty_like(f2d)
+        dg2d = torch.empty_like(g2d)
+        dw_part = torch.empty((num_progs, H), device=h2d.device, dtype=torch.float32) if compute_dw else r
+        _tanh_blend_rmsnorm_bwd_kernel[(num_progs,)](
+            dy2d,
+            h2d,
+            m2d,
+            f2d,
+            g2d,
+            w,
+            r,
+            dh2d,
+            dm2d,
+            df2d,
+            dg2d,
+            dw_part,
+            dy2d.stride(0),
+            h2d.stride(0),
+            m2d.stride(0),
+            f2d.stride(0),
+            g2d.stride(0),
+            dh2d.stride(0),
+            dm2d.stride(0),
+            df2d.stride(0),
+            dg2d.stride(0),
+            N,
+            H,
+            COMPUTE_DW=compute_dw,
+            BLOCK_H=ctx.block_h,
+            num_warps=ctx.num_warps,
+        )
+        dw = dw_part.sum(dim=0).to(w.dtype) if compute_dw else None
+        return dh2d.view(orig_shape), dm2d.view(orig_shape), df2d.view(orig_shape), dg2d.view(orig_shape), dw, None, None
+
+
+def fused_weighted_rmsnorm_cast(
+    hidden_states: torch.Tensor, weight: torch.Tensor, eps: float, out_dtype: torch.dtype | None = None
+) -> torch.Tensor:
+    target_dtype = hidden_states.dtype if out_dtype is None else out_dtype
+    if _use_triton(hidden_states) and hidden_states.shape[-1] <= 16384 and hidden_states.numel() > 0:
+        return _WeightedRMSNormCastFn.apply(hidden_states, weight, float(eps), target_dtype)
+    xf = hidden_states.float()
+    r = torch.rsqrt(xf.square().mean(-1, keepdim=True) + eps)
+    return (xf * r * weight.float()).to(target_dtype)
+
+
+def fused_tanh_message_gate_blend_rmsnorm(
+    hidden_states: torch.Tensor,
+    message: torch.Tensor,
+    forget_logits: torch.Tensor,
+    message_logits: torch.Tensor,
+    weight: torch.Tensor,
+    eps: float,
+    out_dtype: torch.dtype,
+) -> torch.Tensor:
+    if (
+        _use_triton(hidden_states)
+        and hidden_states.shape == message.shape == forget_logits.shape == message_logits.shape
+        and hidden_states.shape[-1] <= 16384
+        and hidden_states.numel() > 0
+    ):
+        return _TanhBlendRMSNormFn.apply(
+            hidden_states, message, forget_logits, message_logits, weight, float(eps), out_dtype
+        )
+    u = (1.0 - torch.tanh(forget_logits.float())) * hidden_states.float() + torch.tanh(
+        message_logits.float()
+    ) * message.float()
+    r = torch.rsqrt(u.square().mean(-1, keepdim=True) + eps)
+    return (u * r * weight.float()).to(out_dtype)

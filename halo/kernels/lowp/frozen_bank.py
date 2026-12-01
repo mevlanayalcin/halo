@@ -17,6 +17,7 @@ import torch.nn.functional as F
 from torch.autograd import Function
 
 from halo.kernels.grouped_mm import grouped_mm_grads
+from halo.models.gradient_checkpointing import in_backward_pass
 from halo.kernels.lowp.dequant_triton import FUSED_DEQUANT_BLOCK, dequantize_bank_triton, supports_fused_dequant
 from halo.kernels.lowp.quantization import FORMAT_BLOCK_SIZE, BlockScaledTensor, dequantize
 from halo.kernels.lowp.spec import QuantFormat
@@ -145,13 +146,27 @@ class _FrozenBankGroupedMM(Function):
     def forward(ctx, mat_a: torch.Tensor, offs: torch.Tensor | None, bank: FrozenExpertBank) -> torch.Tensor:
         offs = None if offs is None else offs.to(torch.int32)
         ctx.bank = bank
-        ctx.save_for_backward(offs)
-        return F.grouped_mm(mat_a, bank.dequantize_linear().to(mat_a.dtype).transpose(1, 2), offs=offs)
+        weight_t = bank.dequantize_linear().to(mat_a.dtype).transpose(1, 2)
+        # During activation-checkpoint recompute, backward runs immediately after this layer finishes; caching the
+        # single active layer's dequantized weight eliminates 1/3 of all NVFP4/MXFP8 dequantizations bit-identically
+        # with zero extra VRAM during the first forward or non-checkpointed training.
+        if in_backward_pass() and torch.is_grad_enabled():
+            ctx.cached_weight = True
+            ctx.save_for_backward(offs, weight_t)
+        else:
+            ctx.cached_weight = False
+            ctx.save_for_backward(offs)
+        return F.grouped_mm(mat_a, weight_t, offs=offs)
 
     @staticmethod
     def backward(ctx, grad_output: torch.Tensor):
-        (offs,) = ctx.saved_tensors
-        weight = ctx.bank.dequantize_linear().to(grad_output.dtype).transpose(1, 2)
+        if ctx.cached_weight:
+            offs, weight = ctx.saved_tensors
+            if weight.dtype != grad_output.dtype:
+                weight = weight.to(grad_output.dtype)
+        else:
+            (offs,) = ctx.saved_tensors
+            weight = ctx.bank.dequantize_linear().to(grad_output.dtype).transpose(1, 2)
         grad_a, _ = grouped_mm_grads(None, weight, grad_output, offs, needs_a=ctx.needs_input_grad[0], needs_b=False)
         return grad_a, None, None
 
