@@ -14,6 +14,7 @@ lora_target_modules: ".*language_model\\.layers\\.\\d+\\.(self_attn\\.(q_proj|k_
 dataset:
 - competition/ft_gemma/data/train.jsonl
 conversation_field: messages
+assistant_message_template: "<|turn>model\n"
 train_on_completions_only: true
 remove_unused_columns: false
 
