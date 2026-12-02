@@ -84,7 +84,26 @@ def load_model_and_tokenizer(model_id: str, adapter_path: str | None):
     if adapter_path:
         from peft import PeftModel
 
-        model = PeftModel.from_pretrained(model, _resolve_peft_adapter(adapter_path))
+        resolved = _resolve_peft_adapter(adapter_path)
+        prov_file = Path(resolved) / "training_provenance.json"
+        if not prov_file.is_file() and not Path(resolved).exists():
+            try:
+                from huggingface_hub import hf_hub_download
+                prov_file = Path(hf_hub_download(resolved, "training_provenance.json"))
+            except Exception:
+                pass
+        if prov_file.is_file():
+            prov = json.loads(prov_file.read_text())
+            if prov.get("gpt_oss_attention_sinks") == "neutralized":
+                try:
+                    from halo.models.attention.gpt_oss_sinks import SinksPolicy, apply_sinks_policy
+                    apply_sinks_policy(model, model.config, policy=SinksPolicy.NEUTRALIZED)
+                except Exception:
+                    with torch.no_grad():
+                        for name, param in model.named_parameters():
+                            if name.endswith(".self_attn.sinks"):
+                                param.fill_(torch.finfo(param.dtype).min)
+        model = PeftModel.from_pretrained(model, resolved)
         model = model.merge_and_unload()
     model.eval()
     return model, tok
