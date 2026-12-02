@@ -138,7 +138,7 @@ def probe_max_batch(
 ) -> int:
     for b in candidates:
         res = run_one_launch(repo_dir, cfg_tpl, ds_dir, seq_len, b, 2, root / f"probe_{seq_len}_{side}_b{b}", extra, timeout_s=420)
-        print(f"[probe seq={seq_len} {side} b={b}] ok={res[ok]} oom={res[oom]} peak_gb={res.get(peak_gb)}", flush=True)
+        print(f"[probe seq={seq_len} {side} b={b}] ok={res['ok']} oom={res['oom']} peak_gb={res.get('peak_gb')}", flush=True)
         if res["ok"]:
             return b
     return 0
@@ -175,8 +175,8 @@ def bench_point(
                 continue
             res = run_one_launch(rdir, cfg_tpl, ds_dir, seq, batch, steps, root / f"{seq}x{batch}" / f"{side}-{r+1}", extra)
             print(
-                f"[{label} {side}-{r+1}] ok={res[ok]} oom={res[oom]} tok_s={res.get(tok_s)} "
-                f"peak_gb={res.get(peak_gb)} s1={res.get(step1_loss)} last={res.get(last_loss)}",
+                f"[{label} {side}-{r+1}] ok={res['ok']} oom={res['oom']} tok_s={res.get('tok_s')} "
+                f"peak_gb={res.get('peak_gb')} s1={res.get('step1_loss')} last={res.get('last_loss')}",
                 flush=True,
             )
             if res["ok"] and res["tok_s"] is not None:
