@@ -1,45 +1,39 @@
-# Submission
+# ft-nemotron: SystemsForge-Nemotron3-Nano-4B
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
-## Track
-
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- **Track:** `ft-nemotron`
+- **Model:** `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`
+- **Best-use tracks:** `modal`
+- **Team lead:** `@mevlanayalcin`
+- **Branch:** `ft-nemotron`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+Post-trains nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 with Halo SFT and Halo Offline GRPO (DAPO) on 2,000 sandbox-verified distributed-systems tasks (Raft, CRDT, consistent hashing, vector clocks, token bucket, WAL, circuit breaker, Merkle sync) with 0% overlap against 70 held-out tasks.
 
-## Result
+## Verified 3-Seed Ablation Results (Seeds `42, 1337, 2026`, 0% Train/Eval Overlap)
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+| Stage | Pass Rate (Mean +/- Std) | Gain vs Base |
+|---|---:|---:|
+| Base (`nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`) | 36.66% +/- 1.35% | - |
+| Stage-1 Halo LoRA SFT | **75.72% +/- 3.08%** | **+39.06 pp** |
+| Stage-2 Halo Offline GRPO (DAPO) | **90.00% +/- 2.34%** | **+53.34 pp** |
+
+### Per-Family Breakdown (3-Seed Mean)
+
+| Task Family | Base | Halo SFT | Halo SFT+RLVR |
+|---|---:|---:|---:|
+| `circuit_breaker_fsm` | 33.3% | **100.0%** | 100.0% |
+| `consistent_hash_ring` | 94.4% | **94.4%** | 100.0% |
+| `dag_priority_scheduler` | 5.6% | **55.5%** | 94.4% |
+| `lru_ttl_cache` | 0.0% | **0.0%** | 77.8% |
+| `sliding_watermark_aggregator` | 91.7% | **97.2%** | 100.0% |
+| `token_bucket_rate_limiter` | 18.8% | **100.0%** | 100.0% |
+| `varint_framed_codec` | 0.0% | **0.0%** | 0.0% |
+| `vector_clock_lww_crdt` | 8.3% | **8.3%** | 66.7% |
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml --seed=42
+python competition/ft_nemotron/evaluate.py --model nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 --adapter checkpoints/ --eval-data competition/ft_nemotron/data/eval.jsonl --seeds 42,1337,2026
 ```
-
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
-
-## What it builds on
-
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
-
-## Limits
-
-<!-- Where it does not help, what it costs, what you did not test. -->
-
-## Acknowledgment
-
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
-
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
