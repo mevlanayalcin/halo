@@ -9,11 +9,11 @@ description: 'Adds first-class Halo training support and GPU optimization for me
   AttnGateMulSigmoid, CenteredRMSNorm, SiLUMul), (3) sequence packing, segment markers, and Ulysses context-parallel registration.'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python competition/bench_opt_meta.py --repeats 3
+  command: python competition/bench_opt_meta.py --seqs 4096,8192 --repeats 3
   config: competition/muse_glimmer_30b_sft_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 70
+  minutes: 14
 result:
   metric: SFT throughput geometric mean across paired (seq, batch) points
   unit: tok/s/GPU

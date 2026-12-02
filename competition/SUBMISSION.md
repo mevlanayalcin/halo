@@ -42,5 +42,7 @@ Upstream Halo (`37fee13f`) lacked native Muse-Glimmer-30B model-family support a
 ## How to reproduce
 
 ```bash
-python competition/bench_opt_meta.py --repeats 3 --out /tmp/opt_meta_results.json
+python competition/bench_opt_meta.py --seqs 4096,8192 --repeats 3
+# Full 10-point 1k..32k sweep (70 min on 1x RTX 6000 PRO):
+# python competition/bench_opt_meta.py --seqs 1024,2048,4096,8192,16384,32768 --repeats 3 --out /tmp/opt_meta_results.json
 ```
