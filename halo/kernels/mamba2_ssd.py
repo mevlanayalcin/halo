@@ -60,7 +60,7 @@ def _chunk_cumsum_fwd_kernel(
 ):
     pid_c = tl.program_id(0)
     pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_b = tl.program_id(2).to(tl.int64)
     offs_q = tl.arange(0, Q)
     l_offs = pid_c * Q + offs_q
     valid = l_offs < length
@@ -104,7 +104,7 @@ def _scale_x_grouped_kernel(
 ):
     pid_c = tl.program_id(0)
     pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_b = tl.program_id(2).to(tl.int64)
     pid_g = pid_h // HPG
     pid_qh = pid_h % HPG
 
@@ -167,7 +167,7 @@ def _state_passing_fwd_kernel(
 ):
     pid_tile = tl.program_id(0)
     pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_b = tl.program_id(2).to(tl.int64)
     pid_g = pid_h // HPG
     pid_qh = pid_h % HPG
 
@@ -217,7 +217,7 @@ def _build_m_causal_kernel(
 ):
     pid_c = tl.program_id(0)
     pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_b = tl.program_id(2).to(tl.int64)
     pid_g = pid_h // HPG
     offs_q = tl.arange(0, Q)
 
@@ -262,7 +262,7 @@ def _fwd_epilogue_kernel(
 ):
     pid_c = tl.program_id(0)
     pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_b = tl.program_id(2).to(tl.int64)
     pid_g = pid_h // HPG
     pid_qh = pid_h % HPG
 
@@ -328,7 +328,7 @@ def _bwd_prep_dout_kernel(
 ):
     pid_c = tl.program_id(0)
     pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_b = tl.program_id(2).to(tl.int64)
     pid_g = pid_h // HPG
     pid_qh = pid_h % HPG
 
@@ -399,7 +399,7 @@ def _state_passing_bwd_kernel(
 ):
     pid_tile = tl.program_id(0)
     pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_b = tl.program_id(2).to(tl.int64)
     pid_g = pid_h // HPG
     pid_qh = pid_h % HPG
 
@@ -456,7 +456,7 @@ def _bwd_dm_to_dcb_and_dda_kernel(
 ):
     pid_c = tl.program_id(0)
     pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_b = tl.program_id(2).to(tl.int64)
     pid_g = pid_h // HPG
     offs_q = tl.arange(0, Q)
 
@@ -531,7 +531,7 @@ def _bwd_final_dx_ddt_da_kernel(
 ):
     pid_c = tl.program_id(0)
     pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_b = tl.program_id(2).to(tl.int64)
     pid_g = pid_h // HPG
     pid_qh = pid_h % HPG
 
@@ -645,7 +645,7 @@ class _HybridMamba2SSD(torch.autograd.Function):
         pad = nchunks * q_size - length
         has_seq = seq_idx is not None
         seq_t = seq_idx.contiguous().int() if has_seq else torch.empty(1, device=x.device, dtype=torch.int32)
-        stride_seq_b = seq_t.stride(0) if has_seq else 0
+        stride_seq_b = 0 if (not has_seq or seq_t.ndim < 2 or seq_t.shape[0] == 1) else seq_t.stride(0)
 
         if comp_dtype == torch.float32:
             dt_ref = dt + dt_bias.to(dt.dtype)
@@ -839,7 +839,7 @@ class _HybridMamba2SSD(torch.autograd.Function):
         bch = batch * nchunks * heads
         dout = dout.contiguous()
         seq_arg = seq_t if has_seq else torch.empty(1, device=x.device, dtype=torch.int32)
-        stride_seq_b = seq_arg.stride(0) if has_seq else 0
+        stride_seq_b = 0 if (not has_seq or seq_arg.ndim < 2 or seq_arg.shape[0] == 1) else seq_arg.stride(0)
 
         dout_off = torch.empty((batch, nchunks, groups, q_size, hpg, head_dim), device=x.device, dtype=comp_dtype)
         dout_c = torch.empty((batch, nchunks, heads, q_size, head_dim), device=x.device, dtype=comp_dtype)
