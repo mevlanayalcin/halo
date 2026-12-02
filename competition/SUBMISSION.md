@@ -16,7 +16,7 @@ Post-trains Qwen/Qwen3-4B-Instruct-2507 with Halo SFT and Halo Offline GRPO (DAP
 |---|---:|---:|
 | Base (`Qwen/Qwen3-4B-Instruct-2507`) | 16.97% +/- 0.36% | - |
 | Stage-1 Halo LoRA SFT | **100.00% +/- 0.00%** | **+83.03 pp** |
-| Stage-2 Halo Offline GRPO (DAPO) | Skipped (480/480 = 100.0% rollout pass; 0 variance groups) | - |
+| Stage-2 Halo Offline GRPO (DAPO) | Skipped (256/256 = 100.0% rollout pass; 0 variance groups) | - |
 
 ### Per-Family Breakdown (3-Seed Mean)
 

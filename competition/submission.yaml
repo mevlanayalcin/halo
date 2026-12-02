@@ -22,7 +22,7 @@ result:
   baseline: 16.97
   value: 100.0
   conditions: '3 deterministic seeds (42, 1337, 2026) on held-out zero-overlap sandbox eval. Base: 16.97% +/- 0.36%; Stage-1
-    Halo SFT: 100.00% +/- 0.00%; Stage-2 DAPO rollout probe achieved 100.0% pass across 480 stochastic rollouts (0 variance
+    Halo SFT: 100.00% +/- 0.00%; Stage-2 DAPO rollout probe achieved 100.0% pass across 256 stochastic rollouts (64 tasks x 4) (0 variance
     groups -> no-op per DAPO dynamic sampling). Selected: Halo SFT (+83.03 pp).'
   points:
   - label: Stage-1 Halo LoRA SFT (3-seed mean)
