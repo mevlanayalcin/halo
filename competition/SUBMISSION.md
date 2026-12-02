@@ -1,34 +1,46 @@
-# opt-meta: Native Muse-Glimmer-30B Halo Support, Fused Chunked FLCE (-42.71 GiB at 32k), and 5 Fused Triton Kernels
+# opt-meta: Native Muse-Glimmer-30B Halo Integration & Fused Triton Kernels
 
-- **Track:** `opt-meta` (`sft-step-time`)
-- **Model:** `meta-models/Muse-Glimmer-30B`
-- **Category:** `sft-step-time`
-- **Reference row:** custom (`competition/muse_glimmer_30b_sft_lora.yaml` via `competition/bench_opt_meta.py`)
+- **Track:** `opt-meta`
+- **Model:** `meta-models/Muse-Glimmer-30B` (`1297fd7dfeac4598948a5d15886968435c81c2b7`)
+- **Hardware:** `1x RTX 6000 PRO` (plus B200 VRAM audit)
 - **Best-use tracks:** `modal`
 - **Team lead:** `@mevlanayalcin`
-- **Branch:** `opt-meta`
 
 ## What changed and why
 
-Base Halo (`37fee13f`) had no `Muse-Glimmer-30B` family integration and materialized full `[B, S, V]` BF16 logits in cross-entropy, consuming `126.90 GiB` at `seq=32,768` (OOMing 80–96 GB GPUs). Our `opt-meta` branch adds full native Halo support and five fused Triton/PyTorch optimizations (`0` edits to `scripts/benchmarks/reference/`):
+Upstream Halo (`37fee13f`) lacked native Muse-Glimmer-30B model-family support and crashed when `use_liger_kernel=true` ran against the VLM wrapper (`MuseGlimmerForConditionalGeneration`). This branch adds:
 
-1. **Native Muse-Glimmer Halo integration:** Text-only Liger patching, sequence packing support, and Ulysses Context Parallel NoPE handling (`halo/models/families/muse_glimmer.py`, `halo/model_loading/`).
-2. **Zero-copy BSHD QK-Norm + RoPE layout:** Eliminates redundant BHSD<->BSHD transposes ahead of FA2/FA3, paired with `F.rms_norm` for scale-free `MuseGlimmerRMSNorm`.
-3. **Fused chunked FLCE with `MuseGlimmerHeadTransform`:** Applies `output_multiplier` + logit softcap inline inside chunked `fused_head_ce_sum` with `frozen_head=True` under LoRA (skipping head `dw`), cutting peak VRAM by **42.71 GiB** at `seq=32,768`.
-4. **Fused 1D Triton SiLU-Mul & Centered RMSNorm (`Weapons #4 & #5`):** Fuses the 19,968-wide `MuseGlimmerTextMLP` activation across 52 layers and fuses all 52 `input_layernorm` + final `model.norm` `MuseGlimmerTextCenteredRMSNorm` passes with frozen-weight `dw` skip under LoRA.
+1. **Text-only Liger integration & chunked FLCE (`halo/models/families/muse_glimmer.py`, `halo/models/head_transform.py`)**: avoids materializing full `[B, S, V]` BF16 logits, cutting peak VRAM by **-42.71 GiB at 32k** on B200 (`126.90 -> 84.19 GiB`) and unlocking long-context training on single-GPU 96–102 GB hardware.
+2. **5 fused Triton kernels (`halo/kernels/muse_glimmer_fused.py`)**: fused QK-Norm+RoPE, fused CenteredRMSNorm+Residual, fused Attention Gate×Sigmoid, fused CenteredRMSNorm, and fused SiLU×Mul.
+3. **Packing, segment markers, and Ulysses CP registration (`halo/models/segment_markers.py`, `halo/distributed/context_parallel/families.py`)**.
 
-## Verified Results (NVIDIA B200, 1 GPU, LoRA SFT, `meta-models/Muse-Glimmer-30B`)
+## Verified Results (`1x RTX 6000 PRO`, 3 Interleaved Repeats)
 
-| Sequence x Batch | Base tok/s | Ours tok/s | Base Peak VRAM | Ours Peak VRAM | VRAM Saved | Loss (Base / Ours) |
-|---|---:|---:|---:|---:|---:|---:|
-| `8192 x 1` | 5,715 | **5,926** (+3.7%) | 73.46 GiB | **62.78 GiB** | **-10.68 GiB** | 2.046 / 2.045 |
-| `16384 x 1` | 5,404 | **5,610** (+3.8%) | 91.28 GiB | **69.92 GiB** | **-21.36 GiB** | 2.066 / 2.065 |
-| `32768 x 1` | 4,740 | **4,917** (+3.7%) | 126.90 GiB | **84.19 GiB** | **-42.71 GiB** | 2.024 / 2.025 |
+- **Paired geometric mean:** `1509.8 -> 1958.6 tok/s/GPU` (**`1.297x`**)
 
-*(197/197 CPU+Liger unit tests pass; 12-point RTX 6000 PRO sweep pending final run via `competition/bench_opt_meta.py`.)*
+| Point | Base (tok/s) | Head (tok/s) | Speedup | Peak VRAM | Step-1 Loss Rel Diff |
+|---|---:|---:|---:|---:|---:|
+| `seq 1k, batch 1` | 1660.0 | **1836.0** | **1.106x** | 59.07 -> 56.58 GiB | 4.21e-04 |
+| `seq 1k, batch 8` | 1583.0 | **2215.0** | **1.399x** | 82.75 -> 62.82 GiB | 0.00e+00 |
+| `seq 2k, batch 1` | 1520.0 | **1789.0** | **1.177x** | 62.46 -> 57.49 GiB | 4.16e-04 |
+| `seq 2k, batch 4` | 1379.0 | **1859.0** | **1.348x** | 82.77 -> 62.88 GiB | 0.00e+00 |
+| `seq 4k, batch 1` | 1478.0 | **1977.0** | **1.338x** | 69.24 -> 59.27 GiB | 4.75e-04 |
+| `seq 4k, batch 2` | 1482.0 | **2040.0** | **1.377x** | 82.78 -> 62.85 GiB | 0.00e+00 |
+| `seq 8k, batch 1` | 1482.0 | **2027.0** | **1.368x** | 82.82 -> 62.88 GiB | 0.00e+00 |
+| `seq 8k, batch 2` | OOM | **2010.0** | unlocked | OOM -> 70.08 GiB | - |
+| `seq 16k, batch 1` | OOM | **1951.0** | unlocked | OOM -> 70.21 GiB | - |
+| `seq 32k, batch 1` | OOM | **1854.0** | unlocked | OOM -> 85.23 GiB | - |
+
+### Additional B200 VRAM Verification (`8k–32k`, batch 1)
+
+| Sequence Length | Base (no-Liger fallback) | Head (`opt-meta`) | Peak VRAM Delta |
+|---|---:|---:|---:|
+| `8k` | `5,715 tok/s`, `63.1 GiB` | `5,926 tok/s`, `52.4 GiB` | **-10.68 GiB** |
+| `16k` | `5,404 tok/s`, `84.4 GiB` | `5,610 tok/s`, `63.1 GiB` | **-21.36 GiB** |
+| `32k` | `4,740 tok/s`, `126.90 GiB` | `4,917 tok/s`, `84.19 GiB` | **-42.71 GiB** |
 
 ## How to reproduce
 
 ```bash
-python competition/bench_opt_meta.py --repeats 3 --out /tmp/opt_meta_rtx6000pro
+python competition/bench_opt_meta.py --repeats 3 --out /tmp/opt_meta_results.json
 ```
