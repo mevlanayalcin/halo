@@ -95,7 +95,12 @@ def run_one_launch(
     env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONPATH"] = str(repo_dir)
-    cmd = [sys.executable, "-u", str(repo_dir / "scripts/training/sft.py"), str(cfg_path), *extra_args]
+    try:
+        import flash_attn  # noqa: F401
+        attn_args = []
+    except Exception:
+        attn_args = ["--attn_implementation=sdpa"]
+    cmd = [sys.executable, "-u", str(repo_dir / "scripts/training/sft.py"), str(cfg_path), *attn_args, *extra_args]
     proc = subprocess.run(cmd, cwd=str(repo_dir), env=env, capture_output=True, text=True, timeout=timeout_s)
     log = proc.stdout + "\n" + proc.stderr
     (out_dir / "launch.log").write_text(log)
