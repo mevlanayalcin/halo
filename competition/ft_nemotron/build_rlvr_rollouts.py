@@ -152,6 +152,7 @@ def main() -> None:
 
     import torch
     from peft import PeftModel
+    import peft.tuners.tuners_utils as _ptu; _ptu._check_lora_target_modules_mamba = lambda *a, **kw: None
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     torch.manual_seed(args.seed)

@@ -74,6 +74,7 @@ def load_model_and_tokenizer(model_id: str, adapter_path: str | None):
     )
     if adapter_path:
         from peft import PeftModel
+        import peft.tuners.tuners_utils as _ptu; _ptu._check_lora_target_modules_mamba = lambda *a, **kw: None
 
         model = PeftModel.from_pretrained(model, _resolve_peft_adapter(adapter_path))
         model = model.merge_and_unload()
