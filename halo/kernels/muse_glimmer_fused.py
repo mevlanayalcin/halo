@@ -558,8 +558,16 @@ class _FusedMuseQKNormRopeFn(torch.autograd.Function):
         has_rope = cos is not None and sin is not None
         cos_t = cos if has_rope else q_in
         sin_t = sin if has_rope else q_in
-        scos = cos.stride() if has_rope else (0, 0, 0)
-        ssin = sin.stride() if has_rope else (0, 0, 0)
+        if has_rope:
+            if cos.ndim == 2:
+                scos = (0, cos.stride(0), cos.stride(1))
+                ssin = (0, sin.stride(0), sin.stride(1))
+            else:
+                scos = (0 if cos.shape[0] == 1 else cos.stride(0), cos.stride(1), cos.stride(2))
+                ssin = (0 if sin.shape[0] == 1 else sin.stride(0), sin.stride(1), sin.stride(2))
+        else:
+            scos = (0, 0, 0)
+            ssin = (0, 0, 0)
 
         grid = (B * S, Hq + Hkv)
         _qk_norm_rope_fwd_kernel[grid](
@@ -610,8 +618,16 @@ class _FusedMuseQKNormRopeFn(torch.autograd.Function):
 
         cos_t = cos if has_rope else q_in
         sin_t = sin if has_rope else q_in
-        scos = cos.stride() if has_rope else (0, 0, 0)
-        ssin = sin.stride() if has_rope else (0, 0, 0)
+        if has_rope:
+            if cos.ndim == 2:
+                scos = (0, cos.stride(0), cos.stride(1))
+                ssin = (0, sin.stride(0), sin.stride(1))
+            else:
+                scos = (0 if cos.shape[0] == 1 else cos.stride(0), cos.stride(1), cos.stride(2))
+                ssin = (0 if sin.shape[0] == 1 else sin.stride(0), sin.stride(1), sin.stride(2))
+        else:
+            scos = (0, 0, 0)
+            ssin = (0, 0, 0)
 
         grid = (B * S, Hq + Hkv)
         _qk_norm_rope_bwd_kernel[grid](
