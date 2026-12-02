@@ -108,6 +108,7 @@ def generate_completions(
     temperature: float,
     top_p: float,
 ) -> list[str]:
+    import torch
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
