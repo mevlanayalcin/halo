@@ -255,7 +255,8 @@ def main() -> None:
 
     repo_base = root / "base_tree"
     if not repo_base.exists():
-        subprocess.run(["git", "-C", str(repo_head), "worktree", "add", "--detach", str(repo_base), args.base_commit], check=True)
+        subprocess.run(["git", "-C", str(repo_head), "worktree", "prune"], check=False)
+        subprocess.run(["git", "-C", str(repo_head), "worktree", "add", "--force", "--detach", str(repo_base), args.base_commit], check=True)
 
     seqs = [int(x) for x in args.seqs.split(",") if x.strip()]
     summary: dict[str, Any] = {"model": MODEL_ID, "base_commit": args.base_commit, "points": []}
