@@ -49,22 +49,27 @@ def build_fixed_dataset(repo_dir: Path, data_root: Path, seq_len: int, n_rows: i
             break
     rows = {
         "input_ids": [buf[i * seq_len : (i + 1) * seq_len] for i in range(n_rows)],
-        "labels": [buf[i * seq_len : (i + 1) * seq_len] for i in range(n_rows)],
-        "attention_mask": [[1] * seq_len for _ in range(n_rows)],
     }
     dd = DatasetDict({"train": Dataset.from_dict(rows)})
     dd.save_to_disk(str(ds_dir))
     meta = PreprocessedDatasetMetadata(
-        format_version=2,
-        tokenizer_name=MODEL_ID,
+        model_name=MODEL_ID,
+        tokenizer_vocab_size=len(tok),
+        rendered_chat_template=None,
+        eos_token_ids=None,
+        final_turn_closer_ids=None,
         max_length=seq_len,
         packed=False,
-        num_train_examples=n_rows,
-        num_test_examples=0,
-        mode="text",
+        packing_strategy=None,
+        train_on_completions_only=False,
+        is_vlm=False,
+        has_pixel_values=False,
+        num_shards=1,
+        total_train_examples=n_rows,
+        total_test_examples=0,
+        config={"mode": "text", "max_length": seq_len, "pack_sequences": False},
     )
-    (ds_dir / "metadata.json").write_text(meta.model_dump_json(indent=2))
-    write_stamped_sidecar(ds_dir, n_rows)
+    write_stamped_sidecar(str(ds_dir / "metadata.json"), meta)
     return ds_dir
 
 

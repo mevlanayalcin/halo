@@ -1,6 +1,7 @@
 # Muse-Glimmer-30B LoRA SFT benchmark config for opt-meta (1x RTX 6000 PRO / H200 / B200)
 model_name_or_path: meta-models/Muse-Glimmer-30B
 model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+pad_token: "<|finetune_right_pad|>"
 moe_balancing: none
 
 use_liger_kernel: true
