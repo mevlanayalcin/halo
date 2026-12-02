@@ -730,7 +730,7 @@ def _gpt_oss_res_add_rmsnorm_fwd_kernel(
     eps,
     BLOCK_H: tl.constexpr,
 ):
-    row = tl.program_id(0)
+    row = tl.program_id(0).to(tl.int64)
     offs = tl.arange(0, BLOCK_H)
     mask = offs < H
     x = tl.load(x_ptr + row * stride_x + offs, mask=mask, other=0.0).to(tl.float32)
@@ -763,7 +763,7 @@ def _gpt_oss_res_add_rmsnorm_bwd_kernel(
     COMPUTE_DW: tl.constexpr,
     BLOCK_H: tl.constexpr,
 ):
-    pid = tl.program_id(0)
+    pid = tl.program_id(0).to(tl.int64)
     num_progs = tl.num_programs(0)
     offs = tl.arange(0, BLOCK_H)
     mask = offs < H
