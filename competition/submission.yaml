@@ -8,7 +8,7 @@ description: Post-trains nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 with Halo SFT and
   with 0% overlap against 70 held-out tasks.
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml
+  command: bash competition/ft_nemotron/train_2stage.sh
   config: competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml
   gpus: 1
   hardware: L4
@@ -39,7 +39,7 @@ optimization:
 finetune:
   checkpoint: https://huggingface.co/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-rlvr-lora
   recipe: competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml
-  command: python scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml --seed=42
+  command: bash competition/ft_nemotron/train_2stage.sh
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-dataset
   dataset_code: competition/ft_nemotron/generate_dataset.py
   generated_with:

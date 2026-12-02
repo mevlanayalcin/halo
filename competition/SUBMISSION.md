@@ -34,6 +34,6 @@ Post-trains nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 with Halo SFT and Halo Offline
 ## How to reproduce
 
 ```bash
-python scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml --seed=42
+bash competition/ft_nemotron/train_2stage.sh --seed=42
 python competition/ft_nemotron/evaluate.py --model nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 --adapter checkpoints/ --eval-data competition/ft_nemotron/data/eval.jsonl --seeds 42,1337,2026
 ```
