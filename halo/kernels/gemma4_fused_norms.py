@@ -66,7 +66,7 @@ if _HAS_TRITON:
         HAS_SECOND: tl.constexpr,
         BLOCK_H: tl.constexpr,
     ):
-        row = tl.program_id(0)
+        row = tl.program_id(0).to(tl.int64)
         offs = tl.arange(0, BLOCK_H)
         mask = offs < H
 
@@ -126,7 +126,7 @@ if _HAS_TRITON:
         COMPUTE_DWP2: tl.constexpr,
         BLOCK_H: tl.constexpr,
     ):
-        pid = tl.program_id(0)
+        pid = tl.program_id(0).to(tl.int64)
         num_progs = tl.num_programs(0)
         offs = tl.arange(0, BLOCK_H)
         mask = offs < H
@@ -205,7 +205,7 @@ if _HAS_TRITON:
         HAS_SCALE: tl.constexpr,
         BLOCK_H: tl.constexpr,
     ):
-        row = tl.program_id(0)
+        row = tl.program_id(0).to(tl.int64)
         offs = tl.arange(0, BLOCK_H)
         mask = offs < H
 
@@ -267,7 +267,7 @@ if _HAS_TRITON:
         COMPUTE_DWPF: tl.constexpr,
         BLOCK_H: tl.constexpr,
     ):
-        pid = tl.program_id(0)
+        pid = tl.program_id(0).to(tl.int64)
         num_progs = tl.num_programs(0)
         offs = tl.arange(0, BLOCK_H)
         mask = offs < H
