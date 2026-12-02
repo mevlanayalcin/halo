@@ -1,6 +1,6 @@
 # SQLProof-Gemma4-E4B Stage-2: Halo Offline GRPO (DAPO) over multi-fixture SQLite3 execution RLVR rollouts.
 model_name_or_path: checkpoints/sqlproof-gemma4-e4b-sft-merged
-attn_implementation: sdpa
+attn_implementation: eager
 moe_balancing: none
 
 dataset:
