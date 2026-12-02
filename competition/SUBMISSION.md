@@ -43,11 +43,11 @@ Evaluated on 24 hand-written tasks with zero shared templates or function names 
 
 ### Pareto Regularization Ablation (Why Deduplicated r=16 Was Selected)
 
-Running  revealed that training for 2 full epochs on the raw 2,000-row dataset ( unique prompts repeated ~9x, LoRA , ,  trainable params, 11m08s) reached  on the 79 held-out in-distribution tasks but regressed  on 16 unseen OOD CWEs () due to prompt-repetition over-specialization. Deduplicating to the 216 unique tasks and regularizing (,  trainable params = 0.50% of base, , , , 4 epochs = 108 steps, 2m32s) strictly Pareto-dominated the unregularized run:
+Running `ood_eval.py` revealed that training for 2 full epochs on the raw 2,000-row dataset (`216` unique prompts repeated ~9x, LoRA `r=32`, `lr=1e-4`, `178.3M` trainable params, 11m08s) reached `100.00%` on the 79 held-out in-distribution tasks but regressed `-18.75 pp` on 16 unseen OOD CWEs (`50.0% -> 31.25%`) due to prompt-repetition over-specialization. Deduplicating to the 216 unique tasks and regularizing (`r=16`, `44.6M` trainable params = 0.50% of base, `lr=4e-5`, `dropout=0.1`, `weight_decay=0.05`, 4 epochs = 108 steps, 2m32s) strictly Pareto-dominated the unregularized run:
 
 | Variant | Trainable Params | Train Time | Held-Out ID (79 x 3 seeds) | Unseen OOD Security (16 CWEs) | General Python Retention (8 tasks) |
 |---|---:|---:|---:|---:|---:|
-| Base () | 0 | - | 46.41% +/- 2.64% | 50.0% (8/16) | 87.5% (7/8) |
+| Base (`Ministral-3-8B`) | 0 | - | 46.41% +/- 2.64% | 50.0% (8/16) | 87.5% (7/8) |
 | Unregularized SFT (raw 2,000 rows, r=32, 2 ep) | 178.3M (2.00%) | 11m 08s | 100.00% +/- 0.00% | 31.25% (5/16, -18.75 pp) | 87.5% (7/8) |
 | **Regularized Dedup SFT (216 unique, r=16, 4 ep)** | **44.6M (0.50%)** | **2m 32s** | **100.00% +/- 0.00%** | **50.0% (8/16, 0.0 pp)** | **87.5% (7/8, 0.0 pp)** |
 
