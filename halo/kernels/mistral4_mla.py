@@ -45,9 +45,9 @@ def _mistral4_q_prep_fwd_kernel(
     BLOCK_NOPE: tl.constexpr,
     BLOCK_HALF: tl.constexpr,
 ):
-    pid_s = tl.program_id(0)
-    pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_s = tl.program_id(0).to(tl.int64)
+    pid_h = tl.program_id(1).to(tl.int64)
+    pid_b = tl.program_id(2).to(tl.int64)
 
     q_in_base = q_in_ptr + pid_b * stride_qib + pid_s * stride_qis + pid_h * stride_qih
     q_out_base = q_out_ptr + pid_b * stride_qob + pid_h * stride_qoh + pid_s * stride_qos
@@ -114,9 +114,9 @@ def _mistral4_q_prep_bwd_kernel(
     BLOCK_NOPE: tl.constexpr,
     BLOCK_HALF: tl.constexpr,
 ):
-    pid_s = tl.program_id(0)
-    pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_s = tl.program_id(0).to(tl.int64)
+    pid_h = tl.program_id(1).to(tl.int64)
+    pid_b = tl.program_id(2).to(tl.int64)
 
     dqo_base = dq_out_ptr + pid_b * stride_dqob + pid_h * stride_dqoh + pid_s * stride_dqos
     dqi_base = dq_in_ptr + pid_b * stride_dqib + pid_s * stride_dqis + pid_h * stride_dqih
@@ -185,9 +185,9 @@ def _mistral4_kv_prep_fwd_kernel(
     BLOCK_V: tl.constexpr,
     BLOCK_HALF: tl.constexpr,
 ):
-    pid_s = tl.program_id(0)
-    pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_s = tl.program_id(0).to(tl.int64)
+    pid_h = tl.program_id(1).to(tl.int64)
+    pid_b = tl.program_id(2).to(tl.int64)
 
     kv_base = kv_b_ptr + pid_b * stride_kvb + pid_s * stride_kvs + pid_h * stride_kvh
     kr_base = k_rot_ptr + pid_b * stride_krb + pid_s * stride_krs
@@ -247,9 +247,9 @@ def _mistral4_kv_bwd_kvb_kernel(
     BLOCK_NOPE: tl.constexpr,
     BLOCK_V: tl.constexpr,
 ):
-    pid_s = tl.program_id(0)
-    pid_h = tl.program_id(1)
-    pid_b = tl.program_id(2)
+    pid_s = tl.program_id(0).to(tl.int64)
+    pid_h = tl.program_id(1).to(tl.int64)
+    pid_b = tl.program_id(2).to(tl.int64)
 
     dko_base = dk_out_ptr + pid_b * stride_dkob + pid_h * stride_dkoh + pid_s * stride_dkos
     dvo_base = dv_out_ptr + pid_b * stride_dvob + pid_h * stride_dvoh + pid_s * stride_dvos
@@ -284,8 +284,8 @@ def _mistral4_kv_bwd_krot_kernel(
     BLOCK_HALF: tl.constexpr,
 ):
     """Atomic-free reduction of ``dk_rot`` across all attention heads, fused with inverse RoPE."""
-    pid_s = tl.program_id(0)
-    pid_b = tl.program_id(1)
+    pid_s = tl.program_id(0).to(tl.int64)
+    pid_b = tl.program_id(1).to(tl.int64)
 
     offs_r = tl.arange(0, BLOCK_HALF)
     mask_r = offs_r < HALF_ROPE
@@ -350,10 +350,10 @@ class _FusedMistral4QueryPrep(torch.autograd.Function):
             q_c.stride(0),
             q_c.stride(1),
             q_c.stride(2),
-            cos_c.stride(0),
-            cos_c.stride(1),
-            pos_c.stride(0) if has_scale else 0,
-            pos_c.stride(1) if has_scale else 0,
+            0 if (cos_c.ndim < 3 or cos_c.shape[0] == 1) else cos_c.stride(0),
+            cos_c.stride(-2),
+            0 if (not has_scale or pos_c.ndim < 2 or pos_c.shape[0] == 1) else pos_c.stride(0),
+            pos_c.stride(-1) if has_scale else 0,
             q_out.stride(0),
             q_out.stride(1),
             q_out.stride(2),
@@ -402,10 +402,10 @@ class _FusedMistral4QueryPrep(torch.autograd.Function):
             dqo_c.stride(0),
             dqo_c.stride(1),
             dqo_c.stride(2),
-            cos_c.stride(0),
-            cos_c.stride(1),
-            pos_c.stride(0) if ctx.has_scale else 0,
-            pos_c.stride(1) if ctx.has_scale else 0,
+            0 if (cos_c.ndim < 3 or cos_c.shape[0] == 1) else cos_c.stride(0),
+            cos_c.stride(-2),
+            0 if (not ctx.has_scale or pos_c.ndim < 2 or pos_c.shape[0] == 1) else pos_c.stride(0),
+            pos_c.stride(-1) if ctx.has_scale else 0,
             dq_in.stride(0),
             dq_in.stride(1),
             dq_in.stride(2),
@@ -457,8 +457,8 @@ class _FusedMistral4KVPrep(torch.autograd.Function):
             kv_c.stride(2),
             kr_c.stride(0),
             kr_c.stride(1),
-            cos_c.stride(0),
-            cos_c.stride(1),
+            0 if (cos_c.ndim < 3 or cos_c.shape[0] == 1) else cos_c.stride(0),
+            cos_c.stride(-2),
             k_out.stride(0),
             k_out.stride(1),
             k_out.stride(2),
@@ -526,8 +526,8 @@ class _FusedMistral4KVPrep(torch.autograd.Function):
                 dko_c.stride(0),
                 dko_c.stride(1),
                 dko_c.stride(2),
-                cos_c.stride(0),
-                cos_c.stride(1),
+                0 if (cos_c.ndim < 3 or cos_c.shape[0] == 1) else cos_c.stride(0),
+                cos_c.stride(-2),
                 dk_rot.stride(0),
                 dk_rot.stride(1),
                 NUM_HEADS=heads,
@@ -586,7 +586,7 @@ def _mistral4_res_add_rmsnorm_fwd_kernel(
     eps,
     BLOCK_H: tl.constexpr,
 ):
-    row = tl.program_id(0)
+    row = tl.program_id(0).to(tl.int64)
     offs = tl.arange(0, BLOCK_H)
     mask = offs < H
     x = tl.load(x_ptr + row * stride_x + offs, mask=mask, other=0.0).to(tl.float32)
@@ -619,7 +619,7 @@ def _mistral4_res_add_rmsnorm_bwd_kernel(
     COMPUTE_DW: tl.constexpr,
     BLOCK_H: tl.constexpr,
 ):
-    pid = tl.program_id(0)
+    pid = tl.program_id(0).to(tl.int64)
     num_progs = tl.num_programs(0)
     offs = tl.arange(0, BLOCK_H)
     mask = offs < H
