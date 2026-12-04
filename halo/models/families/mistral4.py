@@ -40,10 +40,17 @@ def mistral3_fused_head_enabled() -> bool:
     return os.environ.get("HALO_MISTRAL3_FUSED_HEAD_LOSS", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def _mistral3_flce_min_tokens() -> int:
+    return int(os.environ.get("HALO_MISTRAL3_FLCE_MIN_TOKENS", "8192"))
+
+
 def _can_use_fused_mistral3_head(model, labels, shift_labels, logits_to_keep) -> bool:
     if not mistral3_fused_head_enabled():
         return False
     if labels is None and shift_labels is None:
+        return False
+    ref_labels = shift_labels if shift_labels is not None else labels
+    if isinstance(ref_labels, torch.Tensor) and ref_labels.numel() < _mistral3_flce_min_tokens():
         return False
     if not (isinstance(logits_to_keep, int) and logits_to_keep == 0):
         return False
@@ -253,6 +260,10 @@ def _patch_mistral4_attention() -> None:
 
 
 
+def mistral4_res_norm_enabled() -> bool:
+    return os.environ.get("HALO_MISTRAL4_RES_NORM", "0").strip().lower() not in ("0", "false", "no", "off")
+
+
 def _patch_mistral4_decoder_layer() -> None:
     layer_cls = mistral4_modeling.Mistral4DecoderLayer
     original_forward = layer_cls.forward
@@ -270,7 +281,7 @@ def _patch_mistral4_decoder_layer() -> None:
         position_embeddings: tuple[torch.Tensor, torch.Tensor] | None = None,
         **kwargs,
     ) -> torch.Tensor:
-        if not (mistral4_mla_kernel_enabled() and hidden_states.is_cuda):
+        if not (mistral4_res_norm_enabled() and hidden_states.is_cuda):
             return original_forward(
                 self,
                 hidden_states=hidden_states,
