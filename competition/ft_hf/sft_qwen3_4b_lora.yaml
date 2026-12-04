@@ -1,19 +1,17 @@
-# KernelForge-Qwen3-4B SFT recipe (ft-hf) — Halo native SFTTrainer + LoRA r64
+# KernelForge-Qwen3-4B SFT recipe (ft-hf) — Halo 1.3.0 native SFTTrainer + Regularized LoRA r32
 model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
 model_revision: cdbee75f17c01a7cc42f958dc650907174af0554
 
-# Dataset (local verified zero-overlap JSONL during Vega training; public HF dataset URI before cutoff)
 dataset:
 - competition/ft_hf/data/train.jsonl
 conversation_field: messages
 assistant_message_template: "<|im_start|>assistant\n"
 train_on_completions_only: true
-test_size: 0.02
+remove_unused_columns: false
 
-# LoRA (all attention + MLP projections)
 use_peft: true
-lora_r: 64
-lora_alpha: 128
+lora_r: 32
+lora_alpha: 64
 lora_dropout: 0.05
 lora_target_modules:
 - q_proj
@@ -24,34 +22,32 @@ lora_target_modules:
 - up_proj
 - down_proj
 
-# Training (fits easily on 1x A100 40GB / H100 / B200)
-per_device_train_batch_size: 4
-per_device_eval_batch_size: 4
+per_device_train_batch_size: 2
+per_device_eval_batch_size: 2
 num_train_epochs: 3.0
 gradient_accumulation_steps: 4
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
-learning_rate: 1.5e-04
+learning_rate: 4.0e-05
 lr_scheduler_type: cosine
-warmup_steps: 15
-weight_decay: 0.01
+warmup_steps: 6
+weight_decay: 0.02
 max_grad_norm: 1.0
+optim: adamw_torch_fused
+bf16: true
 seed: 42
 data_seed: 42
 
-# Packing & context
 max_length: 4096
-packing: true
+packing: false
 
-# Output & logging
 output_dir: checkpoints/ft-hf-kernelforge-qwen3-4b-lora
-eval_strategy: steps
-eval_steps: 50
+eval_strategy: "no"
 save_strategy: epoch
 save_total_limit: 1
 save_only_model: true
 logging_steps: 5
 logging_first_step: true
 report_to: none
-dataloader_num_workers: 4
+dataloader_num_workers: 2
