@@ -1,20 +1,21 @@
-# PatchGuard-Ministral3-8B Stage-2: Halo Offline GRPO (DAPO) over deterministic security-patch & guardrail RLVR rollouts.
+# PatchGuard-Ministral3-8B Stage-2: Halo Offline GRPO (DAPO) scored live by 20 White Circle policies.
 model_name_or_path: checkpoints/patchguard-ministral3-8b-sft-merged
 use_liger_kernel: false
 
 dataset:
-- competition/ft_mistral/data/rlvr_rollouts.jsonl
+- competition/ft_mistral/data/wc_dapo_rollouts.jsonl
 remove_unused_columns: false
 
 loss_type: dapo
+beta: 0.04
 initial_min_log_prob: -0.5
 use_chunked_grpo_logprobs: true
 max_prompt_length: 1024
 max_completion_length: 768
 
 use_peft: true
-lora_r: 32
-lora_alpha: 64
+lora_r: 16
+lora_alpha: 32
 lora_dropout: 0.05
 lora_target_modules: ".*language_model\\.layers\\.\\d+\\.(self_attn\\.(q_proj|k_proj|v_proj|o_proj)|mlp\\.(gate_proj|up_proj|down_proj))"
 
@@ -22,10 +23,10 @@ per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 8
 num_train_epochs: 1.0
-learning_rate: 1.0e-05
+learning_rate: 8.0e-06
 lr_scheduler_type: cosine
-warmup_steps: 10
-weight_decay: 0.01
+warmup_steps: 8
+weight_decay: 0.02
 max_grad_norm: 1.0
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
@@ -38,7 +39,7 @@ data_seed: 42
 save_strategy: epoch
 save_total_limit: 1
 eval_strategy: "no"
-output_dir: checkpoints/patchguard-ministral3-8b-rlvr-lora
+output_dir: checkpoints/patchguard-ministral3-8b-wc-grpo-lora
 logging_steps: 5
 report_to: none
 dataloader_num_workers: 2
