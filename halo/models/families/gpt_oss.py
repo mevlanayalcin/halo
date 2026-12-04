@@ -1,5 +1,5 @@
 """Toolkit patch for GPT-OSS:
-Fused linear cross-entropy on ``GptOssForCausalLM`` (``HALO_GPTOSS_FUSED_HEAD_LOSS``, default ``1``), eliminating the
+Fused linear cross-entropy on ``GptOssForCausalLM`` (``HALO_GPTOSS_FUSED_HEAD_LOSS``, default ``0``; opt-in), eliminating the
 ``[B*S, 201088]`` logits plane (13.2 GiB/GPU at 16k, 26.4 GiB/GPU at 32k) while preserving exact MoE
 ``load_balancing_loss_func`` auxiliary loss and ``return_token_accuracy``."""
 
@@ -23,7 +23,7 @@ _IDENTITY_HEAD = IDENTITY_HEAD_TRANSFORM
 
 
 def gptoss_fused_head_enabled() -> bool:
-    return os.environ.get("HALO_GPTOSS_FUSED_HEAD_LOSS", "1").strip().lower() not in ("0", "false", "no", "off")
+    return os.environ.get("HALO_GPTOSS_FUSED_HEAD_LOSS", "0").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _can_use_fused_gptoss_head(model, labels, shift_labels, logits_to_keep) -> bool:
