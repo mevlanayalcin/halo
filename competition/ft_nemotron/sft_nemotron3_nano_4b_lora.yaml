@@ -1,14 +1,13 @@
-# SystemsForge-Nemotron3-Nano-4B: Halo LoRA SFT on nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 (7.95 GB BF16, nemotron_h)
-# Adapts Attention + Mamba2 (in_proj/out_proj) + MLP (up_proj/down_proj); excludes conv1d per nemotron-h.md.
+# SystemsForge-Nemotron3-Nano-4B: Halo 1.3.0 Regularized LoRA SFT on nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
 model_name_or_path: nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
 model_revision: dfaf35de3e30f1867dd8dbc38a7fc9fb52d3914f
 trust_remote_code: false
 moe_balancing: none
 
 use_peft: true
-lora_r: 64
-lora_alpha: 128
-lora_dropout: 0.05
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.1
 lora_target_modules:
 - q_proj
 - k_proj
@@ -24,8 +23,8 @@ assistant_message_template: "<|im_start|>assistant\n"
 train_on_completions_only: true
 remove_unused_columns: false
 
-packing: true
-max_length: 2048
+packing: false
+max_length: 4096
 per_device_train_batch_size: 2
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 4
@@ -33,11 +32,11 @@ gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
 
-num_train_epochs: 6.0
-learning_rate: 1.5e-04
+num_train_epochs: 2.0
+learning_rate: 3.0e-05
 lr_scheduler_type: cosine
-warmup_steps: 10
-weight_decay: 0.01
+warmup_steps: 5
+weight_decay: 0.05
 max_grad_norm: 1.0
 optim: adamw_torch_fused
 bf16: true
@@ -50,4 +49,4 @@ eval_strategy: "no"
 output_dir: checkpoints/systemsforge-nemotron3-nano-4b-lora
 logging_steps: 5
 report_to: none
-dataloader_num_workers: 4
+dataloader_num_workers: 2
