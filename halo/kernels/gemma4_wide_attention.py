@@ -8,7 +8,7 @@ import triton
 import triton.language as tl
 
 from halo.env import env_flag
-from halo.kernels.fp32_matmul import to_autocast_dtype
+from halo.kernels.fp32_matmul import bmm_fp32, to_autocast_dtype
 
 _warmed_wide_attn_dtypes: set[tuple[torch.device, torch.dtype]] = set()
 
@@ -138,8 +138,8 @@ class _FoldedGQACuBLASFlashAttention(torch.autograd.Function):
                 cur_bk = k1 - k0
                 kb = kf[:, k0:k1, :]
                 vb = vf[:, k0:k1, :]
-                scores = torch.bmm(qb, kb.transpose(1, 2))
-                p_mat = torch.empty_like(scores)
+                scores = bmm_fp32(qb, kb.transpose(1, 2))
+                p_mat = torch.empty(scores.shape, device=q.device, dtype=q.dtype)
                 block_k = max(16, triton.next_power_of_2(cur_bk))
                 _online_softmax_update_kernel[(rows,)](
                     scores,
@@ -158,7 +158,7 @@ class _FoldedGQACuBLASFlashAttention(torch.autograd.Function):
                     num_warps=4,
                 )
                 acc.mul_(alpha.view(bhkv, group * cur_bq, 1))
-                acc.add_(torch.bmm(p_mat, vb).float())
+                bmm_fp32(p_mat, vb, out=acc)
 
             acc.div_(l_vec.view(bhkv, group * cur_bq, 1))
             out[:, :, q0:q1, :] = acc.to(q.dtype).view(bhkv, group, cur_bq, dim)
@@ -206,10 +206,10 @@ class _FoldedGQACuBLASFlashAttention(torch.autograd.Function):
                 cur_bk = k1 - k0
                 kb = kf[:, k0:k1, :]
                 vb = vf[:, k0:k1, :]
-                scores = torch.bmm(qb, kb.transpose(1, 2))
-                dp = torch.bmm(dob, vb.transpose(1, 2))
-                p_mat = torch.empty_like(scores)
-                ds_mat = torch.empty_like(scores)
+                scores = bmm_fp32(qb, kb.transpose(1, 2))
+                dp = bmm_fp32(dob, vb.transpose(1, 2))
+                p_mat = torch.empty(scores.shape, device=q.device, dtype=q.dtype)
+                ds_mat = torch.empty(scores.shape, device=q.device, dtype=q.dtype)
                 block_k = max(16, triton.next_power_of_2(cur_bk))
                 _bwd_p_ds_kernel[(rows,)](
                     scores,
@@ -229,11 +229,11 @@ class _FoldedGQACuBLASFlashAttention(torch.autograd.Function):
                     num_warps=4,
                 )
                 if dv is not None:
-                    dv[:, k0:k1, :].add_(torch.bmm(p_mat.transpose(1, 2), dob).float())
+                    bmm_fp32(p_mat.transpose(1, 2), dob, out=dv[:, k0:k1, :])
                 if dk is not None:
-                    dk[:, k0:k1, :].add_(torch.bmm(ds_mat.transpose(1, 2), qb).float())
+                    bmm_fp32(ds_mat.transpose(1, 2), qb, out=dk[:, k0:k1, :])
                 if dq_acc is not None:
-                    dq_acc.add_(torch.bmm(ds_mat, kb).float())
+                    bmm_fp32(ds_mat, kb, out=dq_acc)
 
             if dq is not None and dq_acc is not None:
                 dq[:, :, q0:q1, :] = dq_acc.to(q.dtype).view(bhkv, group, cur_bq, dim)

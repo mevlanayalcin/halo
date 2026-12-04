@@ -27,7 +27,7 @@ except ImportError:
 
 
 def gemma4_fused_norms_enabled() -> bool:
-    return os.environ.get("HALO_GEMMA4_FUSED_NORMS", "1").strip().lower() not in ("0", "false", "no", "off")
+    return os.environ.get("HALO_GEMMA4_FUSED_NORMS", "0").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _use_triton(x: torch.Tensor) -> bool:

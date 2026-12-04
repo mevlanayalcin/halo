@@ -21,6 +21,9 @@ from halo.kernels.gemma4_fused_norms import (
     gemma4_fused_norms_enabled,
 )
 from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.kernels.logprobs import LABEL_IGNORE_INDEX
+from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
+from halo.models.head_transform import HeadTransform
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
 from halo.runtime.ranks import is_global_main_process
 
@@ -70,6 +73,7 @@ def _patch_gemma4_decoder_layer() -> None:
             and hidden_states.is_cuda
             and isinstance(self.experts, EPMoELayerBase)
             and self.experts.ep_size > 1
+            and (hidden_states.shape[0] * hidden_states.shape[1]) >= 2048
         )
         if not (fuse_norms or do_overlap):
             return original_forward(
@@ -196,6 +200,157 @@ def _patch_gemma4_decoder_layer() -> None:
     patch_layer_forward(layer_cls, forward)
 
 
+
+
+def gemma4_fused_head_enabled() -> bool:
+    return os.environ.get("HALO_GEMMA4_FUSED_HEAD_LOSS", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _can_use_fused_gemma4_head(model, labels, shift_labels, logits_to_keep) -> bool:
+    if not gemma4_fused_head_enabled():
+        return False
+    if labels is None and shift_labels is None:
+        return False
+    if not (isinstance(logits_to_keep, int) and logits_to_keep == 0):
+        return False
+    head = getattr(model, "lm_head", None)
+    if not isinstance(head, torch.nn.Linear) or not head.weight.is_cuda:
+        return False
+    return not any(getattr(m, "base_layer", None) is head for m in model.modules())
+
+
+def _patch_gemma4_fused_head() -> None:
+    cls = gemma4_modeling.Gemma4ForConditionalGeneration
+    original_forward = cls.forward
+    if getattr(original_forward, "_halo_gemma4_fused_head", False):
+        return
+
+    @functools.wraps(original_forward)
+    def forward(
+        self,
+        input_ids=None,
+        pixel_values=None,
+        pixel_values_videos=None,
+        input_features=None,
+        attention_mask=None,
+        input_features_mask=None,
+        position_ids=None,
+        image_position_ids=None,
+        video_position_ids=None,
+        num_frames_per_video=None,
+        cache=None,
+        mm_token_type_ids=None,
+        inputs_embeds=None,
+        labels=None,
+        use_cache=None,
+        logits_to_keep=0,
+        per_layer_inputs=None,
+        mm_encoder_outputs=None,
+        **kwargs,
+    ):
+        shift_labels = kwargs.get("shift_labels")
+        if not _can_use_fused_gemma4_head(self, labels, shift_labels, logits_to_keep):
+            return original_forward(
+                self,
+                input_ids=input_ids,
+                pixel_values=pixel_values,
+                pixel_values_videos=pixel_values_videos,
+                input_features=input_features,
+                attention_mask=attention_mask,
+                input_features_mask=input_features_mask,
+                position_ids=position_ids,
+                image_position_ids=image_position_ids,
+                video_position_ids=video_position_ids,
+                num_frames_per_video=num_frames_per_video,
+                cache=cache,
+                mm_token_type_ids=mm_token_type_ids,
+                inputs_embeds=inputs_embeds,
+                labels=labels,
+                use_cache=use_cache,
+                logits_to_keep=logits_to_keep,
+                per_layer_inputs=per_layer_inputs,
+                mm_encoder_outputs=mm_encoder_outputs,
+                **kwargs,
+            )
+
+        num_items_in_batch = kwargs.pop("num_items_in_batch", None)
+        return_token_accuracy = kwargs.pop("return_token_accuracy", False)
+        kwargs.pop("shift_labels", None)
+
+        outputs = self.model(
+            input_ids=input_ids,
+            pixel_values=pixel_values,
+            pixel_values_videos=pixel_values_videos,
+            input_features=input_features,
+            attention_mask=attention_mask,
+            input_features_mask=input_features_mask,
+            position_ids=position_ids,
+            cache=cache,
+            mm_token_type_ids=mm_token_type_ids,
+            inputs_embeds=inputs_embeds,
+            per_layer_inputs=per_layer_inputs,
+            labels=labels,
+            use_cache=use_cache,
+            image_position_ids=image_position_ids,
+            video_position_ids=video_position_ids,
+            num_frames_per_video=num_frames_per_video,
+            mm_encoder_outputs=mm_encoder_outputs,
+            logits_to_keep=logits_to_keep,
+            return_dict=True,
+            **kwargs,
+        )
+
+        hidden_states = outputs.last_hidden_state
+        if shift_labels is None:
+            flat_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
+            flat_targets = labels[:, 1:].reshape(-1)
+        else:
+            flat_hidden = hidden_states.reshape(-1, hidden_states.shape[-1])
+            flat_targets = shift_labels.reshape(-1)
+
+        softcap = getattr(self.config.get_text_config(), "final_logit_softcapping", None)
+        transform = HeadTransform(softcap=float(softcap) if softcap is not None else None)
+        frozen_head = not self.lm_head.weight.requires_grad and (
+            self.lm_head.bias is None or not self.lm_head.bias.requires_grad
+        )
+        loss_sum, predicted_tokens = fused_head_ce_sum(
+            self.lm_head,
+            transform,
+            flat_hidden,
+            flat_targets,
+            frozen_head=frozen_head,
+        )
+        if num_items_in_batch is not None:
+            denom = (
+                num_items_in_batch.to(loss_sum.device)
+                if isinstance(num_items_in_batch, torch.Tensor)
+                else num_items_in_batch
+            )
+            loss = loss_sum / denom
+        else:
+            valid = (flat_targets != LABEL_IGNORE_INDEX).sum().clamp(min=1)
+            loss = loss_sum / valid
+
+        out = gemma4_modeling.Gemma4CausalLMOutputWithPast(
+            loss=loss,
+            logits=None,
+            cache=outputs.cache,
+            hidden_states=outputs.hidden_states,
+            attentions=outputs.attentions,
+            image_outputs=outputs.image_outputs,
+            shared_kv_states=outputs.shared_kv_states,
+            router_logits=outputs.router_logits,
+        )
+        if return_token_accuracy:
+            valid_mask = flat_targets != LABEL_IGNORE_INDEX
+            valid_count = valid_mask.sum().clamp(min=1)
+            out.token_accuracy = ((predicted_tokens == flat_targets) & valid_mask).sum().float() / valid_count
+        return out
+
+    forward._halo_gemma4_fused_head = True
+    cls.forward = forward
+
+
 def apply_gemma4_patches() -> None:
     if getattr(gemma4_modeling.Gemma4TextDecoderLayer.forward, "_halo_gemma4_overlap", False):
         return
@@ -216,5 +371,6 @@ def apply_gemma4_patches() -> None:
         patch,
     )
     _patch_gemma4_decoder_layer()
+    _patch_gemma4_fused_head()
     if is_global_main_process():
-        logger.info("Patched Gemma4TextDecoderLayer with fused norm+residual kernels and MLP/MoE side-stream overlap")
+        logger.info("Patched Gemma4ForConditionalGeneration with fused FLCE (softcap) and Gemma4TextDecoderLayer overlap")

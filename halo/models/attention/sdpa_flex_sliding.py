@@ -447,6 +447,11 @@ def flex_sliding_attention(
     causal = module.is_causal if is_causal is None else is_causal
     if (
         mem_efficient_only
+        and query.shape[:-1].numel() * key.shape[-2] * _SAVED_BYTES_PER_SCORE <= MATMUL_GLOBAL_BUDGET_BYTES
+    ):
+        return _matmul_global_attention(query, key, value, attention_mask, scale, causal), None
+    if (
+        mem_efficient_only
         and wide_attention_kernel_enabled()
         and attention_mask is None
         and causal
@@ -455,11 +460,6 @@ def flex_sliding_attention(
         and query.shape[-2] >= 1024
     ):
         return folded_gqa_causal_attention(query, key, value, scale), None
-    if (
-        mem_efficient_only
-        and query.shape[:-1].numel() * key.shape[-2] * _SAVED_BYTES_PER_SCORE <= MATMUL_GLOBAL_BUDGET_BYTES
-    ):
-        return _matmul_global_attention(query, key, value, attention_mask, scale, causal), None
     if eligible and _flex_serves(module, query, key, value, attention_mask, sliding_window, scaling):
         block_masks = row_block_masks(attention_mask)
         if block_masks is not None:
