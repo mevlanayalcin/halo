@@ -2,6 +2,7 @@ schema: 1
 track: ft-mistral
 partner_tracks:
 - modal
+- openrouter
 title: 'PatchGuard-Ministral3-8B: Two-stage Halo LoRA SFT + Offline GRPO (DAPO) for security vulnerability remediation'
 description: Post-trains mistralai/Ministral-3-8B-Instruct-2512-BF16 with Halo SFT and Halo Offline GRPO (DAPO) on 2,000 exploit-tested
   security remediation tasks (SQLi, SSRF, path traversal, JWT/HMAC, crypto hashing, deserialization, command isolation, tool
@@ -53,7 +54,9 @@ finetune:
   eval_data: competition/ft_mistral/data/eval.jsonl
   post: ''
 partner:
-  used: 'Modal: isolated B200/CPU parity verification and distributed sandbox verifier design.'
+  used: Modal (B200 GPU kernel/pipeline verification & RLVR sandbox harness) and OpenRouter (live frontier-model zero-overlap
+    OOD benchmark synthesis & deterministic sandbox verification across all 7 ft-* tracks, 7/7 verified via nvidia/nemotron-3-ultra-550b-a55b:free,
+    nvidia/nemotron-3.5-super-vl:free, and google/gemma-4-31b-it:free).
   url: ''
   video: ''
 final_review: false
