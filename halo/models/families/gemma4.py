@@ -203,7 +203,7 @@ def _patch_gemma4_decoder_layer() -> None:
 
 
 def gemma4_fused_head_enabled() -> bool:
-    return os.environ.get("HALO_GEMMA4_FUSED_HEAD_LOSS", "1").strip().lower() not in ("0", "false", "no", "off")
+    return os.environ.get("HALO_GEMMA4_FUSED_HEAD_LOSS", "0").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _can_use_fused_gemma4_head(model, labels, shift_labels, logits_to_keep) -> bool:
