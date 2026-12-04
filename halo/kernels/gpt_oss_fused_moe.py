@@ -65,7 +65,7 @@ def _gptoss_interleaved_bias_glu_fwd_kernel(
         if HAS_BIAS:
             eid = tl.load(eids_ptr + row, mask=row_ok, other=0).to(tl.int64)
             b = tl.load(bias_ptr + eid * stride_b_exp + cols2, mask=mask2, other=0.0).to(tl.float32)
-            gu = gu + b
+            gu = (gu + b).to(gate_up_ptr.dtype.element_ty).to(tl.float32)
         g, u = tl.split(tl.reshape(gu, [BLOCK_I, 2]))
         g_c = tl.minimum(g, limit)
         u_c = tl.minimum(tl.maximum(u, -limit), limit)
@@ -126,8 +126,8 @@ def _gptoss_interleaved_bias_glu_bwd_kernel(
         gu = tl.load(gate_up_ptr + row * stride_gu_row + cols2, mask=col2_mask, other=0.0).to(tl.float32)
         g, u = tl.split(tl.reshape(gu, [BLOCK_I, 2]))
         if HAS_BIAS:
-            g = g + b_g
-            u = u + b_u
+            g = (g + b_g).to(gate_up_ptr.dtype.element_ty).to(tl.float32)
+            u = (u + b_u).to(gate_up_ptr.dtype.element_ty).to(tl.float32)
         dout = tl.load(dout_ptr + row * stride_dout_row + cols, mask=col_mask, other=0.0).to(tl.float32)
 
         g_c = tl.minimum(g, limit)
@@ -247,7 +247,8 @@ def _gather_bias_reduce_kernel(
         eid = tl.load(eids_ptr + src_row, mask=valid, other=0).to(tl.int64)
         b = tl.load(bias_ptr + eid * stride_bias + cols, mask=col_mask & valid, other=0.0).to(tl.float32)
         w = tl.load(weight_ptr + src_row, mask=valid, other=0.0).to(tl.float32)
-        acc += (vals + b) * w
+        yb = (vals + b).to(src_ptr.dtype.element_ty).to(tl.float32)
+        acc += yb * w
     tl.store(out_ptr + row * hidden + cols, acc, mask=col_mask)
 
 
@@ -280,7 +281,8 @@ def _weighted_bias_unpermute_bwd_kernel(
         if weight_grad:
             y = tl.load(expert_out_ptr + row * hidden + cols, mask=mask, other=0.0).to(tl.float32)
             b = tl.load(bias_ptr + eid * stride_bias + cols, mask=mask, other=0.0).to(tl.float32)
-            dot += grad * (y + b)
+            yb = (y + b).to(expert_out_ptr.dtype.element_ty).to(tl.float32)
+            dot += grad * yb
     if weight_grad:
         tl.store(grad_weight_ptr + row, tl.sum(dot, axis=0))
 
