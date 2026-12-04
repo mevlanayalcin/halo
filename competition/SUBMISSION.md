@@ -48,3 +48,7 @@ pytest -q tests/cpu/data/ tests/cpu/benchmarks/test_reference_preparation.py
 ```
 
 Unit tests: 132 passed on CPU (`tests/cpu/data/` + `test_reference_preparation.py`), plus exact bit-parity checks across `bfd`/`bfd_split` × `add_eos={True,False}` and sequence boundary lengths (`seq-1, seq, seq+1, 2*seq+1`).
+## Platforms used
+
+- **Modal** (`modal`): isolated CPU/GPU micro-benchmarking and bit-parity verification across all 6 model tokenizers (`Qwen3`, `GPT-OSS`, `Gemma 4`, `Mistral Small 4`, `Nemotron 3.5`, `Inkling 2`) during iterative profiling of v1–v6 prior to the full 12-row official sweeps.
+- **EuroHPC Vega** (`AMD EPYC 7H12`, 16 pinned CPUs): official 3-repeat `compare.py` sweeps across all 12 data-processing and tokenization reference rows.
