@@ -39,3 +39,7 @@
 python scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu \
   --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3
 ```
+## Platforms used
+
+- **Modal** (`modal`): B200 GPU profiling, Triton autotuning, and numerical parity verification across Weapons #1–#9 prior to the official 12-point `RTX 6000 PRO` sweeps.
+- **NVIDIA RTX 6000 PRO (96 GB)**: official 3-repeat `compare.py` 12-point benchmark sweep (`inkling2-mini-sft-lora-1gpu`, `1.985x` geomean).
