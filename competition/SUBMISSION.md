@@ -46,3 +46,7 @@ python competition/bench_opt_meta.py --seqs 4096,8192 --repeats 3
 # Full 10-point 1k..32k sweep (70 min on 1x RTX 6000 PRO):
 # python competition/bench_opt_meta.py --seqs 1024,2048,4096,8192,16384,32768 --repeats 3 --out /tmp/opt_meta_results.json
 ```
+## Platforms used
+
+- **Modal** (`modal`): `1x NVIDIA B200` `8k–32k` VRAM and step-time verification (`-42.71 GiB` peak VRAM delta at `32k`) and Triton numerical parity testing.
+- **NVIDIA RTX 6000 PRO (96 GB)**: full 10-point `1k–32k` 3-repeat sweep (`1.368x` at `8k x 1`, unlocking `8k x 2`, `16k x 1`, `32k x 1`).
