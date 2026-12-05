@@ -33,7 +33,7 @@ _mlp_overlap_streams: dict[int, torch.cuda.Stream] = {}
 
 
 def gemma4_mlp_moe_overlap_enabled() -> bool:
-    return os.environ.get("HALO_GEMMA4_MLP_MOE_OVERLAP", "1").strip().lower() not in ("0", "false", "no", "off")
+    return os.environ.get("HALO_GEMMA4_MLP_MOE_OVERLAP", "0").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _norm_weight_eps(norm_module) -> tuple[torch.Tensor, float] | None:
