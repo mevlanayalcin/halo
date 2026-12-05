@@ -24,8 +24,8 @@ gradient_accumulation_steps: 4
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
-num_train_epochs: 4.0
-learning_rate: 8e-05
+num_train_epochs: 3.0
+learning_rate: 5.0e-05
 lr_scheduler_type: cosine
 warmup_steps: 6
 weight_decay: 0.05
@@ -41,4 +41,5 @@ output_dir: checkpoints/quantcore-gptoss-20b-lora
 logging_steps: 5
 report_to: none
 dataloader_num_workers: 4
-attn_implementation: sdpa
+attn_implementation: flex_attention
+reset_sinks: false
