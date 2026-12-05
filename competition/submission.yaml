@@ -5,52 +5,54 @@ partner_tracks:
 - firecrawl
 - nebius
 - white-circle
-title: 'QuantCore-GPTOSS-20B: Live-Sink Halo 1.3.0 LoRA SFT (reset_sinks: false, flex_attention) on Unseen Financial Infrastructure'
+title: "QuantCore-GPTOSS-20B v2: Live-Sink Halo 1.3.0 LoRA SFT (r=32, reset_sinks: false) \u2014 57.47%, 100% Syntax, 93.88%\
+  \ GC"
 description: "Post-trains openai/gpt-oss-20b (20.92B MoE with per-head attention sinks) using unmodified Halo 1.3.0 LoRA SFT\
-  \ (q_proj/k_proj/v_proj/o_proj, 7.96M / 20.92B = 0.04% trainable params, r=16, lr=5e-5, 3 epochs) with attn_implementation:\
-  \ flex_attention and reset_sinks: false so pretrained attention sinks remain live and frozen. Trained on 148 zero-contamination\
-  \ financial-infrastructure tasks across 15 families and evaluated on 58 held-out tasks from 6 completely disjoint unseen\
-  \ families (0 exact overlap, 0 family overlap, max 5-gram Jaccard 0.0316). Raises 3-seed unseen pass rate from 10.35% +/-\
-  \ 2.44% to 56.32% +/- 3.25% (+45.97 pp, 5.44x; valid syntax 19.54% -> 97.70%) on 1x NVIDIA RTX 6000 PRO \u2014 beating all\
-  \ 4/4 frontier models on Nebius Token Factory \u2014 while eliminating the -30.74 pp general-capability collapse observed\
-  \ under reset_sinks=true/SDPA (59.64% -> 93.94%, +3.56 pp above base 90.38%)."
+  \ (q_proj/k_proj/v_proj/o_proj, r=32, alpha=64, lr=6e-5, 3 epochs, 271.3s train) with attn_implementation: flex_attention\
+  \ and reset_sinks: false so pretrained attention sinks remain live and frozen. Trained on 508 zero-contamination rows (148\
+  \ original + 300 mutant-killed AWS Bedrock tasks across 50 brand-new style-matched quant-finance families + 60 base GC self-replay\
+  \ rows; 0 exact/family/EP overlap, max 5-gram Jaccard 0.0061 vs 58 held-out eval tasks). Raises 3-seed unseen pass rate\
+  \ from 10.35% +/- 2.44% to 57.47% +/- 3.54% (+47.12 pp, 5.55x, peak seed 62.07%; valid syntax 19.54% -> 100.00%, 174/174\
+  \ compiles) on 1x NVIDIA RTX 6000 PRO \u2014 beating all 4/4 frontier models on Nebius Token Factory by +4.02 to +21.26\
+  \ pp \u2014 while raising 4-pillar general capability macro average from 90.38% to 93.88% (+3.50 pp; GSM8K 92% -> 98%, ARC\
+  \ 82% -> 90%, IFEval 87.5%, Tool-Use 100.0%, zero regression on any pillar)."
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml --seed=42
   config: competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 4
+  minutes: 5
 result:
   metric: 3-seed execution-verified unseen financial-infrastructure pass rate (58 held-out tasks across 6 disjoint families)
   unit: '%'
   repeats: 3
   seed: 42
   baseline: 10.35
-  value: 56.32
+  value: 57.47
   conditions: '3 deterministic seeds (42, 1337, 2026; 174 total runs) on 58 zero-overlap held-out Python tasks from 6 disjoint
-    unseen quantitative-finance families (exact_overlap=0, family_overlap=0, max 5-gram Jaccard=0.0316 vs 148 train tasks
-    across 15 families) on 1x NVIDIA RTX 6000 PRO (96 GB). Base: 10.35% +/- 2.44% (12.07%, 6.90%, 12.07%; syntax 19.54%);
-    Ablation (SDPA + reset_sinks=true): 48.28% pass, GC collapsed to 59.64% (-30.74 pp); Selected (flex_attention + reset_sinks=false,
-    0.04% params, 181.5s wall / 116.3s train, loss 0.2473): 56.32% +/- 3.25% (58.62%, 51.72%, 58.62%; syntax 97.70%). 4-pillar
-    general capability retention (GSM8K 50 + ARC-Challenge 50 + IFEval 16 + Tool-Use 12): Base 90.38% (GSM8K 92.0%, ARC 82.0%,
-    IFEval 87.5%, Tool-Use 100.0%) -> Tuned 93.94% (GSM8K 88.0%, ARC 94.0%, IFEval 93.75%, Tool-Use 100.0%, +3.56 pp).'
+    unseen quantitative-finance families (exact_overlap=0, family_overlap=0, max 5-gram Jaccard=0.0061 vs 508 train rows across
+    65 families) on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.4xlarge). Base: 10.35% +/- 2.44% (syntax 19.54%);
+    Ablation (SDPA + reset_sinks=true): 48.28% pass, GC collapsed to 59.64% (-30.74 pp); v1 (148 rows, r=16): 56.32% +/- 3.25%
+    (syntax 97.70%, GC 93.94%); Selected v2 (508 rows, r=32, flex_attention + reset_sinks=false, 271.3s train): 57.47% +/-
+    3.54% (56.90%, 62.07%, 53.45%; syntax 100.00% = 174/174). 4-pillar general capability retention: Base 90.38% -> Tuned
+    93.88% (+3.50 pp; GSM8K 98.0%, ARC 90.0%, IFEval 87.5%, Tool-Use 100.0%).'
   points:
   - label: Held-out unseen quant-finance pass rate (58 tasks x 3 seeds = 174 runs)
     baseline: 10.35
-    value: 56.32
+    value: 57.47
   - label: Held-out valid Python syntax rate (3-seed mean)
     baseline: 19.54
-    value: 97.7
+    value: 100.0
   - label: 4-pillar general capability macro average (GSM8K+ARC+IFEval+ToolUse)
     baseline: 90.38
-    value: 93.94
+    value: 93.88
+  - label: GSM8K 50-problem math reasoning retention
+    baseline: 92.0
+    value: 98.0
   - label: ARC-Challenge 50-question reasoning retention
     baseline: 82.0
-    value: 94.0
-  - label: IFEval 16-constraint instruction following retention
-    baseline: 87.5
-    value: 93.75
+    value: 90.0
   - label: Tool-Use 12-schema structured function calling retention
     baseline: 100.0
     value: 100.0
@@ -67,8 +69,10 @@ finetune:
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-quantcore-gptoss-20b-dataset
   dataset_code: competition/ft_gpt_oss/generate_dataset.py
   generated_with:
-  - 'openrouter: deepseek/deepseek-v3.2 (zero-contamination quant-finance synthesis + AST public signatures)'
-  - 'python-stdlib-sandbox: 100%-live-verified reference solutions and held-out unit tests'
+  - 'openrouter: deepseek/deepseek-v3.2 (initial 15 train + 6 disjoint eval quant-finance families)'
+  - 'aws-bedrock: us.openai.gpt-6.2-astra + us.anthropic.claude-fable-5-2 (60 brand-new style-matched quant-finance families,
+    360 mutant-killed tasks, maxJ5=0.0061)'
+  - 'python-stdlib-sandbox: 100%-live-verified reference solutions, mutant-kill filter, and held-out unit tests'
   eval_command: python competition/ft_gpt_oss/evaluate.py --model openai/gpt-oss-20b --adapter mevlanayalcin/halo-quantcore-gptoss-20b-lora
     --eval-data competition/ft_gpt_oss/data/eval.jsonl --seeds 42,1337,2026 --batch-size 8 --max-new-tokens 1024
   eval_data: competition/ft_gpt_oss/data/eval.jsonl

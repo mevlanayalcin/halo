@@ -37,23 +37,24 @@ Post-training `openai/gpt-oss-20b` (`20.92B` MoE with learnable per-head attenti
 | Model | Seed 42 | Seed 1337 | Seed 2026 | 3-Seed Mean +/- Std | Valid Syntax Mean |
 |---|---:|---:|---:|---:|---:|
 | Base (`openai/gpt-oss-20b`) | 12.07% (7/58) | 6.90% (4/58) | 12.07% (7/58) | `10.35% +/- 2.44%` | `19.54%` |
-| **Halo 1.3.0 Live-Sink LoRA** | **58.62% (34/58)** | **51.72% (30/58)** | **58.62% (34/58)** | **`56.32% +/- 3.25%`** | **`97.70%`** |
-| **Delta** | +46.55 pp | +44.82 pp | +46.55 pp | **`+45.97 pp` (`5.44x`)** | **`+78.16 pp`** |
+| v1 Live-Sink LoRA (`148` rows, `r=16`) | 58.62% (34/58) | 51.72% (30/58) | 58.62% (34/58) | `56.32% +/- 3.25%` | `97.70%` |
+| **Selected v2 Live-Sink LoRA (`508` rows, `r=32`)** | **56.90% (33/58)** | **62.07% (36/58)** | **53.45% (31/58)** | **`57.47% +/- 3.54%`** | **`100.00% (174/174)`** |
+| **Delta vs Base** | +44.83 pp | +55.17 pp | +41.38 pp | **`+47.12 pp` (`5.55x`)** | **`+80.46 pp`** |
 
-### Per-Family Breakdown on All 6 Disjoint Unseen Families (Seed 42 — 6/6 Improved)
+### Per-Family Breakdown on All 6 Disjoint Unseen Families (3-Seed Mean — 6/6 Improved)
 
-| Unseen Evaluation Family | Base | Halo Live-Sink LoRA | Delta |
-|---|---:|---:|---:|
-| `portfolio_rebalance_lot_rounding_cash_residual` | 0.00% | **100.00%** | +100.00 pp |
-| `auction_uncrossing_indicative_equilibrium_price` | 0.00% | **84.62%** | +84.62 pp |
-| `binomial_american_option_early_exercise_pricer` | 0.00% | **60.00%** | +60.00 pp |
-| `chained_hash_append_only_trade_blotter_verifier` | 11.76% | **47.06%** | +35.30 pp |
-| `cross_margin_span_scenario_risk_aggregator` | 16.67% | **41.67%** | +25.00 pp |
-| `collateral_haircut_waterfall_and_margin_call` | 37.50% | **50.00%** | +12.50 pp |
+| Unseen Evaluation Family | Base (s42) | v2 Live-Sink LoRA (3-Seed Mean) |
+|---|---:|---:|
+| `portfolio_rebalance_lot_rounding_cash_residual` | 0.00% | **100.00%** |
+| `auction_uncrossing_indicative_equilibrium_price` | 0.00% | **76.92%** |
+| `binomial_american_option_early_exercise_pricer` | 0.00% | **66.67%** |
+| `collateral_haircut_waterfall_and_margin_call` | 37.50% | **50.00%** |
+| `chained_hash_append_only_trade_blotter_verifier` | 11.76% | **45.10%** |
+| `cross_margin_span_scenario_risk_aggregator` | 16.67% | **44.44%** |
 
 ### Frontier Calibration on Nebius Token Factory (`232/232` Live Sandbox Runs, 0 API Errors)
 
-Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thinking=False`, `temp=0.0`) on the exact same `58` unseen financial tasks shows our live-sink Halo 1.3.0 `gpt-oss-20b` LoRA (`56.32%`, `0.04%` trainable params) **outperforms all 4 of 4 frontier models by `+2.87 pp` to `+20.11 pp`**:
+Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thinking=False`, `temp=0.0`) on the exact same `58` unseen financial tasks shows our v2 live-sink Halo 1.3.0 `gpt-oss-20b` LoRA (`57.47%`, `100.0%` compile) **outperforms all 4 of 4 frontier models by `+4.02 pp` to `+21.26 pp`**:
 
 | Model | Execution Pass Rate (58 Tasks) | Valid Syntax | Avg Latency | Total Tokens |
 | :--- | ---: | ---: | ---: | ---: |
@@ -62,17 +63,17 @@ Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thi
 | `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `46.55%` (27/58) | `91.4%` | `2.65s` | `59,645` |
 | `moonshotai/Kimi-K3.1-Pro` (Nebius) | `48.28%` (28/58) | `94.8%` | `10.17s` | `61,389` |
 | `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `53.45%` (31/58) | `91.4%` | `4.81s` | `53,716` |
-| **Halo 1.3.0 Live-Sink LoRA `gpt-oss-20b` (ours)** | **`56.32% +/- 3.25%`** | **`97.70%`** | **local GPU** | — |
+| **Halo 1.3.0 Live-Sink LoRA v2 `gpt-oss-20b` (ours)** | **`57.47% +/- 3.54%` (s1337: 62.07%)** | **`100.00%`** | **local GPU** | — |
 
-### 4-Pillar General Capability Retention Audit
+### 4-Pillar General Capability Retention Audit (Controlled Sink & Scaling Ablation)
 
-| Pillar | Base (`gpt-oss-20b`) | Ablation (`reset_sinks: true`) | **Selected (`reset_sinks: false`)** | Delta vs Base |
-|---|---:|---:|---:|---:|
-| GSM8K (50 problems) | 92.00% (46/50) | 56.00% (28/50) | 88.00% (44/50) | -4.00 pp |
-| ARC-Challenge (50 questions) | 82.00% (41/50) | 68.00% (34/50) | **94.00% (47/50)** | +12.00 pp |
-| IFEval (16 verifiable constraints) | 87.50% (14/16) | 56.25% (9/16) | **93.75% (15/16)** | +6.25 pp |
-| Tool-Use (12 strict JSON schemas) | 100.00% (12/12) | 58.33% (7/12) | **100.00% (12/12)** | 0.00 pp |
-| **4-Pillar Macro Average** | **90.38%** | **59.64%** (`-30.74 pp`) | **`93.94%`** | **`+3.56 pp`** |
+| Pillar | Base (`gpt-oss-20b`) | Ablation (`reset_sinks: true`) | v2 Arm A (`r=16`, `508` rows) | **Selected v2 Arm B (`r=32`, `reset_sinks: false`)** | Delta vs Base |
+|---|---:|---:|---:|---:|---:|
+| GSM8K (50 problems) | 92.00% (46/50) | 56.00% (28/50) | 94.00% (47/50) | **98.00% (49/50)** | **+6.00 pp** |
+| ARC-Challenge (50 questions) | 82.00% (41/50) | 68.00% (34/50) | 86.00% (43/50) | **90.00% (45/50)** | **+8.00 pp** |
+| IFEval (16 verifiable constraints) | 87.50% (14/16) | 56.25% (9/16) | 62.50% (10/16) | **87.50% (14/16)** | **0.00 pp** |
+| Tool-Use (12 strict JSON schemas) | 100.00% (12/12) | 58.33% (7/12) | 100.00% (12/12) | **100.00% (12/12)** | **0.00 pp** |
+| **4-Pillar Macro Average** | **90.38%** | **59.64%** (`-30.74 pp`) | **85.62%** (rejected by GC gate) | **`93.88%`** | **`+3.50 pp`** |
 
 ## Platforms used
 
