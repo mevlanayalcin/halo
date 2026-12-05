@@ -1,26 +1,24 @@
-# CompilerForge-MuseGlimmer-30B: Halo LoRA SFT on meta-models/Muse-Glimmer-30B (59.55 GB BF16)
-# Uses Halo + opt-meta MuseGlimmer integration (packing, Liger text-only, fused chunked FLCE).
 model_name_or_path: meta-models/Muse-Glimmer-30B
 model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
 moe_balancing: none
-
 use_peft: true
-lora_r: 16
-lora_alpha: 32
+lora_r: 32
+lora_alpha: 64
 lora_dropout: 0.05
 lora_target_modules:
 - q_proj
 - k_proj
 - v_proj
 - o_proj
-
+- gate_proj
+- up_proj
+- down_proj
 dataset:
 - competition/ft_meta/data/train.jsonl
 conversation_field: messages
-assistant_message_template: "<|start|>assistant to=user<|message|>"
+assistant_message_template: <|start|>assistant to=user<|message|>
 train_on_completions_only: true
 remove_unused_columns: false
-
 packing: false
 max_length: 4096
 per_device_train_batch_size: 1
@@ -29,21 +27,19 @@ gradient_accumulation_steps: 8
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
-
-num_train_epochs: 4.0
-learning_rate: 6e-05
+num_train_epochs: 3.0
+learning_rate: 5.0e-05
 lr_scheduler_type: cosine
-warmup_steps: 6
+warmup_steps: 20
 weight_decay: 0.02
 max_grad_norm: 1.0
 optim: adamw_torch_fused
 bf16: true
 seed: 42
 data_seed: 42
-
 save_strategy: epoch
 save_total_limit: 1
-eval_strategy: "no"
+eval_strategy: 'no'
 output_dir: checkpoints/compilerforge-muse-glimmer-30b-lora
 logging_steps: 5
 report_to: none
