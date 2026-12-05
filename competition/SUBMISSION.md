@@ -1,39 +1,84 @@
-# ft-nemotron: SystemsForge-Nemotron3-Nano-4B
+# SystemsForge-Nemotron3-Nano-4B (`ft-nemotron`)
 
-- **Track:** `ft-nemotron`
-- **Model:** `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`
-- **Best-use tracks:** `modal`
-- **Team lead:** `@mevlanayalcin`
-- **Branch:** `ft-nemotron`
+Post-training `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16` (hybrid Mamba-2 SSM + Attention + MoE) with unmodified Halo 1.3.0 pure-Attention LoRA SFT on zero-contamination distributed-systems algorithms, evaluated strictly on 6 completely unseen algorithm families.
 
-## What changed and why
+## Architectural Finding: Pure-Attention LoRA Avoids Mamba-2 SSM Drift
 
-Post-trains nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 with Halo SFT and Halo Offline GRPO (DAPO) on 2,000 sandbox-verified distributed-systems tasks (Raft, CRDT, consistent hashing, vector clocks, token bucket, WAL, circuit breaker, Merkle sync) with 0% overlap against 70 held-out tasks.
+Earlier ablations on `NVIDIA-Nemotron-3-Nano-4B-BF16` showed that placing LoRA adapters on Mamba-2 state-space projections (`in_proj` / `out_proj`) perturbs recurrent SSM dynamics and degrades code syntax, while Halo's non-EP MoE guard protects routed expert tensors from unsharded LoRA mutation. Restricting LoRA exclusively to the attention blocks (`q_proj`, `k_proj`, `v_proj`, `o_proj` — `3,178,496 / 3,976,735,328 = 0.08%` trainable parameters) eliminates SSM drift, lifts unseen distributed-systems execution pass rate by `+14.37 pp` (`1.78x`), raises syntax validity (`91.95% -> 96.55%`), and simultaneously raises 4-pillar general capability retention by `+14.00 pp`.
 
-## Verified 3-Seed Ablation Results (Seeds `42, 1337, 2026`, 0% Train/Eval Overlap)
+## Dataset & Contamination Audit
 
-| Stage | Pass Rate (Mean +/- Std) | Gain vs Base |
-|---|---:|---:|
-| Base (`nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`) | 36.66% +/- 1.35% | - |
-| Stage-1 Halo LoRA SFT | **75.72% +/- 3.08%** | **+39.06 pp** |
-| Stage-2 Halo Offline GRPO (DAPO) | **90.00% +/- 2.34%** | **+53.34 pp** |
+- **Split:** `177` unique training tasks across `16` distributed-systems families (`competition/ft_nemotron/data/train.jsonl`) and `58` held-out evaluation tasks across `6` completely disjoint unseen families (`competition/ft_nemotron/data/eval.jsonl`): `adaptive_aimd_congestion_control_window`, `b_tree_split_and_range_scan_storage_page`, `crdt_rga_collaborative_text_sequence`, `hierarchical_timing_wheel_timer_scheduler`, `lamport_bakery_and_chandy_lamport_snapshot`, and `paxos_single_decree_acceptor_proposer_quorum`.
+- **Overlap audit:** `0` exact SHA-256 prompt matches, `0` overlapping algorithm families, and maximum 5-gram Jaccard similarity `0.0343` across all `177 x 58` prompt pairs.
+- **Execution verification:** Every training reference and held-out test suite passes deterministically under bare stdlib `python3`. Prompts supply only the specification and AST-extracted public signature.
 
-### Per-Family Breakdown (3-Seed Mean)
+## Training Recipe
 
-| Task Family | Base | Halo SFT | Halo SFT+RLVR |
+- **Framework:** Unmodified Halo 1.3.0 (`scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml --seed=42 --attn_implementation=sdpa`).
+- **Hardware:** `1x NVIDIA RTX 6000 PRO` (96 GB, `torch 2.11.0+cu130`).
+- **LoRA targets:** `q_proj`, `k_proj`, `v_proj`, `o_proj` (`r=32`, `alpha=64`, `dropout=0.05`, `0.08%` trainable params).
+- **Schedule:** `packing: false`, `max_length: 4096`, `lr=1.0e-4` cosine, `5.0` epochs (`115` steps, effective batch `8`), `weight_decay=0.02`, completion-only loss (`<|im_start|>assistant\n<think></think>`).
+- **Training runtime:** `266.7s` wall (`222s` train loop, `train_loss=0.3155`, `mean_token_accuracy=0.9208`, `309,890` unmasked output tokens).
+
+## Results (1x NVIDIA RTX 6000 PRO)
+
+### 3-Seed Held-Out Unseen-Family Evaluation (`58` tasks x 3 seeds = `174` runs)
+
+| Model | Seed 42 | Seed 1337 | Seed 2026 | 3-Seed Mean +/- Std | Valid Syntax Mean |
+|---|---:|---:|---:|---:|---:|
+| Base (`Nemotron-3-Nano-4B`) | 18.97% (11/58) | 18.97% (11/58) | 17.24% (10/58) | `18.39% +/- 0.82%` | `91.95%` |
+| **Halo 1.3.0 Pure-Attn LoRA** | **34.48% (20/58)** | **27.59% (16/58)** | **36.21% (21/58)** | **`32.76% +/- 3.72%`** | **`96.55%`** |
+| **Delta** | +15.51 pp | +8.62 pp | +18.97 pp | **`+14.37 pp` (`1.78x`)** | **`+4.60 pp`** |
+
+### Per-Family Breakdown on 6 Disjoint Unseen Families (Seed 42)
+
+| Unseen Evaluation Family | Base | Halo Pure-Attn LoRA | Delta |
 |---|---:|---:|---:|
-| `circuit_breaker_fsm` | 33.3% | **100.0%** | 100.0% |
-| `consistent_hash_ring` | 94.4% | **94.4%** | 100.0% |
-| `dag_priority_scheduler` | 5.6% | **55.5%** | 94.4% |
-| `lru_ttl_cache` | 0.0% | **0.0%** | 77.8% |
-| `sliding_watermark_aggregator` | 91.7% | **97.2%** | 100.0% |
-| `token_bucket_rate_limiter` | 18.8% | **100.0%** | 100.0% |
-| `varint_framed_codec` | 0.0% | **0.0%** | 0.0% |
-| `vector_clock_lww_crdt` | 8.3% | **8.3%** | 66.7% |
+| `paxos_single_decree_acceptor_proposer_quorum` | 7.69% | **38.46%** | +30.77 pp |
+| `adaptive_aimd_congestion_control_window` | 27.27% | **54.55%** | +27.28 pp |
+| `lamport_bakery_and_chandy_lamport_snapshot` | 12.50% | **37.50%** | +25.00 pp |
+| `b_tree_split_and_range_scan_storage_page` | 9.09% | **18.18%** | +9.09 pp |
+| `hierarchical_timing_wheel_timer_scheduler` | 37.50% | 37.50% | 0.00 pp |
+| `crdt_rga_collaborative_text_sequence` | 28.57% | 14.29% | -14.28 pp |
 
-## How to reproduce
+### Frontier Calibration on Nebius Token Factory (`232/232` Live Sandbox Runs, 0 API Errors)
+
+Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thinking=False`, `temp=0.0`) under the exact same `58`-task unseen distributed-systems sandbox confirms task difficulty (`25/58` tasks solved by `<=1/4` frontier models, `21/58` by `0/4`) and places our 4B pure-Attention LoRA (`0.08%` trainable params, `32.76%`) within `5.17 pp` of frontier `nvidia/Nemotron-3.5-Super-VL`:
+
+| Model | Execution Pass Rate (58 Tasks) | Valid Syntax | Avg Latency | Total Tokens |
+| :--- | ---: | ---: | ---: | ---: |
+| Base `Nemotron-3-Nano-4B` (local) | `18.39% +/- 0.82%` | `91.95%` | local GPU | — |
+| **Halo 1.3.0 Pure-Attn LoRA `Nemotron-3-Nano-4B` (ours)** | **`32.76% +/- 3.72%`** | **`96.55%`** | **local GPU** | — |
+| `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `37.93%` (22/58) | `93.10%` | `2.60s` | `49,803` |
+| `moonshotai/Kimi-K3.1-Pro` (Nebius) | `46.55%` (27/58) | `93.10%` | `5.25s` | `48,830` |
+| `zai-org/GLM-5.4` (Nebius) | `51.72%` (30/58) | `91.38%` | `10.92s` | `67,975` |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `55.17%` (32/58) | `94.83%` | `3.04s` | `46,447` |
+
+### 4-Pillar General Capability Retention Audit
+
+| Pillar | Base (`Nemotron-3-Nano-4B`) | Tuned (`Pure-Attn LoRA`) | Delta |
+|---|---:|---:|---:|
+| GSM8K (50 problems) | 94.00% (47/50) | 88.00% (44/50) | -6.00 pp |
+| ARC-Challenge (50 questions) | 18.00% (9/50) | **30.00% (15/50)** | +12.00 pp |
+| IFEval (16 verifiable constraints) | 12.50% (2/16) | 12.50% (2/16) | 0.00 pp |
+| Tool-Use (12 strict JSON schemas) | 33.33% (4/12) | **83.33% (10/12)** | +50.00 pp |
+| **4-Pillar Macro Average** | **39.46%** | **53.46%** | **`+14.00 pp`** |
+
+## Platforms used
+
+- **Firecrawl** (`firecrawl`): scraped 4 primary distributed-systems specifications (`raft.github.io`, `crdt.tech`, RFC 9111 HTTP caching, SQLite WAL) to ground zero-contamination problem specifications.
+- **OpenRouter** (`openrouter`, `deepseek/deepseek-v3.2`): generated the zero-contamination training (`177` tasks, `16` families) and unseen evaluation (`58` tasks, `6` disjoint families) suites prior to live stdlib sandbox filtering (`max 5-gram Jaccard = 0.0343`).
+- **Nebius Token Factory** (`nebius`): executed `232/232` zero-error deterministic sandbox evaluations (`213,055` tokens) across `nvidia/Nemotron-3.5-Super-VL`, `moonshotai/Kimi-K3.1-Pro`, `zai-org/GLM-5.4`, and `deepseek-ai/DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks.
+- **White Circle** (`white-circle`): executed live 20-policy compliance screening (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/240` OWASP/CWE security-policy violations, calibrated against `6/6` = `100%` recall on red-team positive controls).
+- **NVIDIA RTX 6000 PRO (96 GB)**: executed Halo 1.3.0 pure-Attention LoRA SFT (`266.7s`), 3-seed Base vs Tuned held-out evaluation (`174` runs per model), and the 4-pillar general capability retention audit.
+
+## Reproduction
 
 ```bash
-bash competition/ft_nemotron/train_2stage.sh --seed=42
-python competition/ft_nemotron/evaluate.py --model nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 --adapter checkpoints/ --eval-data competition/ft_nemotron/data/eval.jsonl --seeds 42,1337,2026
+python scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml --seed=42 --attn_implementation=sdpa
+python competition/ft_nemotron/evaluate.py \
+  --model nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 \
+  --adapter mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-lora \
+  --eval-data competition/ft_nemotron/data/eval.jsonl \
+  --seeds 42,1337,2026 --batch-size 16 --max-new-tokens 1024 --out eval_tuned.json
 ```

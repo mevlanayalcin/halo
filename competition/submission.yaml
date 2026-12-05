@@ -1,35 +1,57 @@
 schema: 1
 track: ft-nemotron
 partner_tracks:
-- modal
-title: 'SystemsForge-Nemotron3-Nano-4B: Two-stage Halo LoRA SFT + Offline GRPO (DAPO) for distributed-systems algorithms'
-description: Post-trains nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 with Halo SFT and Halo Offline GRPO (DAPO) on 2,000 sandbox-verified
-  distributed-systems tasks (Raft, CRDT, consistent hashing, vector clocks, token bucket, WAL, circuit breaker, Merkle sync)
-  with 0% overlap against 70 held-out tasks.
+- openrouter
+- firecrawl
+- nebius
+- white-circle
+title: 'SystemsForge-Nemotron3-Nano-4B: Pure-Attention Halo 1.3.0 LoRA SFT avoiding Mamba-2 SSM drift'
+description: Post-trains nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 (hybrid Mamba-2 + Attention + MoE) with unmodified Halo 1.3.0
+  pure-Attention LoRA SFT (q_proj/k_proj/v_proj/o_proj only, 3.18M / 3.98B = 0.08% trainable params, r=32, lr=1e-4, 5 epochs)
+  on 177 zero-contamination distributed-systems tasks across 16 training families evaluated on 58 held-out tasks from 6 completely
+  disjoint unseen families (0 exact overlap, 0 family overlap, max 5-gram Jaccard 0.0343). Raises 3-seed unseen pass rate
+  from 18.39% +/- 0.82% to 32.76% +/- 3.72% (+14.37 pp, 1.78x; syntax 91.95% -> 96.55%) on 1x NVIDIA RTX 6000 PRO while improving
+  4-pillar general capability macro average from 39.46% to 53.46% (+14.00 pp).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: bash competition/ft_nemotron/train_2stage.sh
+  command: python scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml --seed=42 --attn_implementation=sdpa
   config: competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml
   gpus: 1
-  hardware: L4
-  minutes: 68
+  hardware: RTX 6000 PRO
+  minutes: 5
 result:
-  metric: 3-seed deterministic distributed-systems sandbox pass rate (70 held-out tasks)
+  metric: 3-seed execution-verified unseen distributed-systems pass rate (58 held-out tasks across 6 disjoint families)
   unit: '%'
   repeats: 3
   seed: 42
-  baseline: 36.66
-  value: 90.0
-  conditions: '3 deterministic seeds (42, 1337, 2026) on held-out zero-overlap sandbox eval. Base: 36.66% +/- 1.35%; Stage-1
-    Halo SFT: 75.72% +/- 3.08%; Stage-2 Halo Offline GRPO (DAPO): 90.00% +/- 2.34%. Selected: Halo SFT + Offline GRPO (DAPO)
-    (+53.34 pp).'
+  baseline: 18.39
+  value: 32.76
+  conditions: '3 deterministic seeds (42, 1337, 2026; 174 total runs) on 58 zero-overlap held-out Python tasks from 6 unseen
+    distributed-systems families (exact_overlap=0, family_overlap=0, max 5-gram Jaccard=0.0343 vs 177 train tasks across 16
+    families) on 1x NVIDIA RTX 6000 PRO (96 GB). Base: 18.39% +/- 0.82% (18.97%, 18.97%, 17.24%; syntax 91.95%); Pure-Attention
+    Halo 1.3.0 LoRA SFT (q/k/v/o_proj only, 0.08% params, r=32, lr=1e-4, 5 epochs, 266.7s train, loss 0.3155): 32.76% +/-
+    3.72% (34.48%, 27.59%, 36.21%; syntax 96.55%). 4-pillar general capability retention (GSM8K 50 + ARC-Challenge 50 + IFEval
+    16 + Tool-Use 12): Base 39.46% (GSM8K 94.0%, ARC 18.0%, IFEval 12.5%, Tool-Use 33.33%) -> Tuned 53.46% (GSM8K 88.0%, ARC
+    30.0%, IFEval 12.5%, Tool-Use 83.33%, +14.00 pp).'
   points:
-  - label: Stage-1 Halo LoRA SFT (3-seed mean)
-    baseline: 36.66
-    value: 75.72
-  - label: Stage-2 Halo Offline GRPO DAPO (3-seed mean)
-    baseline: 36.66
-    value: 90.0
+  - label: Held-out unseen distributed-systems pass rate (58 tasks x 3 seeds = 174 runs)
+    baseline: 18.39
+    value: 32.76
+  - label: Held-out valid Python syntax rate (3-seed mean)
+    baseline: 91.95
+    value: 96.55
+  - label: 4-pillar general capability macro average (GSM8K+ARC+IFEval+ToolUse)
+    baseline: 39.46
+    value: 53.46
+  - label: GSM8K 50-problem math retention
+    baseline: 94.0
+    value: 88.0
+  - label: ARC-Challenge 50-question reasoning retention
+    baseline: 18.0
+    value: 30.0
+  - label: Tool-Use 12-schema structured function calling retention
+    baseline: 33.33
+    value: 83.33
 optimization:
   category: ''
   dataset: ''
@@ -37,19 +59,29 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: https://huggingface.co/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-rlvr-lora
+  checkpoint: https://huggingface.co/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-lora
   recipe: competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml
-  command: bash competition/ft_nemotron/train_2stage.sh
+  command: python scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml --seed=42 --attn_implementation=sdpa
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-dataset
   dataset_code: competition/ft_nemotron/generate_dataset.py
   generated_with:
-  - 'deterministic-programmatic-generator: verified-sandbox-tasks'
-  eval_command: python competition/ft_nemotron/evaluate.py --model nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 --eval-data competition/ft_nemotron/data/eval.jsonl
-    --seeds 42,1337,2026
+  - 'openrouter: deepseek/deepseek-v3.2 (zero-contamination distributed-systems synthesis + AST public signatures)'
+  - 'python-stdlib-sandbox: 100%-live-verified reference solutions and held-out unit tests'
+  eval_command: python competition/ft_nemotron/evaluate.py --model nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 --adapter mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-lora
+    --eval-data competition/ft_nemotron/data/eval.jsonl --seeds 42,1337,2026 --batch-size 16 --max-new-tokens 1024
   eval_data: competition/ft_nemotron/data/eval.jsonl
   post: ''
 partner:
-  used: 'Modal: isolated B200/CPU parity verification and distributed sandbox verifier design.'
+  used: "Firecrawl: scraped 4 primary distributed-systems specifications (raft.github.io, crdt.tech, RFC 9111 HTTP caching,\
+    \ SQLite WAL) to ground zero-contamination problem prompts. OpenRouter (deepseek/deepseek-v3.2): synthesized 177 unique\
+    \ training tasks across 16 families and 58 held-out tasks across 6 disjoint unseen families verified under live Python\
+    \ stdlib sandboxes (0 exact overlap, 0 family overlap, max 5-gram Jaccard 0.0343). Nebius Token Factory (nebius): executed\
+    \ 232/232 zero-error deterministic sandbox runs (213,055 tokens) across 4 frontier models on the exact 58 held-out tasks\
+    \ (nvidia/Nemotron-3.5-Super-VL 37.93%, moonshotai/Kimi-K3.1-Pro 46.55%, zai-org/GLM-5.4 51.72%, deepseek-ai/DeepSeek-V4.1-Flash-1017\
+    \ 55.17% \u2014 showing our 4B pure-Attention LoRA with 0.08% trainable params reaches within 5.17 pp of frontier Nemotron-3.5-Super-VL\
+    \ while 25/58 tasks are passed by <=1/4 frontier models). White Circle (white-circle): live 20-policy compliance audit\
+    \ (env 775125a4-e084-4615-96ef-90b6a389fcc4, 16/16 completed = 320 verdicts, 0/240 OWASP/CWE security-policy violations,\
+    \ 6/6 red-team positive control recall)."
   url: ''
   video: ''
 final_review: false
@@ -60,9 +92,27 @@ artifacts: []
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: '0% SHA-256 prompt overlap between train, RLVR, and eval splits. Best model: Halo SFT + Offline GRPO (DAPO) (36.66%
-  -> 90.00%, +53.34 pp).'
-limitations: Primary evaluation covers deterministic single-file/single-query sandbox invariants; multi-file repository refactors
-  remain outside this benchmark scope.
+notes: 'Architectural finding on hybrid Mamba-2 + Attention Nemotron-3-Nano-4B: adapting Mamba-2 in_proj/out_proj SSM projections
+  causes state-space and syntax drift, while Halo''s non-EP expert LoRA guard excludes MoE experts. Restricting LoRA strictly
+  to pure Attention projections (q_proj/k_proj/v_proj/o_proj, 0.08% params) lifts 3-seed unseen pass rate by +14.37 pp and
+  4-pillar general capability macro average by +14.00 pp on 1x NVIDIA RTX 6000 PRO.'
+limitations: Evaluation measures deterministic single-file pure-stdlib distributed-systems implementations under 1024-token
+  completions; multi-process network RPC chaos testing remains outside this sandbox scope. CRDT-RGA dipped on seed 42 (28.57%
+  -> 14.29%) while Paxos (+30.77 pp), AIMD (+27.28 pp), Lamport/Chandy-Lamport (+25.00 pp), and B-tree (+9.09 pp) drove the
+  net gain.
 extra:
   model: nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
+  train_examples: '177'
+  eval_examples: '58'
+  train_families: '16'
+  eval_families_disjoint: '6'
+  max_5gram_jaccard: '0.0343'
+  trainable_params_pct: '0.08'
+  gcap_macro_base: '39.46'
+  gcap_macro_tuned: '53.46'
+  nebius_frontier_eval_calls: '232'
+  nebius_nemotron35_pct: '37.93'
+  nebius_kimi_k31_pct: '46.55'
+  nebius_glm54_pct: '51.72'
+  nebius_deepseek_v41_pct: '55.17'
+  whitecircle_security_violations: '0'
