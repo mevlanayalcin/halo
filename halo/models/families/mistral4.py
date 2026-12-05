@@ -14,6 +14,7 @@ import logging
 import os
 
 import torch
+import torch.nn.functional as F
 import transformers.models.mistral3.modeling_mistral3 as mistral3_modeling
 import transformers.models.mistral4.modeling_mistral4 as mistral4_modeling
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
@@ -25,9 +26,10 @@ from halo.kernels.mistral4_mla import (
     fused_mistral4_res_add_rmsnorm,
     mistral4_mla_kernel_enabled,
 )
+from liger_kernel.transformers import LigerCrossEntropyLoss
 from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
 from halo.models.gradient_checkpointing import patch_layer_forward
-from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM
+from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM, HeadTransform
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
 from halo.runtime.ranks import is_global_main_process
 
@@ -36,12 +38,83 @@ logger = logging.getLogger(__name__)
 _IDENTITY_HEAD = IDENTITY_HEAD_TRANSFORM
 
 
+
+_COMPACT_DENSE_CE_CACHE: dict[float | None, LigerCrossEntropyLoss] = {}
+
+
+def _head_dense_max_bytes() -> int:
+    return int(os.environ.get("HALO_HEAD_DENSE_MAX_BYTES", str(1_500_000_000)))
+
+
+def _get_liger_ce_sum(softcap: float | None) -> LigerCrossEntropyLoss:
+    ce = _COMPACT_DENSE_CE_CACHE.get(softcap)
+    if ce is None:
+        if softcap is not None:
+            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum", softcap=softcap)
+        else:
+            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum")
+        _COMPACT_DENSE_CE_CACHE[softcap] = ce
+    return ce
+
+
+def _compact_adaptive_head_ce_sum(
+    head: torch.nn.Linear,
+    transform: HeadTransform,
+    flat_hidden: torch.Tensor,
+    flat_targets: torch.Tensor,
+    *,
+    frozen_head: bool,
+    return_token_accuracy: bool,
+) -> tuple[torch.Tensor, torch.Tensor | None, int]:
+    """Compact ignored (-100) rows before lm_head, then dispatch to dense cuBLAS + LigerCE
+    when the compacted logits plane fits within ``HALO_HEAD_DENSE_MAX_BYTES`` (default 1.5 GB)
+    or to chunked ``fused_head_ce_sum`` on the compacted rows for long sequences."""
+    keep_idx = (flat_targets != LABEL_IGNORE_INDEX).nonzero(as_tuple=False).squeeze(-1)
+    valid_count = int(keep_idx.numel())
+    if valid_count == 0:
+        if flat_hidden.shape[0] > 0:
+            zero = (flat_hidden[:1] @ head.weight[:1].T).sum().float() * 0.0
+        else:
+            zero = (flat_hidden.sum() + head.weight[:1].sum()).float() * 0.0
+        if head.bias is not None:
+            zero = zero + head.bias[:1].sum().float() * 0.0
+        tok_acc = torch.zeros((), device=zero.device, dtype=torch.float32) if return_token_accuracy else None
+        return zero, tok_acc, 0
+
+    kept_hidden = flat_hidden.index_select(0, keep_idx)
+    kept_targets = flat_targets.index_select(0, keep_idx)
+    est_bytes = valid_count * head.out_features * kept_hidden.element_size()
+
+    if est_bytes <= _head_dense_max_bytes():
+        w, b = transform.kept_rows(head.weight, head.bias)
+        if frozen_head:
+            w = w.detach()
+            b = None if b is None else b.detach()
+        logits = F.linear(transform.scale_hidden(kept_hidden), w, b)
+        if transform.logit_scale is not None:
+            logits = logits * transform.logit_scale
+        tok_acc = None
+        if return_token_accuracy:
+            # softcap(x) = c * tanh(x / c) is strictly monotonic, so argmax before softcap is exact.
+            tok_acc = (logits.detach().argmax(dim=-1) == kept_targets).sum().float() / valid_count
+        loss_sum = _get_liger_ce_sum(transform.softcap)(logits, kept_targets).float()
+        return loss_sum, tok_acc, valid_count
+
+    loss_sum, predicted = fused_head_ce_sum(
+        head,
+        transform,
+        kept_hidden,
+        kept_targets,
+        frozen_head=frozen_head,
+    )
+    tok_acc = None
+    if return_token_accuracy:
+        tok_acc = (predicted == kept_targets).sum().float() / valid_count
+    return loss_sum, tok_acc, valid_count
+
+
 def mistral3_fused_head_enabled() -> bool:
     return os.environ.get("HALO_MISTRAL3_FUSED_HEAD_LOSS", "1").strip().lower() not in ("0", "false", "no", "off")
-
-
-def _mistral3_flce_min_tokens() -> int:
-    return int(os.environ.get("HALO_MISTRAL3_FLCE_MIN_TOKENS", "8192"))
 
 
 def _can_use_fused_mistral3_head(model, labels, shift_labels, logits_to_keep) -> bool:
@@ -49,15 +122,12 @@ def _can_use_fused_mistral3_head(model, labels, shift_labels, logits_to_keep) ->
         return False
     if labels is None and shift_labels is None:
         return False
-    ref_labels = shift_labels if shift_labels is not None else labels
-    if isinstance(ref_labels, torch.Tensor) and ref_labels.numel() < _mistral3_flce_min_tokens():
-        return False
     if not (isinstance(logits_to_keep, int) and logits_to_keep == 0):
         return False
     head = getattr(model, "lm_head", None)
-    if not isinstance(head, torch.nn.Linear) or not head.weight.is_cuda:
+    if type(head) is not torch.nn.Linear or not head.weight.is_cuda:
         return False
-    return not any(getattr(m, "base_layer", None) is head for m in model.modules())
+    return not hasattr(model, "peft_config")
 
 
 def _patch_mistral3_fused_head() -> None:
@@ -128,12 +198,13 @@ def _patch_mistral3_fused_head() -> None:
         frozen_head = not self.lm_head.weight.requires_grad and (
             self.lm_head.bias is None or not self.lm_head.bias.requires_grad
         )
-        loss_sum, predicted_tokens = fused_head_ce_sum(
+        loss_sum, tok_acc, valid_count = _compact_adaptive_head_ce_sum(
             self.lm_head,
             _IDENTITY_HEAD,
             flat_hidden,
             flat_targets,
             frozen_head=frozen_head,
+            return_token_accuracy=bool(return_token_accuracy),
         )
         if num_items_in_batch is not None:
             denom = (
@@ -143,8 +214,7 @@ def _patch_mistral3_fused_head() -> None:
             )
             loss = loss_sum / denom
         else:
-            valid = (flat_targets != LABEL_IGNORE_INDEX).sum().clamp(min=1)
-            loss = loss_sum / valid
+            loss = loss_sum / max(valid_count, 1)
 
         out = mistral3_modeling.Mistral3CausalLMOutputWithPast(
             loss=loss,
@@ -155,9 +225,7 @@ def _patch_mistral3_fused_head() -> None:
             image_outputs=outputs.image_outputs,
         )
         if return_token_accuracy:
-            valid_mask = flat_targets != LABEL_IGNORE_INDEX
-            valid_count = valid_mask.sum().clamp(min=1)
-            out.token_accuracy = ((predicted_tokens == flat_targets) & valid_mask).sum().float() / valid_count
+            out.token_accuracy = tok_acc
         return out
 
     forward._halo_mistral3_fused_head = True
