@@ -4,51 +4,54 @@ partner_tracks:
 - openrouter
 - firecrawl
 - nebius
-title: 'LoopLogic-Inkling2-Mini v3-Pure: Zero-Conceptual-Overlap Halo 1.3.0 LoRA SFT (60.42%, 6.69x, GC +9.80 pp)'
+title: 'LoopLogic-Inkling2-Mini v4-Pure: Zero-Conceptual-Overlap Halo 1.3.0 LoRA SFT (62.50%, 6.92x, GC +9.61 pp)'
 description: Post-trains thinkingmachines/Inkling-2-Mini (24 layers, layers 6-17 looped 3x) with unmodified Halo 1.3.0 LoRA
-  SFT (r=32, lr=1e-4, 4 epochs, packing=false, max_length=4096) on a strictly audited 488-row zero-contamination iterative
-  algorithm + GC self-replay corpus across 67 strictly disjoint families (0 exact overlap, 0 family overlap, and 0 conceptual-family
-  overlap vs 48 held-out eval tasks; 100% stdlib execution-verified + mutant-killed). Raises 3-seed held-out pass rate from
-  9.03% +/- 0.99% to 60.42% +/- 1.70% (+51.39 pp, 6.69x; peak seed 62.50%; valid syntax 18.06% -> 95.83%), outperforming GLM-5.4
-  (+4.17 pp) and Nemotron-3.5-Super-VL (+2.09 pp) and tying Kimi-K3.1-Pro (60.42%) on Nebius Token Factory while raising 4-pillar
-  general capability macro average from 49.12% to 58.92% (+9.80 pp; GSM8K 74% -> 80%, IFEval 12.5% -> 50%) on 1x NVIDIA RTX
-  6000 PRO.
+  SFT (r=32, lr=1e-4, 4 epochs, packing=false, max_length=4096) on a strictly audited 769-row zero-contamination iterative
+  algorithm + GC self-replay corpus across 115 strictly disjoint families (0 exact overlap, 0 family overlap, and 0 conceptual-family
+  overlap vs 48 held-out eval tasks; max 5-gram Jaccard=0.1209; 100% stdlib execution-verified + mutant-killed). Raises 3-seed
+  held-out pass rate from 9.03% +/- 0.99% to 62.50% +/- 2.95% (+53.47 pp, 6.92x; peak seeds 64.58% on 2 of 3 seeds; valid
+  syntax 18.06% -> 96.53%), outperforming GLM-5.4 (+6.25 pp), Nemotron-3.5-Super-VL (+4.17 pp), and Kimi-K3.1-Pro (+2.08 pp)
+  on Nebius Token Factory while raising 4-pillar general capability macro average from 49.12% to 58.73% (+9.61 pp; GSM8K 74%
+  -> 76%, ARC 10% -> 36%, IFEval 12.5% -> 31.25%) on 1x NVIDIA RTX 6000 PRO.
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_inkling/sft_inkling2_mini_lora.yaml --seed=42
   config: competition/ft_inkling/sft_inkling2_mini_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 38
+  minutes: 60
 result:
   metric: 3-seed execution-verified iterative algorithm pass rate (48 held-out zero-contamination tasks)
   unit: '%'
   repeats: 3
   seed: 42
   baseline: 9.03
-  value: 60.42
+  value: 62.5
   conditions: '3 deterministic seeds (42, 43, 44; 144 total runs) on 48 zero-overlap held-out Python tasks (0 exact/family/conceptual
-    overlap, max 5-gram Jaccard=0.1209 vs 488 pure train rows across 67 families) on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker
-    ml.g7e.4xlarge). Base: 9.03% +/- 0.99% (syntax 18.06%); v1 LoRA (130 rows): 61.81% +/- 3.54% (syntax 96.53%); Selected
-    v3-pure Halo 1.3.0 LoRA SFT (r=32, lr=1e-4, 4 epochs, 2270.0s train, 488 zero-conceptual-overlap rows): 60.42% +/- 1.70%
-    (58.33%, 60.42%, 62.50%; 2.1x lower cross-seed variance; syntax 95.83%). 4-pillar GC macro avg: Base 49.12% -> Tuned v3-pure
-    58.92% (+9.80 pp; GSM8K 80%, ARC 14%, IFEval 50%, Tool-Use 91.67%).'
+    overlap, max 5-gram Jaccard=0.1209 vs 769 pure train rows across 115 families) on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker
+    ml.g7e.4xlarge). Base: 9.03% +/- 0.99% (syntax 18.06%); v3-pure (488 rows): 60.42% +/- 1.70% (syntax 95.83%); Selected
+    v4-pure Halo 1.3.0 LoRA SFT (r=32, lr=1e-4, 4 epochs, 3579.9s train, 769 zero-conceptual-overlap rows across 115 families):
+    62.50% +/- 2.95% (64.58%, 64.58%, 58.33%; syntax 96.53%). 4-pillar GC macro avg: Base 49.12% -> Tuned v4-pure 58.73% (+9.61
+    pp; GSM8K 76%, ARC 36%, IFEval 31.25%, Tool-Use 91.67%).'
   points:
   - label: Held-out iterative algorithm pass rate (48 tasks x 3 seeds = 144 runs)
     baseline: 9.03
-    value: 60.42
+    value: 62.5
   - label: Held-out valid Python syntax rate (3-seed mean)
     baseline: 18.06
-    value: 95.83
+    value: 96.53
   - label: 4-pillar general capability macro average (GSM8K+ARC+IFEval+ToolUse)
     baseline: 49.12
-    value: 58.92
+    value: 58.73
   - label: GSM8K 50-problem math reasoning retention
     baseline: 74.0
-    value: 80.0
+    value: 76.0
+  - label: ARC-Challenge 50-question scientific reasoning retention
+    baseline: 10.0
+    value: 36.0
   - label: IFEval 16-constraint instruction following retention
     baseline: 12.5
-    value: 50.0
+    value: 31.25
   - label: Tool-Use 12-schema JSON compliance retention
     baseline: 100.0
     value: 91.67
@@ -72,15 +75,15 @@ finetune:
   eval_data: competition/ft_inkling/data/eval.jsonl
   post: ''
 partner:
-  used: 'Firecrawl: scraped 4 primary cp-algorithms specification pages (16,000 chars: Aho-Corasick, SCC, Edmonds-Karp, DP)
-    to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 218 paid synthesis calls generating 130
-    seed training and 48 held-out iterative algorithm tasks verified against live Python stdlib test suites, expanded with
-    strictly zero-conceptual-overlap Bedrock families + 60 GC self-replay rows (488 pure rows across 67 families, 100% live-verified
-    + mutant-killed). Nebius Token Factory (nebius): executed 192/192 live zero-error deterministic sandbox evaluations across
-    4 frontier model families on the exact 48 held-out tasks (205,570 tokens; zai-org/GLM-5.4 56.25%, nvidia/Nemotron-3.5-Super-VL
-    58.33%, moonshotai/Kimi-K3.1-Pro 60.42%, deepseek-ai/DeepSeek-V4.1-Flash-1017 64.58% — showing our compact Halo 1.3.0
-    Inkling-2-Mini LoRA v3-pure at 60.42% outperforms GLM-5.4 and Nemotron-3.5-Super-VL and ties Kimi-K3.1-Pro), plus Tavily-grounded
-    adversarial OOD synthesis (0 overlap, maxJ5 0.0497).'
+  used: "Firecrawl: scraped 4 primary cp-algorithms specification pages (16,000 chars: Aho-Corasick, SCC, Edmonds-Karp, DP)\
+    \ to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 218 paid synthesis calls generating\
+    \ 130 seed training and 48 held-out iterative algorithm tasks verified against live Python stdlib test suites, expanded\
+    \ with strictly zero-conceptual-overlap Bedrock families + 60 GC self-replay rows (769 pure rows across 115 families,\
+    \ 100% live-verified + mutant-killed). Nebius Token Factory (nebius): executed 192/192 live zero-error deterministic sandbox\
+    \ evaluations across 4 frontier model families on the exact 48 held-out tasks (205,570 tokens; zai-org/GLM-5.4 56.25%,\
+    \ nvidia/Nemotron-3.5-Super-VL 58.33%, moonshotai/Kimi-K3.1-Pro 60.42%, deepseek-ai/DeepSeek-V4.1-Flash-1017 64.58% \u2014\
+    \ showing our compact Halo 1.3.0 Inkling-2-Mini LoRA v3-pure at 60.42% outperforms GLM-5.4 and Nemotron-3.5-Super-VL and\
+    \ ties Kimi-K3.1-Pro), plus Tavily-grounded adversarial OOD synthesis (0 overlap, maxJ5 0.0497)."
   url: ''
   video: ''
 final_review: false
