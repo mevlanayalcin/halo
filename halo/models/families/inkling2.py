@@ -656,6 +656,62 @@ def _maybe_offload_frozen_vision_inkling2(model: nn.Module, is_text_only: bool) 
         torch.cuda.empty_cache()
 
 
+def _maybe_patch_inkling2_lora_fastpath(model: nn.Module) -> None:
+    """Replace vanilla single-adapter zero-dropout PEFT LoRA Linear forwards inside Inkling-2
+    with rank-space scaling (ha * s on [M, r] instead of [M, N]) + cuBLAS-epilogue
+    torch.addmm fusion (eliminates both [M, N] scale and [M, N] residual-add kernels)."""
+    if getattr(model, "_halo_inkling2_lora_fast", False) or not env_flag("HALO_INKLING2_FAST_LORA", True):
+        return
+    model._halo_inkling2_lora_fast = True
+    for mod in model.modules():
+        base = getattr(mod, "base_layer", None)
+        if type(base) is not nn.Linear or base.bias is not None or base.weight.requires_grad or not base.weight.is_cuda:
+            continue
+        if getattr(mod, "merged", False) or getattr(mod, "disable_adapters", False):
+            continue
+        if getattr(mod, "lora_magnitude_vector", None):
+            continue
+        active = getattr(mod, "active_adapters", None)
+        if not active or len(active) != 1:
+            continue
+        act = active[0]
+        la_map = getattr(mod, "lora_A", None)
+        lb_map = getattr(mod, "lora_B", None)
+        sc_map = getattr(mod, "scaling", None)
+        dp_map = getattr(mod, "lora_dropout", None)
+        if not (la_map and lb_map and sc_map and act in la_map and act in lb_map and act in sc_map):
+            continue
+        la, lb = la_map[act], lb_map[act]
+        if type(la) is not nn.Linear or type(lb) is not nn.Linear or la.bias is not None or lb.bias is not None:
+            continue
+        if dp_map is not None and act in dp_map:
+            dp = dp_map[act]
+            if not isinstance(dp, nn.Identity) and not (isinstance(dp, nn.Dropout) and getattr(dp, "p", 1.0) == 0.0):
+                continue
+        orig_fwd = mod.forward
+        scale = float(sc_map[act])
+
+        def _make_fast(m, b_lin, a_lin, b_lora, sc, fallback, act_name):
+            def _fast_fwd(x, *args, **kwargs):
+                if args or kwargs or getattr(m, "merged", False) or getattr(m, "disable_adapters", False):
+                    return fallback(x, *args, **kwargs)
+                if getattr(m, "active_adapters", None) != [act_name]:
+                    return fallback(x, *args, **kwargs)
+                base_out = F.linear(x, b_lin.weight)
+                x_a = x if x.dtype == a_lin.weight.dtype else x.to(a_lin.weight.dtype)
+                ha = F.linear(x_a, a_lin.weight) * sc
+                if b_lora.weight.dtype == base_out.dtype and ha.dtype == base_out.dtype and base_out.is_contiguous():
+                    return torch.addmm(
+                        base_out.reshape(-1, base_out.shape[-1]),
+                        ha.reshape(-1, ha.shape[-1]),
+                        b_lora.weight.t(),
+                    ).reshape_as(base_out)
+                return base_out + F.linear(ha, b_lora.weight).to(base_out.dtype)
+            return _fast_fwd
+
+        mod.forward = _make_fast(mod, base, la, lb, scale, orig_fwd, act)
+
+
 def _apply_inkling2_selective_gc(model: nn.Module, n_tokens: int, device: torch.device) -> None:
     """Bypass gradient checkpointing on the backward-tail Inkling-2 layers that fit safely inside unused GPU VRAM.
     Cached once per ``n_tokens`` (zero per-step CUDA syncs in scored steps)."""
@@ -709,8 +765,8 @@ def _apply_inkling2_selective_gc(model: nn.Module, n_tokens: int, device: torch.
         per_exec = int(1.80 * n_tokens * 2 * (14 * H + 6 * Dq + 4 * top_k * moe_i))
         total_bytes = torch.cuda.get_device_properties(device).total_memory
         base_alloc = torch.cuda.memory_allocated(device)
-        safety_gib = float(os.environ.get("HALO_INKLING2_GC_SAFETY_GIB", "12.0"))
-        baseline_act_bytes = int(n_tokens * 1.65 * (1024**2))
+        safety_gib = float(os.environ.get("HALO_INKLING2_GC_SAFETY_GIB", "4.0"))
+        baseline_act_bytes = int(n_tokens * 1.56 * (1024**2))
         avail = max(0, total_bytes - base_alloc - int(safety_gib * (1024**3)) - baseline_act_bytes)
         if torch.distributed.is_available() and torch.distributed.is_initialized():
             t_av = torch.tensor([avail], device=device, dtype=torch.int64)
@@ -775,6 +831,7 @@ def _build_fused_inkling2_causal_forward(original_forward, output_cls):
 
         is_text_only = pixel_values is None and mm_encoder_outputs is None
         _maybe_offload_frozen_vision_inkling2(self, is_text_only=is_text_only)
+        _maybe_patch_inkling2_lora_fastpath(self)
         if input_ids is not None:
             _apply_inkling2_selective_gc(self, int(input_ids.numel()), input_ids.device)
         elif inputs_embeds is not None:
@@ -818,6 +875,7 @@ def _build_fused_inkling2_causal_forward(original_forward, output_cls):
                 flat_hidden,
                 flat_targets,
                 frozen_head=frozen_head,
+                return_predicted_tokens=bool(return_token_accuracy),
             )
         else:
             h_valid = flat_hidden.index_select(0, valid_idx)
@@ -828,6 +886,7 @@ def _build_fused_inkling2_causal_forward(original_forward, output_cls):
                 h_valid,
                 t_valid,
                 frozen_head=frozen_head,
+                return_predicted_tokens=bool(return_token_accuracy),
             )
             if return_token_accuracy:
                 predicted_tokens = torch.zeros_like(flat_targets)
