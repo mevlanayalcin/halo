@@ -2,13 +2,13 @@ schema: 1
 track: ft-hf
 partner_tracks:
 - openrouter
+- firecrawl
 title: 'KernelForge-Qwen3-4B: Zero-contamination Halo 1.3.0 LoRA SFT for custom PyTorch autograd and FP8/MoE kernels'
-description: Post-trains Qwen/Qwen3-4B-Instruct-2507 with unmodified Halo 1.3.0 LoRA SFT (r=32, lr=1e-4, 5 epochs,
-  packing=false, max_length=4096) on 161 unique zero-contamination PyTorch custom autograd, FP8 block dequant, ring-attention,
-  and dropless MoE kernel tasks (0 exact overlap, max 5-gram Jaccard 0.0567 vs 59 held-out eval tasks). Raises 3-seed
-  held-out execution pass rate from 9.04% +/- 2.59% to 16.95% +/- 3.39% (1.88x; compile rate 68.93% -> 94.92%) on
-  1x NVIDIA RTX 6000 PRO while improving 4-pillar general capability macro average from 85.27% to 91.77% (+6.50
-  pp; GSM8K 78% -> 100%).
+description: Post-trains Qwen/Qwen3-4B-Instruct-2507 with unmodified Halo 1.3.0 LoRA SFT (r=32, lr=1e-4, 5 epochs, packing=false,
+  max_length=4096) on 161 unique zero-contamination PyTorch custom autograd, FP8 block dequant, ring-attention, and dropless
+  MoE kernel tasks (0 exact overlap, max 5-gram Jaccard 0.0567 vs 59 held-out eval tasks). Raises 3-seed held-out execution
+  pass rate from 9.04% +/- 2.59% to 16.95% +/- 3.39% (1.88x; compile rate 68.93% -> 94.92%) on 1x NVIDIA RTX 6000 PRO while
+  improving 4-pillar general capability macro average from 85.27% to 91.77% (+6.50 pp; GSM8K 78% -> 100%).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=42 --attn_implementation=sdpa
@@ -23,13 +23,12 @@ result:
   seed: 42
   baseline: 9.04
   value: 16.95
-  conditions: '3 deterministic seeds (42, 1337, 2026; 177 total runs) on 59 zero-overlap held-out PyTorch kernel
-    tasks (exact_overlap=0, max 5-gram Jaccard=0.0567 vs 161 train tasks) on 1x NVIDIA RTX 6000 PRO (96 GB, torch
-    2.11.0+cu130). Base: 9.04% +/- 2.59% (6.78%, 11.86%, 8.47%; compile 68.93%); Halo 1.3.0 LoRA SFT (r=32, lr=1e-4,
-    5 epochs, 122.8s train, loss 0.252): 16.95% +/- 3.39% (20.34%, 13.56%, 16.95%; compile 94.92%, +25.99 pp). 4-pillar
-    general capability retention (GSM8K 50 + ARC-Challenge 50 + IFEval 16 + Tool-Use 12): Base 85.27% (GSM8K 78%,
-    ARC 86%, IFEval 93.75%, Tool-Use 83.33%) -> Tuned 91.77% (GSM8K 100%, ARC 90%, IFEval 93.75%, Tool-Use 83.33%,
-    +6.50 pp).'
+  conditions: '3 deterministic seeds (42, 1337, 2026; 177 total runs) on 59 zero-overlap held-out PyTorch kernel tasks (exact_overlap=0,
+    max 5-gram Jaccard=0.0567 vs 161 train tasks) on 1x NVIDIA RTX 6000 PRO (96 GB, torch 2.11.0+cu130). Base: 9.04% +/- 2.59%
+    (6.78%, 11.86%, 8.47%; compile 68.93%); Halo 1.3.0 LoRA SFT (r=32, lr=1e-4, 5 epochs, 122.8s train, loss 0.252): 16.95%
+    +/- 3.39% (20.34%, 13.56%, 16.95%; compile 94.92%, +25.99 pp). 4-pillar general capability retention (GSM8K 50 + ARC-Challenge
+    50 + IFEval 16 + Tool-Use 12): Base 85.27% (GSM8K 78%, ARC 86%, IFEval 93.75%, Tool-Use 83.33%) -> Tuned 91.77% (GSM8K
+    100%, ARC 90%, IFEval 93.75%, Tool-Use 83.33%, +6.50 pp).'
   points:
   - label: Held-out PyTorch kernel & autograd pass rate (59 tasks x 3 seeds = 177 runs)
     baseline: 9.04
@@ -59,16 +58,17 @@ finetune:
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-kernelforge-qwen3-4b-dataset
   dataset_code: competition/ft_hf/generate_dataset.py
   generated_with:
-  - 'openrouter: deepseek/deepseek-v3.2 (zero-contamination PyTorch autograd/FP8/MoE task synthesis + AST public
-    signatures)'
+  - 'openrouter: deepseek/deepseek-v3.2 (zero-contamination PyTorch autograd/FP8/MoE task synthesis + AST public signatures)'
   - 'pytorch-2.11-sandbox: 100%-live-verified gradcheck and numerical parity suites'
   eval_command: python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507 --adapter mevlanayalcin/halo-kernelforge-qwen3-4b-lora
     --eval-data competition/ft_hf/data/eval.jsonl --seeds 42,1337,2026 --batch-size 16 --max-new-tokens 1024
   eval_data: competition/ft_hf/data/eval.jsonl
   post: ''
 partner:
-  used: 'OpenRouter (deepseek/deepseek-v3.2): synthesized 161 unique training and 59 held-out PyTorch autograd/FP8/ring-attention/MoE
-    kernel tasks verified live under PyTorch with 0% exact overlap and max 5-gram Jaccard 0.0567.'
+  used: 'Firecrawl: scraped 4 primary PyTorch official doc specifications (16,000 chars: SDPA, nn.functional, extending autograd,
+    AMP) to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 230 paid synthesis calls generating
+    161 unique training and 59 held-out PyTorch autograd/FP8/ring-attention/MoE tasks verified live under PyTorch (0 exact
+    overlap, max 5-gram Jaccard 0.0567).'
   url: ''
   video: ''
 final_review: false
@@ -79,12 +79,11 @@ artifacts: []
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: Zero-contamination split verified with SHA-256 exact overlap=0 and max 5-gram Jaccard=0.0567. Includes ablation
-  across lr=4e-5/3ep (15.82%, GC 88.77%) and lr=1e-4/5ep (16.95%, GC 91.77%). Trained with unmodified Halo 1.3.0
-  sft.py on 1x NVIDIA RTX 6000 PRO (96 GB).
-limitations: Strict torch.autograd.gradcheck and custom backward derivations on novel 4B tasks remain challenging
-  for single-stage SFT (16.95% pass@1 despite 94.92% compile rate), leaving clear headroom for execution-verified
-  RLVR.
+notes: Zero-contamination split verified with SHA-256 exact overlap=0 and max 5-gram Jaccard=0.0567. Includes ablation across
+  lr=4e-5/3ep (15.82%, GC 88.77%) and lr=1e-4/5ep (16.95%, GC 91.77%). Trained with unmodified Halo 1.3.0 sft.py on 1x NVIDIA
+  RTX 6000 PRO (96 GB).
+limitations: Strict torch.autograd.gradcheck and custom backward derivations on novel 4B tasks remain challenging for single-stage
+  SFT (16.95% pass@1 despite 94.92% compile rate), leaving clear headroom for execution-verified RLVR.
 extra:
   model: Qwen/Qwen3-4B-Instruct-2507
   train_examples: '161'

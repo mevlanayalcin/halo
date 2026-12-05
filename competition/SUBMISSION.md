@@ -38,6 +38,7 @@ Post-training `Qwen/Qwen3-4B-Instruct-2507` with unmodified Halo 1.3.0 LoRA SFT 
 
 ## Platforms used
 
+- **Firecrawl** (`firecrawl`): scraped 4 official PyTorch primary documentation pages (`16,000` chars across SDPA, `nn.functional`, extending autograd, and AMP) to ground zero-contamination problem specifications.
 - **OpenRouter** (`openrouter`, `deepseek/deepseek-v3.2`): generated the zero-contamination PyTorch kernel training (`161`) and held-out (`59`) task suites prior to live PyTorch sandbox filtering.
 - **NVIDIA RTX 6000 PRO (96 GB)**: executed Halo 1.3.0 LoRA SFT (`122.8s`), 3-seed Base vs Tuned held-out execution evaluation (`177` live runs per model), and the 4-pillar general capability retention audit.
 
