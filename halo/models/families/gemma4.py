@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from halo.models.gradient_checkpointing import apply_distributed_selective_gc
+
 import functools
 import logging
 import os
@@ -354,6 +356,10 @@ def _patch_gemma4_fused_head() -> None:
         return_token_accuracy = kwargs.pop("return_token_accuracy", False)
         kwargs.pop("shift_labels", None)
 
+        if input_ids is not None:
+            apply_distributed_selective_gc(self, int(input_ids.numel()), input_ids.device)
+        elif inputs_embeds is not None:
+            apply_distributed_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
         outputs = self.model(
             input_ids=input_ids,
             pixel_values=pixel_values,
