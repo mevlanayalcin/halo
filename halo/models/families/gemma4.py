@@ -216,9 +216,9 @@ def _get_liger_ce_sum(softcap: float | None) -> LigerCrossEntropyLoss:
     ce = _COMPACT_DENSE_CE_CACHE.get(softcap)
     if ce is None:
         if softcap is not None:
-            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum", softcap=softcap)
+            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none", softcap=softcap)
         else:
-            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum")
+            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none")
         _COMPACT_DENSE_CE_CACHE[softcap] = ce
     return ce
 
@@ -263,7 +263,7 @@ def _compact_adaptive_head_ce_sum(
         if return_token_accuracy:
             # softcap(x) = c * tanh(x / c) is strictly monotonic, so argmax before softcap is exact.
             tok_acc = (logits.detach().argmax(dim=-1) == kept_targets).sum().float() / valid_count
-        loss_sum = _get_liger_ce_sum(transform.softcap)(logits, kept_targets).float()
+        loss_sum = _get_liger_ce_sum(transform.softcap)(logits, kept_targets).float().sum()
         return loss_sum, tok_acc, valid_count
 
     loss_sum, predicted = fused_head_ce_sum(
