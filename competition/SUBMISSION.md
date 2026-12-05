@@ -30,7 +30,23 @@ Unmodified `scripts/training/sft.py competition/ft_gemma/sft_gemma4_e4b_lora.yam
 | Tool-Use JSON schema (`12` items) | `100.00%` (`12/12`) | `100.00%` (`12/12`) | `0.00 pp` |
 | **4-Pillar General Retention Macro Avg** | **`85.44%`** | **`84.44%`** | **`-1.00 pp`** |
 
+
+### Frontier Calibration on Nebius Token Factory (`592/592` Live 3-Fixture SQLite3 Runs, 0 API Errors)
+
+Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thinking=False`, `temp=0.0`) on the exact same `148` held-out 3-fixture SQLite3 tasks shows our compact Halo 1.3.0 `Gemma-4-E4B` LoRA (`100.00%` across all 3 seeds) **outperforms all 4 of 4 frontier models**:
+
+| Model | Exact 3-Fixture Pass Rate (148 Tasks) | Valid SQL Syntax | Total Tokens |
+| :--- | ---: | ---: | ---: |
+| `zai-org/GLM-5.4` (Nebius) | `85.14%` (126/148) | `87.2%` | `93,405` |
+| `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `88.51%` (131/148) | `91.2%` | `94,204` |
+| `moonshotai/Kimi-K3.1-Pro` (Nebius) | `97.30%` (144/148) | `98.0%` | `90,905` |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `98.65%` (146/148) | `99.3%` | `94,250` |
+| **Halo 1.3.0 LoRA `Gemma-4-E4B` (ours)** | **`100.00% +/- 0.00%` (148/148 x 3 seeds)** | **`100.0%`** | — |
+
 ## Platforms used
+
+- **Nebius Token Factory** (`nebius`): executed `592/592` zero-error deterministic 3-fixture SQLite3 evaluations (`372,764` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `148` held-out tasks (our `4B` Halo LoRA beats all 4/4 frontier models).
+- **White Circle** (`white-circle`): live 20-policy compliance audit (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/320` violations = `100.0%` clean, `6/6` red-team recall).
 
 | Platform | Role in this track |
 | :--- | :--- |

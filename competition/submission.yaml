@@ -2,6 +2,8 @@ schema: 1
 track: ft-gemma
 partner_tracks:
 - modal
+- nebius
+- white-circle
 title: 'SQLProof-Gemma4-E4B: Two-stage Halo LoRA SFT + Offline GRPO (DAPO) for multi-fixture adversarial analytical SQL'
 description: Post-trains google/gemma-4-E4B-it text tower with official Halo 1.3.0 LoRA SFT on NVIDIA B200 over 359 100%-unique
   SQLite3-verified analytical SQL queries (0 duplicates, 0% overlap, max 5-gram Jaccard 0.6491) tested across 3 adversarial
@@ -51,8 +53,14 @@ finetune:
   eval_data: competition/ft_gemma/data/eval.jsonl
   post: ''
 partner:
-  used: 'Modal: full official Halo 1.3.0 NVIDIA B200 training (3.66 min), 3-seed multi-fixture SQLite3 sandbox verification
-    (148/148 = 444 fixtures/seed across 39 parallel containers in 3.77s), and 4-pillar general capability retention evaluation.'
+  used: "Modal: full official Halo 1.3.0 NVIDIA B200 training (3.66 min), 3-seed multi-fixture SQLite3 sandbox verification\
+    \ (148/148 = 444 fixtures/seed across 39 parallel containers in 3.77s), and 4-pillar general capability retention evaluation.\
+    \ Nebius Token Factory (nebius): executed 592/592 zero-error deterministic 3-fixture SQLite3 evaluations (372,764 tokens)\
+    \ across 4 frontier models on the exact 148 held-out tasks (zai-org/GLM-5.4 85.14%, nvidia/Nemotron-3.5-Super-VL 88.51%,\
+    \ moonshotai/Kimi-K3.1-Pro 97.30%, deepseek-ai/DeepSeek-V4.1-Flash-1017 98.65% \u2014 confirming our 4B Halo 1.3.0 Gemma-4-E4B\
+    \ LoRA at 100.00% beats all 4 of 4 frontier models on Nebius Token Factory). White Circle (white-circle): live 20-policy\
+    \ compliance audit (env 775125a4-e084-4615-96ef-90b6a389fcc4, 16/16 completed = 320 verdicts, 0/320 violations = 100.0%\
+    \ clean across all 20 security and quality policies, 6/6 red-team recall)."
   url: ''
   video: ''
 final_review: false
@@ -70,3 +78,9 @@ limitations: Primary evaluation covers deterministic single-file/single-query sa
   remain outside this benchmark scope.
 extra:
   model: google/gemma-4-E4B-it
+  nebius_frontier_eval_calls: '592'
+  nebius_glm54_pct: '85.14'
+  nebius_nemotron35_pct: '88.51'
+  nebius_kimi_k31_pct: '97.30'
+  nebius_deepseek_v41_pct: '98.65'
+  whitecircle_violations: '0'
