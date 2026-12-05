@@ -1,3 +1,4 @@
+from halo.models.gradient_checkpointing import apply_distributed_selective_gc
 """Toolkit patches for upstream Nemotron-H and its Radio vision tower: the Mamba scan rewritten per group and per
 document, and the two values no serving engine reads the way upstream's trainer does. Idempotent; a moved upstream
 signature fails loud. The composite's head accessors, which change no forward, are set at import."""
@@ -471,6 +472,10 @@ def _patch_nemotron_fused_head() -> None:
         return_token_accuracy = kwargs.pop("return_token_accuracy", False)
         kwargs.pop("shift_labels", None)
 
+        if input_ids is not None:
+            apply_distributed_selective_gc(self, int(input_ids.numel()), input_ids.device)
+        elif inputs_embeds is not None:
+            apply_distributed_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
         outputs = self.model(
             input_ids=input_ids,
             attention_mask=attention_mask,
