@@ -4,6 +4,7 @@ signature fails loud. The composite's head accessors, which change no forward, a
 
 import functools
 import logging
+import os
 from types import ModuleType
 from typing import NamedTuple
 
@@ -23,6 +24,10 @@ from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.row_documents import row_documents
 from halo.models.upstream.conversion_overrides import NEMOTRON_H_COMPOSITE_CLASS
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
+from liger_kernel.transformers import LigerCrossEntropyLoss
+from halo.kernels.logprobs import LABEL_IGNORE_INDEX
+from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
+from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM, HeadTransform
 from halo.runtime.ranks import is_global_main_process
 
 logger = logging.getLogger(__name__)
@@ -332,6 +337,202 @@ def set_composite_head_accessors(module: ModuleType) -> None:
 set_composite_head_accessors(omni_modeling)
 
 
+
+_IDENTITY_HEAD = IDENTITY_HEAD_TRANSFORM
+
+_COMPACT_DENSE_CE_CACHE: dict[float | None, LigerCrossEntropyLoss] = {}
+
+
+def _head_dense_max_bytes() -> int:
+    return int(os.environ.get("HALO_HEAD_DENSE_MAX_BYTES", str(1_500_000_000)))
+
+
+def _get_liger_ce_sum(softcap: float | None) -> LigerCrossEntropyLoss:
+    ce = _COMPACT_DENSE_CE_CACHE.get(softcap)
+    if ce is None:
+        if softcap is not None:
+            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum", softcap=softcap)
+        else:
+            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum")
+        _COMPACT_DENSE_CE_CACHE[softcap] = ce
+    return ce
+
+
+def _compact_adaptive_head_ce_sum(
+    head: torch.nn.Linear,
+    transform: HeadTransform,
+    flat_hidden: torch.Tensor,
+    flat_targets: torch.Tensor,
+    *,
+    frozen_head: bool,
+    return_token_accuracy: bool,
+) -> tuple[torch.Tensor, torch.Tensor | None, int]:
+    """Compact ignored (-100) rows before lm_head, then dispatch to dense cuBLAS + LigerCE
+    when the compacted logits plane fits within ``HALO_HEAD_DENSE_MAX_BYTES`` (default 1.5 GB)
+    or to chunked ``fused_head_ce_sum`` on the compacted rows for long sequences."""
+    keep_idx = (flat_targets != LABEL_IGNORE_INDEX).nonzero(as_tuple=False).squeeze(-1)
+    valid_count = int(keep_idx.numel())
+    if valid_count == 0:
+        if flat_hidden.shape[0] > 0:
+            zero = (flat_hidden[:1] @ head.weight[:1].T).sum().float() * 0.0
+        else:
+            zero = (flat_hidden.sum() + head.weight[:1].sum()).float() * 0.0
+        if head.bias is not None:
+            zero = zero + head.bias[:1].sum().float() * 0.0
+        tok_acc = torch.zeros((), device=zero.device, dtype=torch.float32) if return_token_accuracy else None
+        return zero, tok_acc, 0
+
+    kept_hidden = flat_hidden.index_select(0, keep_idx)
+    kept_targets = flat_targets.index_select(0, keep_idx)
+    est_bytes = valid_count * head.out_features * kept_hidden.element_size()
+
+    if est_bytes <= _head_dense_max_bytes():
+        w, b = transform.kept_rows(head.weight, head.bias)
+        if frozen_head:
+            w = w.detach()
+            b = None if b is None else b.detach()
+        logits = F.linear(transform.scale_hidden(kept_hidden), w, b)
+        if transform.logit_scale is not None:
+            logits = logits * transform.logit_scale
+        tok_acc = None
+        if return_token_accuracy:
+            # softcap(x) = c * tanh(x / c) is strictly monotonic, so argmax before softcap is exact.
+            tok_acc = (logits.detach().argmax(dim=-1) == kept_targets).sum().float() / valid_count
+        loss_sum = _get_liger_ce_sum(transform.softcap)(logits, kept_targets).float()
+        return loss_sum, tok_acc, valid_count
+
+    loss_sum, predicted = fused_head_ce_sum(
+        head,
+        transform,
+        kept_hidden,
+        kept_targets,
+        frozen_head=frozen_head,
+    )
+    tok_acc = None
+    if return_token_accuracy:
+        tok_acc = (predicted == kept_targets).sum().float() / valid_count
+    return loss_sum, tok_acc, valid_count
+
+
+def nemotron_fused_head_enabled() -> bool:
+    return os.environ.get("HALO_NEMOTRON_FUSED_HEAD_LOSS", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _can_use_fused_nemotron_head(model, labels, shift_labels, logits_to_keep) -> bool:
+    if not nemotron_fused_head_enabled():
+        return False
+    if labels is None and shift_labels is None:
+        return False
+    if not (isinstance(logits_to_keep, int) and logits_to_keep == 0):
+        return False
+    head = getattr(model, "lm_head", None)
+    if type(head) is not torch.nn.Linear or not head.weight.is_cuda:
+        return False
+    return not hasattr(model, "peft_config")
+
+
+def _patch_nemotron_fused_head() -> None:
+    cls = getattr(nemotron_modeling, "NemotronHForCausalLM", None)
+    if cls is None:
+        return
+    original_forward = cls.forward
+    if getattr(original_forward, "_halo_nemotron_fused_head", False):
+        return
+
+    @functools.wraps(original_forward)
+    def forward(
+        self,
+        input_ids=None,
+        attention_mask=None,
+        position_ids=None,
+        past_key_values=None,
+        inputs_embeds=None,
+        labels=None,
+        use_cache=None,
+        cache_position=None,
+        logits_to_keep=0,
+        **kwargs,
+    ):
+        shift_labels = kwargs.get("shift_labels")
+        if not _can_use_fused_nemotron_head(self, labels, shift_labels, logits_to_keep):
+            return original_forward(
+                self,
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                past_key_values=past_key_values,
+                inputs_embeds=inputs_embeds,
+                labels=labels,
+                use_cache=use_cache,
+                cache_position=cache_position,
+                logits_to_keep=logits_to_keep,
+                **kwargs,
+            )
+
+        num_items_in_batch = kwargs.pop("num_items_in_batch", None)
+        return_token_accuracy = kwargs.pop("return_token_accuracy", False)
+        kwargs.pop("shift_labels", None)
+
+        backbone_kwargs = dict(kwargs)
+        if past_key_values is not None:
+            backbone_kwargs["past_key_values"] = past_key_values
+        if cache_position is not None:
+            backbone_kwargs["cache_position"] = cache_position
+
+        outputs = self.backbone(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            inputs_embeds=inputs_embeds,
+            use_cache=use_cache,
+            **backbone_kwargs,
+        )
+
+        hidden_states = outputs[0]
+        if shift_labels is None:
+            flat_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
+            flat_targets = labels[:, 1:].reshape(-1)
+        else:
+            flat_hidden = hidden_states.reshape(-1, hidden_states.shape[-1])
+            flat_targets = shift_labels.reshape(-1)
+
+        frozen_head = not self.lm_head.weight.requires_grad and (
+            self.lm_head.bias is None or not self.lm_head.bias.requires_grad
+        )
+        loss_sum, tok_acc, valid_count = _compact_adaptive_head_ce_sum(
+            self.lm_head,
+            _IDENTITY_HEAD,
+            flat_hidden,
+            flat_targets,
+            frozen_head=frozen_head,
+            return_token_accuracy=bool(return_token_accuracy),
+        )
+        if num_items_in_batch is not None:
+            denom = (
+                num_items_in_batch.to(loss_sum.device)
+                if isinstance(num_items_in_batch, torch.Tensor)
+                else num_items_in_batch
+            )
+            loss = loss_sum / denom
+        else:
+            loss = loss_sum / max(valid_count, 1)
+
+        from transformers.modeling_outputs import CausalLMOutputWithPast
+        out = CausalLMOutputWithPast(
+            loss=loss,
+            logits=None,
+            past_key_values=getattr(outputs, "past_key_values", getattr(outputs, "cache", None)),
+            hidden_states=outputs.hidden_states,
+            attentions=getattr(outputs, "attentions", None),
+        )
+        if return_token_accuracy:
+            out.token_accuracy = tok_acc
+        return out
+
+    forward._halo_nemotron_fused_head = True
+    cls.forward = forward
+
+
 def apply_nemotron_h_patches() -> None:
     if nemotron_modeling.mamba2_chunk_scan is _document_chunk_scan:
         return
@@ -370,6 +571,8 @@ def apply_nemotron_h_patches() -> None:
     nemotron_modeling.mamba2_split_conv1d_scan_combined = _no_fused_scan
     _patch_mamba_mixer()
     _patch_grouped_rms_norm_gated()
+    _patch_nemotron_mlp()
+    _patch_nemotron_fused_head()
     _patch_radio_layer_scale()
     _patch_peft_mamba_target_check(peft_mamba_check)
     if is_global_main_process():
