@@ -719,7 +719,8 @@ def fused_mistral4_res_add_rmsnorm(
     x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor, eps: float
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Computes ``mid = residual + x`` and ``out = weight * (mid_f32 * rsqrt(mean(mid_f32^2) + eps)).to(x.dtype)``."""
-    if mistral4_mla_kernel_enabled() and x.is_cuda and x.shape[-1] <= 16384:
+    res_norm_on = os.environ.get("HALO_MISTRAL4_RES_NORM", "0").strip().lower() not in ("0", "false", "no", "off")
+    if res_norm_on and x.is_cuda and x.shape[-1] <= 16384:
         return _FusedMistral4ResAddRMSNormFn.apply(x, residual, weight, float(eps))
     mid = residual + x
     mf = mid.float()
