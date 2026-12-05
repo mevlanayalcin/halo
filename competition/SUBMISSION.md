@@ -25,26 +25,29 @@ Post-training `Qwen/Qwen3-4B-Instruct-2507` with unmodified Halo 1.3.0 LoRA SFT 
 | Base (`Qwen3-4B-Instruct-2507`) | 6.78% (4/59) | 11.86% (7/59) | 8.47% (5/59) | `9.04% +/- 2.59%` | `68.93%` |
 | v1 LoRA SFT (`161` rows, `16` families, 5ep) | 20.34% (12/59) | 13.56% (8/59) | 16.95% (10/59) | `16.95% +/- 3.39%` | `94.92%` |
 | v1 Stage-2 Halo Offline GRPO DAPO (`86` groups) | — | — | — | `16.38% +/- 0.98%` | `96.05%` |
-| **v2 LoRA SFT (`821` rows, `116` families + GC replay)** | **22.03% (13/59)** | **23.73% (14/59)** | **22.03% (13/59)** | **`22.60% +/- 0.80%`** | **`100.00%`** |
-| **Delta vs Base** | +15.25 pp | +11.87 pp | +13.56 pp | **`+13.56 pp` (`2.50x`)** | **`+31.07 pp`** |
+| v2 LoRA SFT (`821` rows, `116` families + GC replay) | 22.03% (13/59) | 23.73% (14/59) | 22.03% (13/59) | `22.60% +/- 0.80%` | `100.00%` |
+| v4 Arm B Hybrid + RFT (`897` rows, mixed style) | 18.64% (11/59) | 16.95% (10/59) | 20.34% (12/59) | `18.64% +/- 1.38%` | `100.00%` |
+| v4 Arm A Style-Matched S1 (`529` rows, `68` families) | 20.34% (12/59) | 20.34% (12/59) | 23.73% (14/59) | `21.47% +/- 1.6%` | `99.44%` |
+| **v4 Arm A Style-Matched + Stage-2 RFT (`705` rows, `76` families)** | **23.73% (14/59)** | **23.73% (14/59)** | **27.12% (16/59)** | **`24.86% +/- 1.6%`** | **`100.00%`** |
+| **Delta vs Base** | +16.95 pp | +11.87 pp | +18.65 pp | **`+15.82 pp` (`2.75x`)** | **`+31.07 pp`** |
 
 Per-family 3-seed pass rates on the `6` unseen eval families (v2):
-- `fused_kl_divergence_and_entropy_bonus_chunked_loss`: `40.00%`
-- `sequence_parallel_ring_attention_online_lse_merge`: `38.10%` (up from `28.57%`)
-- `custom_autograd_geglu_with_stochastic_depth_and_gradcheck`: `30.00%`
-- `expert_capacity_factor_dropless_scatter_gather_backward`: `22.22%`
-- `block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad`: `7.69%` (up from `0.00%`)
-- `custom_autograd_qk_rmsnorm_multihead_attention_backward`: `0.00%`
+- `custom_autograd_geglu_with_stochastic_depth_and_gradcheck`: `43.33%`
+- `sequence_parallel_ring_attention_online_lse_merge`: `38.10%`
+- `expert_capacity_factor_dropless_scatter_gather_backward`: `30.56%`
+- `fused_kl_divergence_and_entropy_bonus_chunked_loss`: `26.67%`
+- `custom_autograd_qk_rmsnorm_multihead_attention_backward`: `14.29%`
+- `block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad`: `2.56%`
 
 ### 4-Pillar General Capability Retention Audit
 
 | Pillar | Base (`Qwen3-4B`) | Tuned v2 (`LoRA SFT`) | Delta |
 |---|---:|---:|---:|
-| GSM8K (50 problems) | 76.00% (38/50) | **86.00% (43/50)** | +10.00 pp |
+| GSM8K (50 problems) | 76.00% (38/50) | **84.00% (42/50)** | +8.00 pp |
 | ARC-Challenge (50 questions) | 86.00% (43/50) | **90.00% (45/50)** | +4.00 pp |
 | IFEval (16 verifiable constraints) | 93.75% (15/16) | **93.75% (15/16)** | 0.00 pp |
-| Tool-Use (12 strict JSON schemas) | 83.33% (10/12) | **91.67% (11/12)** | +8.34 pp |
-| **4-Pillar Macro Average** | **84.77%** | **90.36%** | **`+5.59 pp`** |
+| Tool-Use (12 strict JSON schemas) | 83.33% (10/12) | **83.33% (10/12)** | 0.00 pp |
+| **4-Pillar Macro Average** | **84.77%** | **87.77%** | **`+3.00 pp`** |
 
 ### Controlled Progression & Why Breadth Outperformed Offline DAPO
 
@@ -55,7 +58,7 @@ Expanding family breadth from `16` families (`161` rows) to `116` strictly disjo
 | Model | PyTorch Execution Pass Rate (59 Tasks) | Valid Syntax | Avg Latency | Total Tokens |
 | :--- | ---: | ---: | ---: | ---: |
 | Base `Qwen3-4B-Instruct-2507` (local) | `9.04% +/- 2.59%` | `68.93%` | local GPU | — |
-| **Halo 1.3.0 LoRA SFT v2 `Qwen3-4B` (ours)** | **`22.60% +/- 0.80%`** | **`100.00%`** | **local GPU** | — |
+| **Halo 1.3.0 Style-Matched LoRA + RFT v4 `Qwen3-4B` (ours)** | **`24.86% +/- 1.6%`** | **`100.00%`** | **local GPU** | — |
 | `zai-org/GLM-5.4` (Nebius) | `37.29%` (22/59) | `91.5%` | `19.24s` | `90,596` |
 | `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `38.98%` (23/59) | `88.1%` | `3.46s` | `80,162` |
 | `moonshotai/Kimi-K3.1-Pro` (Nebius) | `49.15%` (29/59) | `96.6%` | `6.27s` | `63,004` |
