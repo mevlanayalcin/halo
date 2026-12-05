@@ -241,8 +241,8 @@ def _gather_bias_reduce_kernel(
     col_mask = cols < hidden
     acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
     for k in tl.static_range(TOP_K):
-        src_row = tl.load(inv_map_ptr + row * TOP_K + k)
-        valid = src_row < n_src
+        src_row = tl.load(inv_map_ptr + row * TOP_K + k).to(tl.int64)
+        valid = (src_row >= 0) & (src_row < n_src)
         vals = tl.load(src_ptr + src_row * hidden + cols, mask=col_mask & valid, other=0.0).to(tl.float32)
         eid = tl.load(eids_ptr + src_row, mask=valid, other=0).to(tl.int64)
         b = tl.load(bias_ptr + eid * stride_bias + cols, mask=col_mask & valid, other=0.0).to(tl.float32)
