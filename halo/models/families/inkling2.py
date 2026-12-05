@@ -702,12 +702,20 @@ def _apply_inkling2_selective_gc(model: nn.Module, n_tokens: int, device: torch.
         num_loops = int(getattr(text_cfg, "num_loops", getattr(text_cfg, "num_recurrent_steps", 3))) if is_loop else 1
 
         mult = [num_loops if (loop_start <= i < loop_end) else 1 for i in range(n_layers)]
-        # Conservative per-layer-execution saved bf16 activation bytes (attention + conv + MoE routed states + norms)
-        per_exec = int(1.40 * n_tokens * 2 * (14 * H + 6 * Dq + 4 * top_k * moe_i))
+        # Empirically calibrated on Inkling-2-Mini (RTX 6000 PRO 96 GB):
+        # baseline checkpointed activations + compacted LM head scale linearly at ~1.65 MiB/tok;
+        # each uncheckpointed layer-execution adds ~1.80x formula (~302 KB/tok/exec).
+        # Reserve 12.0 GiB CUDA/allocator headroom + linear baseline reserve so 2k x 5 and 16k x 1 never OOM.
+        per_exec = int(1.80 * n_tokens * 2 * (14 * H + 6 * Dq + 4 * top_k * moe_i))
         total_bytes = torch.cuda.get_device_properties(device).total_memory
         base_alloc = torch.cuda.memory_allocated(device)
-        safety_gib = float(os.environ.get("HALO_INKLING2_GC_SAFETY_GIB", "18.0"))
-        avail = max(0, total_bytes - base_alloc - int(safety_gib * (1024**3)))
+        safety_gib = float(os.environ.get("HALO_INKLING2_GC_SAFETY_GIB", "12.0"))
+        baseline_act_bytes = int(n_tokens * 1.65 * (1024**2))
+        avail = max(0, total_bytes - base_alloc - int(safety_gib * (1024**3)) - baseline_act_bytes)
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            t_av = torch.tensor([avail], device=device, dtype=torch.int64)
+            torch.distributed.all_reduce(t_av, op=torch.distributed.ReduceOp.MIN)
+            avail = int(t_av.item())
 
         # Uncheckpoint in backward-free order (tail -> loop -> prelude)
         keep_ckpt = list(orig_gc)
