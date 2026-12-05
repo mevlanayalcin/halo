@@ -1,0 +1,397 @@
+"""Toolkit optimizations for dense Qwen3 (``Qwen/Qwen3-4B-Instruct-2507`` and dense ``qwen3`` family).
+
+Applied idempotently after Liger dispatch via :func:`apply_qwen3_patches`:
+1. Ignored-row compacted adaptive LM head on ``Qwen3ForCausalLM.forward``: skips ``-100`` prompt rows
+   before the 151,936-vocab projection (~50% fewer LM-head rows on completion-only SFT), choosing
+   dense cuBLAS + Liger fp32-summed CE when ``<=1.2 GiB`` or chunked ``fused_head_ce_sum`` otherwise.
+2. Per-op fused Triton RMSNorm (exact llama casting), fused Triton RoPE, and fused Triton SwiGLU
+   even when a recipe omits ``use_liger_kernel: true`` (e.g., LoRA SFT and Offline GRPO), with
+   in-place zero-extra-VRAM packed frozen ``[W_gate; W_up]`` + differentiable fused LoRA ``A_gu``
+   when vanilla zero-dropout LoRA wraps ``gate_proj``/``up_proj``.
+3. Dynamic VRAM-budgeted selective gradient checkpointing on ``Qwen3Model.forward``: uncheckpoints
+   the tail K layers that fit safely inside unused GPU VRAM (cached once per ``n_tokens`` -> zero
+   per-step CUDA syncs), eliminating redundant recomputation on LoRA SFT and Offline GRPO.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+import os
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import transformers.models.qwen3.modeling_qwen3 as qwen3_modeling
+from transformers.modeling_outputs import CausalLMOutputWithPast
+
+from halo.kernels.logprobs import LABEL_IGNORE_INDEX
+from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
+from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM
+
+logger = logging.getLogger(__name__)
+
+_PATCHED = False
+_DENSE_CE_LIMIT_BYTES = int(1.2 * 1024**3)
+_LIGER_CE_CACHE: object | None = None
+
+
+def _env_flag(name: str, default: bool = True) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
+def qwen3_opt_enabled() -> bool:
+    return _env_flag("HALO_QWEN3_OPT", True)
+
+
+def _get_liger_ce():
+    global _LIGER_CE_CACHE
+    if _LIGER_CE_CACHE is None:
+        from liger_kernel.transformers.cross_entropy import LigerCrossEntropyLoss
+
+        _LIGER_CE_CACHE = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none")
+    return _LIGER_CE_CACHE
+
+
+def _extract_vanilla_lora(mod: nn.Module) -> tuple[nn.Linear, nn.Linear, nn.Linear, float] | None:
+    base = getattr(mod, "base_layer", None)
+    if type(base) is not nn.Linear or base.bias is not None or base.weight.requires_grad or not base.weight.is_cuda:
+        return None
+    if getattr(mod, "merged", False) or getattr(mod, "disable_adapters", False):
+        return None
+    if getattr(mod, "lora_magnitude_vector", None):
+        return None
+    active = getattr(mod, "active_adapters", None)
+    if not active or len(active) != 1:
+        return None
+    act = active[0]
+    la_m, lb_m, sc_m = getattr(mod, "lora_A", None), getattr(mod, "lora_B", None), getattr(mod, "scaling", None)
+    if not (la_m and lb_m and sc_m and act in la_m and act in lb_m and act in sc_m):
+        return None
+    la, lb = la_m[act], lb_m[act]
+    if type(la) is not nn.Linear or type(lb) is not nn.Linear or la.bias is not None or lb.bias is not None:
+        return None
+    dp_m = getattr(mod, "lora_dropout", None)
+    if dp_m is not None and act in dp_m:
+        dp = dp_m[act]
+        if not isinstance(dp, nn.Identity) and not (isinstance(dp, nn.Dropout) and getattr(dp, "p", 1.0) == 0.0):
+            return None
+    return base, la, lb, float(sc_m[act])
+
+
+def _get_or_pack_lora_gu(mlp: nn.Module):
+    if not _env_flag("HALO_QWEN3_PACK_LORA_MLP", True):
+        return None
+    lg = _extract_vanilla_lora(mlp.gate_proj)
+    lu = _extract_vanilla_lora(mlp.up_proj)
+    if lg is None or lu is None:
+        return None
+    bg, ag, bg_b, sg = lg
+    bu, au, bu_b, su = lu
+    if bg.weight.shape != bu.weight.shape or bg.weight.dtype != bu.weight.dtype or bg.weight.device != bu.weight.device:
+        return None
+    out_dim = bg.weight.shape[0]
+    cached = getattr(mlp, "_halo_packed_gu", None)
+    if (
+        cached is not None
+        and cached.shape == (2 * out_dim, bg.weight.shape[1])
+        and cached.data_ptr() == bg.weight.data_ptr()
+        and cached.dtype == bg.weight.dtype
+        and cached.device == bg.weight.device
+    ):
+        return cached, out_dim, (ag, bg_b, sg, au, bu_b, su)
+    if bg.weight.data_ptr() == bu.weight.data_ptr():
+        return None
+    with torch.no_grad():
+        packed = torch.cat((bg.weight.data, bu.weight.data), dim=0).contiguous()
+        bg.weight.data = packed[:out_dim]
+        bu.weight.data = packed[out_dim:]
+        mlp._halo_packed_gu = packed
+    return packed, out_dim, (ag, bg_b, sg, au, bu_b, su)
+
+
+def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.device) -> None:
+    if not (_env_flag("HALO_QWEN3_SELECTIVE_GC", True) and device.type == "cuda"):
+        return
+    layers = getattr(model, "layers", None)
+    if not layers:
+        return
+
+    orig_gc = getattr(model, "_halo_orig_layer_gc", None)
+    if orig_gc is None:
+        cur = [bool(getattr(l, "gradient_checkpointing", False)) for l in layers]
+        if not any(cur):
+            return
+        orig_gc = cur
+        model._halo_orig_layer_gc = orig_gc
+
+    if not (model.training and torch.is_grad_enabled()):
+        for l, flag in zip(layers, orig_gc):
+            l.gradient_checkpointing = flag
+        return
+
+    cache: dict[int, int] = getattr(model, "_halo_sel_gc_cache", None)
+    if cache is None:
+        cache = {}
+        model._halo_sel_gc_cache = cache
+
+    k_unckpt = cache.get(n_tokens)
+    if k_unckpt is None:
+        override = os.environ.get("HALO_QWEN3_UNCKPT_LAYERS")
+        if override is not None and override.strip() != "":
+            k_unckpt = max(0, min(len(layers), int(override.strip())))
+        else:
+            total_bytes = torch.cuda.get_device_properties(device).total_memory
+            base_alloc = torch.cuda.memory_allocated(device)
+            trainable_n = sum(p.numel() for p in model.parameters() if p.requires_grad)
+            is_full_ft = trainable_n > 500_000_000
+            # Full FT needs extra headroom for fp32 AdamW states (step 1 initializes them on backward!) + full grads + GRPO logits.
+            default_safety = 34.0 if is_full_ft else 15.0
+            safety_gib = float(os.environ.get("HALO_QWEN3_GC_SAFETY_GIB", str(default_safety)))
+            safety_bytes = int(safety_gib * (1024**3))
+            cfg = model.config
+            H = int(getattr(cfg, "hidden_size", 2560))
+            I = int(getattr(cfg, "intermediate_size", 9728))
+            head_dim = int(getattr(cfg, "head_dim", H // max(1, int(getattr(cfg, "num_attention_heads", 32)))))
+            Dq = int(getattr(cfg, "num_attention_heads", 32)) * head_dim
+            Dkv = int(getattr(cfg, "num_key_value_heads", 8)) * head_dim
+            # Conservative 1.25x saved activation bytes per uncheckpointed layer (bf16).
+            per_layer_bytes = int(1.25 * n_tokens * 2 * (6 * H + 4 * Dq + 2 * Dkv + 3 * I))
+            avail = max(0, total_bytes - base_alloc - safety_bytes)
+            k_unckpt = min(len(layers), avail // max(1, per_layer_bytes))
+        cache[n_tokens] = k_unckpt
+        logger.info(
+            "opt-hf Qwen3 selective GC: tokens=%d -> uncheckpointing tail %d/%d layers",
+            n_tokens,
+            k_unckpt,
+            len(layers),
+        )
+
+    cutoff = len(layers) - k_unckpt
+    for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc)):
+        if orig_flag:
+            layer.gradient_checkpointing = idx < cutoff
+
+
+def _compact_adaptive_head_ce_sum(
+    head: nn.Linear,
+    flat_hidden: torch.Tensor,
+    flat_targets: torch.Tensor,
+    *,
+    return_predictions: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    valid_mask = flat_targets != LABEL_IGNORE_INDEX
+    valid_idx = valid_mask.nonzero(as_tuple=True)[0]
+    m_valid = int(valid_idx.numel())
+    if m_valid == 0:
+        zero_loss = flat_hidden.sum().float() * 0.0
+        preds = torch.zeros_like(flat_targets) if return_predictions else None
+        return zero_loss, preds
+
+    if m_valid == flat_targets.numel():
+        h_valid = flat_hidden
+        t_valid = flat_targets
+    else:
+        h_valid = flat_hidden.index_select(0, valid_idx)
+        t_valid = flat_targets.index_select(0, valid_idx)
+
+    vocab_size = int(head.weight.shape[0])
+    dense_bytes = m_valid * vocab_size * h_valid.element_size()
+    if dense_bytes <= _DENSE_CE_LIMIT_BYTES:
+        logits = F.linear(h_valid, head.weight, head.bias)
+        ce_fn = _get_liger_ce()
+        loss_sum = ce_fn(logits, t_valid).float().sum()
+        if return_predictions:
+            pred_valid = logits.detach().argmax(dim=-1)
+            if m_valid == flat_targets.numel():
+                preds = pred_valid
+            else:
+                preds = torch.zeros_like(flat_targets)
+                preds.index_copy_(0, valid_idx, pred_valid)
+        else:
+            preds = None
+        return loss_sum, preds
+
+    frozen_head = not head.weight.requires_grad and (head.bias is None or not head.bias.requires_grad)
+    loss_sum, pred_valid = fused_head_ce_sum(
+        head,
+        IDENTITY_HEAD_TRANSFORM,
+        h_valid,
+        t_valid,
+        frozen_head=frozen_head,
+    )
+    if return_predictions:
+        if m_valid == flat_targets.numel():
+            preds = pred_valid
+        else:
+            preds = torch.zeros_like(flat_targets)
+            preds.index_copy_(0, valid_idx, pred_valid)
+    else:
+        preds = None
+    return loss_sum, preds
+
+
+def apply_qwen3_patches() -> None:
+    """Install Qwen3 compacted adaptive LM head, fused per-op Triton kernels, and dynamic selective GC."""
+    global _PATCHED
+    if _PATCHED or not qwen3_opt_enabled():
+        return
+
+    from liger_kernel.ops.rms_norm import LigerRMSNormFunction
+    from liger_kernel.ops.swiglu import LigerSiLUMulFunction
+    from liger_kernel.transformers.rope import liger_rotary_pos_emb
+
+    # 1. Per-op fused RMSNorm (only if not already replaced by Liger)
+    if qwen3_modeling.Qwen3RMSNorm.__module__ == qwen3_modeling.__name__:
+        orig_rms_fwd = qwen3_modeling.Qwen3RMSNorm.forward
+
+        @functools.wraps(orig_rms_fwd)
+        def _qwen3_rms_norm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+            if not (qwen3_opt_enabled() and hidden_states.is_cuda):
+                return orig_rms_fwd(self, hidden_states)
+            return LigerRMSNormFunction.apply(
+                hidden_states, self.weight, self.variance_epsilon, 0.0, "llama", True
+            )
+
+        qwen3_modeling.Qwen3RMSNorm.forward = _qwen3_rms_norm_forward
+
+    # 2. Per-op fused RoPE (only if not already replaced by Liger)
+    if getattr(qwen3_modeling.apply_rotary_pos_emb, "__module__", "") == qwen3_modeling.__name__:
+        qwen3_modeling.apply_rotary_pos_emb = liger_rotary_pos_emb
+
+    # 3. Per-op fused SwiGLU (+ in-place packed frozen LoRA gate+up GEMM)
+    if qwen3_modeling.Qwen3MLP.__module__ == qwen3_modeling.__name__:
+        orig_mlp_fwd = qwen3_modeling.Qwen3MLP.forward
+
+        @functools.wraps(orig_mlp_fwd)
+        def _qwen3_mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
+            if not (qwen3_opt_enabled() and x.is_cuda and getattr(self.config, "hidden_act", "silu") == "silu"):
+                return orig_mlp_fwd(self, x)
+            packed = _get_or_pack_lora_gu(self)
+            if packed is not None:
+                w_gu, out_dim, (ag, bg_b, sg, au, bu_b, su) = packed
+                gu_b = F.linear(x, w_gu)
+                g_b, u_b = gu_b.split((out_dim, out_dim), dim=-1)
+                x_l = x if x.dtype == ag.weight.dtype else x.to(ag.weight.dtype)
+                ha = F.linear(x_l, torch.cat((ag.weight, au.weight), dim=0))
+                ha_g, ha_u = ha.split((ag.weight.shape[0], au.weight.shape[0]), dim=-1)
+                dg_l = F.linear(ha_g, bg_b.weight) * sg
+                du_l = F.linear(ha_u, bu_b.weight) * su
+                if dg_l.dtype != g_b.dtype:
+                    dg_l = dg_l.to(g_b.dtype)
+                    du_l = du_l.to(u_b.dtype)
+                return self.down_proj(LigerSiLUMulFunction.apply(g_b + dg_l, u_b + du_l))
+            return self.down_proj(LigerSiLUMulFunction.apply(self.gate_proj(x), self.up_proj(x)))
+
+        qwen3_modeling.Qwen3MLP.forward = _qwen3_mlp_forward
+
+    # 4. Dynamic VRAM-budgeted selective GC on Qwen3Model.forward
+    orig_model_fwd = qwen3_modeling.Qwen3Model.forward
+
+    @functools.wraps(orig_model_fwd)
+    def _qwen3_model_forward(self, *args, **kwargs):
+        if qwen3_opt_enabled():
+            inp = args[0] if args else kwargs.get("input_ids")
+            emb = kwargs.get("inputs_embeds")
+            if isinstance(inp, torch.Tensor):
+                _apply_dynamic_selective_gc(self, int(inp.numel()), inp.device)
+            elif isinstance(emb, torch.Tensor):
+                _apply_dynamic_selective_gc(self, int(emb.shape[0] * emb.shape[1]), emb.device)
+        return orig_model_fwd(self, *args, **kwargs)
+
+    qwen3_modeling.Qwen3Model.forward = _qwen3_model_forward
+
+    # 5. Ignored-row compacted adaptive LM head on Qwen3ForCausalLM.forward (wraps AFTER Liger!)
+    orig_causal_fwd = qwen3_modeling.Qwen3ForCausalLM.forward
+
+    @functools.wraps(orig_causal_fwd)
+    def _qwen3_causal_lm_forward(
+        self,
+        input_ids=None,
+        attention_mask=None,
+        position_ids=None,
+        past_key_values=None,
+        inputs_embeds=None,
+        labels=None,
+        use_cache=None,
+        logits_to_keep=0,
+        **kwargs,
+    ):
+        shift_labels = kwargs.get("shift_labels")
+        head = getattr(self, "lm_head", None)
+        can_compact = (
+            qwen3_opt_enabled()
+            and _env_flag("HALO_QWEN3_COMPACT_HEAD", True)
+            and self.training
+            and (labels is not None or shift_labels is not None)
+            and isinstance(logits_to_keep, int)
+            and logits_to_keep == 0
+            and type(head) is nn.Linear
+            and type(head).forward is nn.Linear.forward
+            and head.weight.is_cuda
+        )
+        if not can_compact:
+            return orig_causal_fwd(
+                self,
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                past_key_values=past_key_values,
+                inputs_embeds=inputs_embeds,
+                labels=labels,
+                use_cache=use_cache,
+                logits_to_keep=logits_to_keep,
+                **kwargs,
+            )
+
+        num_items_in_batch = kwargs.pop("num_items_in_batch", None)
+        return_token_accuracy = kwargs.pop("return_token_accuracy", False)
+        kwargs.pop("shift_labels", None)
+
+        fwd_kw = dict(kwargs)
+        if past_key_values is not None:
+            fwd_kw["past_key_values"] = past_key_values
+        outputs = self.model(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            inputs_embeds=inputs_embeds,
+            use_cache=use_cache,
+            **fwd_kw,
+        )
+        hidden_states = outputs.last_hidden_state
+        if shift_labels is None:
+            flat_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
+            flat_targets = labels[:, 1:].reshape(-1)
+        else:
+            flat_hidden = hidden_states.reshape(-1, hidden_states.shape[-1])
+            flat_targets = shift_labels.reshape(-1)
+
+        loss_sum, preds = _compact_adaptive_head_ce_sum(
+            head, flat_hidden, flat_targets, return_predictions=bool(return_token_accuracy)
+        )
+        if num_items_in_batch is not None:
+            denom = num_items_in_batch.to(loss_sum.device) if isinstance(num_items_in_batch, torch.Tensor) else num_items_in_batch
+            loss = loss_sum / denom
+        else:
+            valid = (flat_targets != LABEL_IGNORE_INDEX).sum().clamp(min=1)
+            loss = loss_sum / valid
+
+        out = CausalLMOutputWithPast(
+            loss=loss,
+            logits=None,
+            past_key_values=outputs.past_key_values,
+            hidden_states=outputs.hidden_states,
+            attentions=outputs.attentions,
+        )
+        if return_token_accuracy and preds is not None:
+            vm = flat_targets != LABEL_IGNORE_INDEX
+            out.token_accuracy = ((preds == flat_targets) & vm).sum().float() / vm.sum().clamp(min=1)
+        return out
+
+    qwen3_modeling.Qwen3ForCausalLM.forward = _qwen3_causal_lm_forward
+    _PATCHED = True
+    logger.info("opt-hf: installed Qwen3 compacted adaptive LM head, fused Triton ops, and dynamic selective GC")
