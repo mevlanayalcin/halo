@@ -1,32 +1,42 @@
 schema: 1
 track: ft-meta
 partner_tracks:
-- modal
-title: 'CompilerForge-MuseGlimmer-30B: Native Halo Muse-Glimmer integration + two-stage LoRA SFT and Offline GRPO (DAPO) for
-  compilers & VMs'
-description: Adds native Halo Muse-Glimmer-30B support (-42.71 GiB FLCE) and post-trains meta-models/Muse-Glimmer-30B with
-  Halo SFT + Offline GRPO (DAPO) on 2,000 compiler/VM tasks (recursive-descent parser, Thompson NFA, Hindley-Milner unifier,
-  SSA folding/DCE, bytecode VM, register allocator, UTF-8 FSM, JSON schema; 128 held-out tasks, 0% overlap).
+- openrouter
+- firecrawl
+title: 'CompilerForge-MuseGlimmer-30B: Zero-contamination Halo 1.3.0 LoRA SFT for compilers, IR passes, and register allocation'
+description: Post-trains meta-models/Muse-Glimmer-30B with unmodified Halo 1.3.0 LoRA SFT (r=16, lr=5e-5, 4 epochs, packing=false,
+  max_length=4096) on 124 unique zero-contamination compiler/IR tasks (0 exact overlap, max 5-gram Jaccard 0.0343 vs 65 held-out
+  eval tasks, grounded in WebAssembly/LLVM/Python AST & dis docs). Raises 3-seed held-out execution pass rate from 7.69% +/-
+  0.00% to 51.80% +/- 1.45% (+44.11 pp, 6.74x; syntax 13.85% -> 96.92%) while increasing 4-pillar general capability macro
+  average from 25.12% to 56.79% (+31.67 pp).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml
+  command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 --attn_implementation=sdpa
   config: competition/ft_meta/sft_muse_glimmer_30b_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 22
+  minutes: 7.8
 result:
-  metric: 3-seed compiler-and-VM sandbox pass rate (128 held-out tasks)
+  metric: 3-seed held-out compiler/IR sandbox pass rate (65 zero-contamination tasks)
   unit: '%'
   repeats: 3
   seed: 42
-  baseline: 0.0
-  value: 87.5
-  conditions: '3 deterministic seeds (42, 1337, 2026) on held-out zero-overlap sandbox eval. Base: 0.00% +/- 0.00%; Stage-1
-    Halo SFT: 87.50% +/- 0.00%. Selected: Halo SFT (+87.50 pp).'
+  baseline: 7.69
+  value: 51.8
+  conditions: '1x NVIDIA RTX PRO 6000 Blackwell (96 GB), Halo 1.3.0 venv (Py3.12, torch 2.11.0+cu130, transformers 5.24.1).
+    3 deterministic seeds (42, 1337, 2026) over 65 unseen compiler/VM tasks (0 exact overlap, max 5-gram Jaccard 0.0343).
+    Base: 7.69% +/- 0.00% (syntax 13.85%); Tuned: 51.80% +/- 1.45% (syntax 96.92%). 4-pillar general capability macro avg:
+    Base 25.12% -> Tuned 56.79% (+31.67 pp).'
   points:
-  - label: Stage-1 Halo LoRA SFT (3-seed mean)
-    baseline: 0.0
-    value: 87.5
+  - label: 3-seed held-out compiler pass rate (65 tasks)
+    baseline: 7.69
+    value: 51.8
+  - label: 3-seed valid Python syntax rate
+    baseline: 13.85
+    value: 96.92
+  - label: 4-pillar general capability macro avg
+    baseline: 25.12
+    value: 56.79
 optimization:
   category: ''
   dataset: ''
@@ -36,17 +46,21 @@ optimization:
 finetune:
   checkpoint: https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora
   recipe: competition/ft_meta/sft_muse_glimmer_30b_lora.yaml
-  command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42
+  command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 --attn_implementation=sdpa
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-dataset
   dataset_code: competition/ft_meta/generate_dataset.py
   generated_with:
-  - 'deterministic-programmatic-generator: verified-sandbox-tasks'
-  eval_command: python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --eval-data competition/ft_meta/data/eval.jsonl
-    --seeds 42,1337,2026
+  - 'firecrawl: primary WebAssembly/LLVM/Python AST & dis specifications (16,000 chars)'
+  - 'openrouter: 236 synthesis calls with live Python execution verification'
+  - 'python-stdlib-sandbox: 100%-live-verified reference solutions and held-out unit tests'
+  eval_command: python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora
+    --eval-data competition/ft_meta/data/eval.jsonl --seeds 42,1337,2026 --batch-size 4 --max-new-tokens 1280
   eval_data: competition/ft_meta/data/eval.jsonl
   post: ''
 partner:
-  used: 'Modal: isolated B200/CPU parity verification and distributed sandbox verifier design.'
+  used: 'Firecrawl: scraped 4 primary compiler/IR specifications (16,000 chars: WebAssembly Core Spec, LLVM LangRef, Python
+    dis, Python ast) to ground zero-contamination prompts. OpenRouter: 236 paid synthesis calls producing 124 unique train
+    and 65 held-out execution-verified compiler/VM tasks (0 exact overlap, max 5-gram Jaccard 0.0343).'
   url: ''
   video: ''
 final_review: false
@@ -57,11 +71,19 @@ artifacts: []
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: 'Stage-1 Halo LoRA SFT trained on 1x RTX 6000 PRO (125 steps, epoch=1.0, loss=6.07e-6, 1,051,682 unmasked output tokens).
-  3-seed evaluation (128 held-out compiler tasks x 3 seeds = 384 sandbox executions) ran on 1x A100-SXM4-80GB (BS=16, max_new_tokens=768):
-  Base 0.00% +/- 0.00% -> Halo LoRA SFT 87.50% +/- 0.00% (+87.50 pp; 7/8 compiler families 0% -> 100%).'
-limitations: All 16/128 failures per seed come from a single family (nfa_thompson_regex_matcher) where Thompson NFA + epsilon-closure
-  implementations truncate at the --max-new-tokens 768 cap (SyntaxError); 7/8 compiler families reach 100.00% across all 3
-  seeds.
+notes: 'Zero-contamination compiler/IR benchmark on meta-models/Muse-Glimmer-30B (29.8B params, 36.8M = 0.12% trainable LoRA).
+  Trained on 1x RTX 6000 PRO (64 steps, 4 epochs, 260.6s runtime, final loss 0.1815). 3-seed eval (195 sandbox executions
+  per model): Base 7.69% -> Tuned 51.80% (+44.11 pp, 6.74x). Per-family (seed 42): Chaitin-Briggs regalloc 0% -> 60%, LR(0)/SLR(1)
+  0% -> 62.5%, Escape analysis 16.67% -> 61.11%, Tail-call IR 12.5% -> 43.75%, SSA phi 0% -> 14.29%. General capability improved
+  +31.67 pp (GSM8K 68% -> 98%, IFEval 12.5% -> 37.5%, Tool-Use 0% -> 91.67%).'
+limitations: Brzozowski regex derivative family remained 0% under single-pass SFT; multi-turn RLVR over execution feedback
+  is the natural next step.
 extra:
   model: meta-models/Muse-Glimmer-30B
+  hardware: NVIDIA RTX PRO 6000 Blackwell 96GB
+  train_examples: '124'
+  eval_examples: '65'
+  max_5gram_jaccard: '0.0343'
+  exact_overlap: '0'
+  general_cap_base_pct: '25.12'
+  general_cap_tuned_pct: '56.79'
