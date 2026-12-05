@@ -24,6 +24,7 @@ import os
 from collections.abc import Callable
 
 import torch
+from torch.utils.checkpoint import checkpoint as _torch_checkpoint
 import torch.nn as nn
 import torch.nn.functional as F
 import transformers.models.muse_glimmer.modeling_muse_glimmer as muse_modeling
@@ -268,22 +269,24 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
     if not (model.training and torch.is_grad_enabled()):
         for l, flag in zip(layers, orig_gc):
             l.gradient_checkpointing = flag
+            l._halo_mlp_only_gc = False
         return
 
-    cache: dict[int, int] = getattr(model, "_halo_sel_gc_cache", None)
+    cache: dict[int, tuple[int, int]] = getattr(model, "_halo_sel_gc_cache", None)
     if cache is None:
         cache = {}
         model._halo_sel_gc_cache = cache
 
-    k_unckpt = cache.get(n_tokens)
-    if k_unckpt is None:
+    cached = cache.get(n_tokens)
+    if cached is None:
         override = os.environ.get("HALO_MUSE_UNCKPT_LAYERS")
         if override is not None and override.strip() != "":
             k_unckpt = max(0, min(len(layers), int(override.strip())))
+            k_mlp_only = max(0, min(len(layers) - k_unckpt, int(os.environ.get("HALO_MUSE_MLP_ONLY_GC", "0"))))
         else:
             total_bytes = torch.cuda.get_device_properties(device).total_memory
             base_alloc = torch.cuda.memory_allocated(device)
-            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "15.5"))
+            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "10.0"))
             safety_bytes = int(safety_gib * (1024**3))
             cfg = lm.config
             H = int(getattr(cfg, "hidden_size", 5120))
@@ -291,23 +294,36 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
             head_dim = int(getattr(cfg, "head_dim", H // max(1, int(getattr(cfg, "num_attention_heads", 40)))))
             Dq = int(getattr(cfg, "num_attention_heads", 40)) * head_dim
             Dkv = int(getattr(cfg, "num_key_value_heads", 8)) * head_dim
-            # Exact saved bf16 activation footprint per uncheckpointed layer with 1.15x allocator margin:
-            # norms/res (~6H) + Q/K/V/attn/gate (~4Dq + 2Dkv) + packed MLP gu/silu (~3I).
-            per_layer_bytes = int(1.15 * n_tokens * 2 * (6 * H + 4 * Dq + 2 * Dkv + 3 * I))
-            avail = max(0, total_bytes - base_alloc - safety_bytes)
-            k_unckpt = min(len(layers), avail // max(1, per_layer_bytes))
-        cache[n_tokens] = k_unckpt
+            # Calibrated linear baseline activation reserve across all checkpoint boundaries + SDPA/CE workspaces
+            # (matches 32k b1 peak ~90.5 GiB on 96 GiB GPU) + calibrated per-layer LoRA activation footprint.
+            baseline_act_bytes = int(n_tokens * 2 * (8 * H))
+            per_full_bytes = int(1.15 * n_tokens * 2 * (4 * H + 4 * Dq + 2 * Dkv + 2.5 * I))
+            per_attn_only_bytes = int(1.15 * n_tokens * 2 * (3 * H + 4 * Dq + 2 * Dkv))
+            avail = max(0, total_bytes - base_alloc - baseline_act_bytes - safety_bytes)
+            k_unckpt = min(len(layers), avail // max(1, per_full_bytes))
+            rem = max(0, avail - k_unckpt * per_full_bytes)
+            k_mlp_only = 0
+        cached = (k_unckpt, k_mlp_only)
+        cache[n_tokens] = cached
         logger.info(
-            "opt-meta selective GC: tokens=%d -> uncheckpointing tail %d/%d layers",
+            "opt-meta selective GC v3: tokens=%d -> full_unckpt=%d/%d, mlp_only_ckpt=%d/%d",
             n_tokens,
             k_unckpt,
             len(layers),
+            k_mlp_only,
+            len(layers),
         )
 
+    k_unckpt, k_mlp_only = cached
     cutoff = len(layers) - k_unckpt
+    mlp_only_start = max(0, cutoff - k_mlp_only)
     for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc)):
         if orig_flag:
-            layer.gradient_checkpointing = idx < cutoff
+            mlp_only = mlp_only_start <= idx < cutoff
+            layer._halo_mlp_only_gc = mlp_only
+            layer.gradient_checkpointing = idx < mlp_only_start
+        else:
+            layer._halo_mlp_only_gc = False
 
 
 def _muse_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
@@ -481,7 +497,10 @@ def _muse_decoder_layer_forward(
         residual = hidden_states
         hidden_states = self.pre_feedforward_layernorm(hidden_states)
 
-    hidden_states = self.mlp(hidden_states)
+    if getattr(self, "_halo_mlp_only_gc", False) and self.training and torch.is_grad_enabled():
+        hidden_states = _torch_checkpoint(self.mlp, hidden_states, use_reentrant=False)
+    else:
+        hidden_states = self.mlp(hidden_states)
 
     p_post_ff = _extract_centered_norm_params(self.post_feedforward_layernorm)
     if p_post_ff is not None:
@@ -643,6 +662,7 @@ def _muse_causal_forward(
         flat_hidden,
         flat_targets,
         frozen_head=frozen_head,
+        return_predicted_tokens=bool(return_token_accuracy),
     )
     if num_items_in_batch is not None:
         denom = (
