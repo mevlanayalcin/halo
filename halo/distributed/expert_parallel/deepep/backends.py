@@ -142,6 +142,8 @@ class _ElasticArena(_Arena):
         # A grow retires the old buffer rather than freeing it: an in-flight microbatch's backward may still name
         # it until the optimizer step's backwards are done, where the trainer frees it (free_retired_ep_buffers).
         self._retired: list = []
+        # Grow-only pre-zeroed wire-padding scratch keyed by (dtype, device), shared across MoE layers.
+        self._pad_scratch: dict[tuple[torch.dtype, torch.device], torch.Tensor] = {}
 
     @classmethod
     def is_shared(cls) -> bool:
@@ -182,6 +184,7 @@ class _ElasticArena(_Arena):
     def _free(self) -> None:
         super()._free()
         self._retired.clear()
+        self._pad_scratch.clear()
         self.capacity = 0
 
     def _owned_buffers(self) -> list:
@@ -275,6 +278,7 @@ class _ElasticBackend(DeepEPBackend):
         self._resolved_num_sms = 0
         self._padded_hidden = padded_wire_hidden(dispatcher.hidden_dim)
         self._needs_pad = self._padded_hidden != dispatcher.hidden_dim
+        self._local_pad_scratch: dict[tuple[torch.dtype, torch.device], torch.Tensor] = {}
 
     def ensure(self, num_tokens: int, num_topk: int, *, deterministic: bool) -> None:
         d = self._d
@@ -392,14 +396,30 @@ class _ElasticBackend(DeepEPBackend):
         )
         return self._slice(grad_x)
 
+    def destroy(self, *, free_buffer: bool) -> None:
+        self._local_pad_scratch.clear()
+        super().destroy(free_buffer=free_buffer)
+
     def _pad(self, t: torch.Tensor) -> torch.Tensor:
-        """Zero-pad the feature dim to the wire width in one pass (``F.pad`` makes two)."""
+        """Zero-pad the feature dim into a grow-only pre-zeroed scratch buffer (eliminates per-call alloc + zero_)."""
         if not self._needs_pad:
             return t
         hidden = self._d.hidden_dim
-        out = t.new_empty((*t.shape[:-1], self._padded_hidden))
+        rows = t.numel() // hidden
+        if rows == 0:
+            return t.new_zeros((*t.shape[:-1], self._padded_hidden))
+        store = self._arena._pad_scratch if self._arena is not None else self._local_pad_scratch
+        key = (t.dtype, t.device)
+        buf = store.get(key)
+        if buf is None or buf.shape[0] < rows:
+            buf = torch.zeros((rows, self._padded_hidden), dtype=t.dtype, device=t.device)
+            store[key] = buf
+        if t.ndim == 2:
+            out = buf[:rows]
+            out[:, :hidden].copy_(t)
+            return out
+        out = buf[:rows].view(*t.shape[:-1], self._padded_hidden)
         out[..., :hidden].copy_(t)
-        out[..., hidden:].zero_()
         return out
 
     def _slice(self, t: torch.Tensor) -> torch.Tensor:
