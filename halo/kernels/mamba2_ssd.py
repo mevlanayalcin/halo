@@ -69,7 +69,7 @@ def _chunk_cumsum_fwd_kernel(
     bias = tl.load(dt_bias_ptr + pid_h).to(dt_raw.dtype)
     dt_val = (dt_raw + bias).to(tl.float32)
     if DT_SOFTPLUS:
-        dt_val = tl.where(dt_val > 20.0, dt_val, tl.log(1.0 + libdevice.exp(dt_val)))
+        dt_val = tl.where(dt_val > 20.0, dt_val, libdevice.log1p(libdevice.exp(dt_val)))
     dt_val = tl.minimum(tl.maximum(dt_val, dt_min), dt_max)
     dt_val = tl.where(valid, dt_val, 0.0)
 
@@ -177,13 +177,13 @@ def _state_passing_fwd_kernel(
     offs_n = tn * BLOCK_N + tl.arange(0, BLOCK_N)
     offs_p = tp * BLOCK_P + tl.arange(0, BLOCK_P)
 
-    chunk_stride = groups * N * HPG * P
+    chunk_stride = tl.cast(groups, tl.int64) * N * HPG * P
     base_bgh = (pid_b * nchunks * groups + pid_g) * N * HPG * P + pid_qh * P
     tile_off = offs_n[:, None] * (HPG * P) + offs_p[None, :]
 
     acc = tl.zeros([BLOCK_N, BLOCK_P], dtype=tl.float32)
     for c in range(nchunks):
-        c_off = c * chunk_stride
+        c_off = tl.cast(c, tl.int64) * chunk_stride
         tl.store(prev_fp32_ptr + base_bgh + c_off + tile_off, acc)
         tl.store(prev_ptr + base_bgh + c_off + tile_off, acc.to(prev_ptr.dtype.element_ty))
 
@@ -410,14 +410,14 @@ def _state_passing_bwd_kernel(
     offs_n = tn * BLOCK_N + tl.arange(0, BLOCK_N)
     offs_p = tp * BLOCK_P + tl.arange(0, BLOCK_P)
 
-    chunk_stride = groups * N * HPG * P
+    chunk_stride = tl.cast(groups, tl.int64) * N * HPG * P
     base_bgh = (pid_b * nchunks * groups + pid_g) * N * HPG * P + pid_qh * P
     tile_off = offs_n[:, None] * (HPG * P) + offs_p[None, :]
 
     dacc = tl.zeros([BLOCK_N, BLOCK_P], dtype=tl.float32)
     for c_rev in range(nchunks):
         c = nchunks - 1 - c_rev
-        c_off = c * chunk_stride
+        c_off = tl.cast(c, tl.int64) * chunk_stride
         tl.store(dstates_ptr + base_bgh + c_off + tile_off, dacc.to(dstates_ptr.dtype.element_ty))
 
         da_last = tl.load(da_cs_ptr + ((pid_b * nchunks + c) * heads + pid_h) * Q + (Q - 1))
@@ -600,7 +600,7 @@ def _bwd_final_dx_ddt_da_kernel(
     bias = tl.load(dt_bias_ptr + pid_h).to(dt_raw.dtype)
     dt_in = (dt_raw + bias).to(tl.float32)
     if DT_SOFTPLUS:
-        sp = tl.where(dt_in > 20.0, dt_in, tl.log(1.0 + libdevice.exp(dt_in)))
+        sp = tl.where(dt_in > 20.0, dt_in, libdevice.log1p(libdevice.exp(dt_in)))
         in_clamp = (sp >= dt_min) & (sp <= dt_max)
         sp_grad = tl.where(dt_in > 20.0, 1.0, tl.sigmoid(dt_in))
         ddt_pre = tl.where(in_clamp & valid, ddt_post * sp_grad, 0.0)
