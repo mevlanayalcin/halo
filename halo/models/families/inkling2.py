@@ -5,6 +5,7 @@ stop at the start of each packed document, and the block and message attention r
 from __future__ import annotations
 
 import functools
+import os
 import math
 
 import torch
@@ -613,6 +614,118 @@ def _can_use_fused_inkling2_head(
     return not any(getattr(m, "base_layer", None) is head for m in model.modules())
 
 
+
+def _maybe_offload_frozen_vision_inkling2(model: nn.Module, is_text_only: bool) -> None:
+    if not env_flag("HALO_INKLING2_OFFLOAD_VISION", True):
+        return
+    base = getattr(model, "model", model)
+    lm = getattr(base, "language_model", None)
+    if lm is None:
+        return
+    sub_names = ("vision_tower", "vision_model", "multi_modal_projector", "visual")
+    if not is_text_only:
+        off = getattr(model, "_halo_offloaded_vision", None)
+        if off:
+            dev = next(lm.parameters()).device
+            for name in list(off):
+                sub = getattr(base, name, None)
+                if sub is not None:
+                    sub.to(dev)
+            model._halo_offloaded_vision = set()
+        return
+    if getattr(model, "_halo_vision_checked", False):
+        return
+    model._halo_vision_checked = True
+    lm_ptrs = {par.data_ptr() for par in lm.parameters()}
+    off: set[str] = set()
+    for name in sub_names:
+        sub = getattr(base, name, None)
+        if not isinstance(sub, nn.Module):
+            continue
+        pars = list(sub.parameters())
+        if not pars or not any(par.is_cuda for par in pars):
+            continue
+        if any(par.requires_grad for par in pars):
+            continue
+        if any(par.data_ptr() in lm_ptrs for par in pars):
+            continue
+        sub.to("cpu")
+        off.add(name)
+    if off:
+        model._halo_offloaded_vision = off
+        torch.cuda.empty_cache()
+
+
+def _apply_inkling2_selective_gc(model: nn.Module, n_tokens: int, device: torch.device) -> None:
+    """Bypass gradient checkpointing on the backward-tail Inkling-2 layers that fit safely inside unused GPU VRAM.
+    Cached once per ``n_tokens`` (zero per-step CUDA syncs in scored steps)."""
+    if not (env_flag("HALO_INKLING2_SELECTIVE_GC", True) and device.type == "cuda"):
+        return
+    base = getattr(model, "model", model)
+    lm = getattr(base, "language_model", base)
+    layers = getattr(lm, "layers", None)
+    if not layers:
+        return
+
+    orig_gc = getattr(model, "_halo_orig_layer_gc", None)
+    if orig_gc is None:
+        cur = [bool(getattr(l, "gradient_checkpointing", False)) for l in layers]
+        if not any(cur):
+            return
+        orig_gc = cur
+        model._halo_orig_layer_gc = orig_gc
+
+    if not (model.training and torch.is_grad_enabled()):
+        for l, flag in zip(layers, orig_gc):
+            l.gradient_checkpointing = flag
+        return
+
+    cache: dict[int, tuple[bool, ...]] = getattr(model, "_halo_sel_gc_cache", None)
+    if cache is None:
+        cache = {}
+        model._halo_sel_gc_cache = cache
+
+    mask = cache.get(n_tokens)
+    if mask is None:
+        n_layers = len(layers)
+        cfg = getattr(lm, "config", getattr(model, "config", None))
+        text_cfg = getattr(cfg, "text_config", cfg)
+        H = int(getattr(text_cfg, "hidden_size", 2560))
+        head_dim = int(getattr(text_cfg, "head_dim", 128))
+        Dq = int(getattr(text_cfg, "num_attention_heads", 20)) * head_dim
+        moe_i = int(getattr(text_cfg, "moe_intermediate_size", getattr(text_cfg, "intermediate_size", 1024)))
+        top_k = int(getattr(text_cfg, "num_experts_per_tok", 8))
+
+        is_loop = "Loop" in type(model).__name__
+        loop_start = int(getattr(text_cfg, "loop_start_layer", getattr(text_cfg, "num_prelude_layers", 6))) if is_loop else n_layers
+        loop_end = int(getattr(text_cfg, "loop_end_layer", n_layers - int(getattr(text_cfg, "num_coda_layers", 6)))) if is_loop else n_layers
+        num_loops = int(getattr(text_cfg, "num_loops", getattr(text_cfg, "num_recurrent_steps", 3))) if is_loop else 1
+
+        mult = [num_loops if (loop_start <= i < loop_end) else 1 for i in range(n_layers)]
+        # Conservative per-layer-execution saved bf16 activation bytes (attention + conv + MoE routed states + norms)
+        per_exec = int(1.40 * n_tokens * 2 * (14 * H + 6 * Dq + 4 * top_k * moe_i))
+        total_bytes = torch.cuda.get_device_properties(device).total_memory
+        base_alloc = torch.cuda.memory_allocated(device)
+        safety_gib = float(os.environ.get("HALO_INKLING2_GC_SAFETY_GIB", "18.0"))
+        avail = max(0, total_bytes - base_alloc - int(safety_gib * (1024**3)))
+
+        # Uncheckpoint in backward-free order (tail -> loop -> prelude)
+        keep_ckpt = list(orig_gc)
+        used = 0
+        for idx in range(n_layers - 1, -1, -1):
+            if not keep_ckpt[idx]:
+                continue
+            cost = mult[idx] * per_exec
+            if used + cost <= avail:
+                keep_ckpt[idx] = False
+                used += cost
+        mask = tuple(keep_ckpt)
+        cache[n_tokens] = mask
+
+    for layer, flag in zip(layers, mask):
+        layer.gradient_checkpointing = flag
+
+
 def _build_fused_inkling2_causal_forward(original_forward, output_cls):
     @functools.wraps(original_forward)
     def forward(
@@ -652,6 +765,13 @@ def _build_fused_inkling2_causal_forward(original_forward, output_cls):
         return_token_accuracy = kwargs.pop("return_token_accuracy", False)
         kwargs.pop("shift_labels", None)
 
+        is_text_only = pixel_values is None and mm_encoder_outputs is None
+        _maybe_offload_frozen_vision_inkling2(self, is_text_only=is_text_only)
+        if input_ids is not None:
+            _apply_inkling2_selective_gc(self, int(input_ids.numel()), input_ids.device)
+        elif inputs_embeds is not None:
+            _apply_inkling2_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
+
         outputs = self.model(
             input_ids=input_ids,
             pixel_values=pixel_values,
@@ -677,13 +797,35 @@ def _build_fused_inkling2_causal_forward(original_forward, output_cls):
         frozen_head = not self.lm_head.weight.requires_grad and (
             self.lm_head.bias is None or not self.lm_head.bias.requires_grad
         )
-        loss_sum, predicted_tokens = fused_head_ce_sum(
-            self.lm_head,
-            transform,
-            flat_hidden,
-            flat_targets,
-            frozen_head=frozen_head,
-        )
+        valid_mask = flat_targets != LABEL_IGNORE_INDEX
+        valid_idx = valid_mask.nonzero(as_tuple=True)[0]
+        m_valid = int(valid_idx.numel())
+        if m_valid == 0:
+            loss_sum = flat_hidden.sum().float() * 0.0
+            predicted_tokens = torch.zeros_like(flat_targets)
+        elif m_valid == flat_targets.numel():
+            loss_sum, predicted_tokens = fused_head_ce_sum(
+                self.lm_head,
+                transform,
+                flat_hidden,
+                flat_targets,
+                frozen_head=frozen_head,
+            )
+        else:
+            h_valid = flat_hidden.index_select(0, valid_idx)
+            t_valid = flat_targets.index_select(0, valid_idx)
+            loss_sum, pred_valid = fused_head_ce_sum(
+                self.lm_head,
+                transform,
+                h_valid,
+                t_valid,
+                frozen_head=frozen_head,
+            )
+            if return_token_accuracy:
+                predicted_tokens = torch.zeros_like(flat_targets)
+                predicted_tokens.index_copy_(0, valid_idx, pred_valid)
+            else:
+                predicted_tokens = pred_valid
         if num_items_in_batch is not None:
             denom = num_items_in_batch.to(loss_sum.device) if isinstance(num_items_in_batch, torch.Tensor) else num_items_in_batch
             loss = loss_sum / denom
