@@ -2,60 +2,67 @@ schema: 1
 track: opt-meta
 partner_tracks:
 - modal
-title: Native Muse-Glimmer-30B Halo integration, text-only Liger FLCE fix (-42.71 GiB VRAM), and 5 fused Triton kernels
-description: 'Adds first-class Halo training support and GPU optimization for meta-models/Muse-Glimmer-30B: (1) fixes upstream
-  Liger crash on MuseGlimmer VLM wrapper via text-only patching and fused chunked cross-entropy (cutting 32k peak VRAM by
-  -42.71 GiB on B200 and unlocking longer contexts on 1x RTX 6000 PRO / H100), (2) 5 fused Triton kernels (QK-Norm+RoPE, CenteredRMSNorm+Residual,
-  AttnGateMulSigmoid, CenteredRMSNorm, SiLUMul), (3) sequence packing, segment markers, and Ulysses context-parallel registration.'
+title: 'Native Muse-Glimmer-30B Halo integration: 1.522x geomean speedup, packed Triton kernels, selective GC, and 4x context
+  unlock (32k on 1x RTX 6000 PRO)'
+description: 'Adds first-class Halo 1.3.0 training support and GPU optimization for meta-models/Muse-Glimmer-30B: (1) text-only
+  Liger patching & chunked FLCE fixing upstream VLM wrapper crash (-42.71 GiB VRAM at 32k on B200; unlocks 8k b2, 16k b1,
+  and 32k b1 on 1x RTX 6000 PRO where base OOMs), (2) 6 fused Triton kernels including zero-copy packed fused_packed_silu_mul
+  (fwd+bwd directly on contiguous [M, 2*I]), QK-Norm+RoPE, CenteredRMSNorm+Residual, AttnGateMulSigmoid, and CenteredRMSNorm,
+  (3) in-place zero-extra-VRAM packed frozen [W_gate; W_up] MLP GEMM and packed [W_q; W_k; W_v; W_gate] + fused LoRA A_qkv
+  projection, (4) text-only frozen vision-tower CPU offload + VRAM-budgeted dynamic selective gradient checkpointing (cached
+  once per n_tokens, zero per-step CUDA syncs), and (5) sequence packing, segment markers, and Ulysses context-parallel registration.'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python competition/bench_opt_meta.py --seqs 4096,8192 --repeats 3
   config: competition/muse_glimmer_30b_sft_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 14
+  minutes: 38
 result:
   metric: SFT throughput geometric mean across paired (seq, batch) points
   unit: tok/s/GPU
   repeats: 3
   seed: 42
-  baseline: 1509.8
-  value: 1958.6
+  baseline: 1581.0
+  value: 2406.4
   conditions: 'Interleaved 3-repeat LoRA SFT sweep on meta-models/Muse-Glimmer-30B (FineWeb-Edu sample-10BT) comparing base
     commit 37fee13f (--use_liger_kernel=false fallback because upstream Liger crashes on MuseGlimmer VLM wrapper) vs opt-meta
-    head on 1x RTX 6000 PRO. Geometric mean across 7 paired points: 1509.8 -> 1958.6 tok/s/GPU (1.297x). Peak VRAM reduction
-    up to -19.94 GiB (seq 8k, batch 1). Unlocked where base OOMs: seq 8k, batch 2, seq 16k, batch 1, seq 32k, batch 1.'
+    v2 head (1d43beac) on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.8xlarge). Geometric mean across all 7 paired
+    points (1k-8k): 1581.0 -> 2406.4 tok/s/GPU (1.5221x, peak 1.6108x at seq 2k b1). Step-1 loss relative diff 0.00e+00 on
+    5/7 points (max 4.21e-04). Peak VRAM reduced by -5.53 to -5.63 GiB across all 4 max-batch points. Unlocked 3 OOM points
+    where base crashes: seq 8k b2 (2114.0 tok/s, 81.79 GiB), seq 16k b1 (1989.0 tok/s, 81.59 GiB), and seq 32k b1 (1748.0
+    tok/s, 90.53 GiB).'
   points:
   - label: seq 1k, batch 1
-    baseline: 1660.0
-    value: 1836.0
+    baseline: 1654.0
+    value: 2506.0
   - label: seq 1k, batch 8
-    baseline: 1583.0
-    value: 2215.0
+    baseline: 1574.0
+    value: 2375.0
   - label: seq 2k, batch 1
-    baseline: 1520.0
-    value: 1789.0
+    baseline: 1719.0
+    value: 2769.0
   - label: seq 2k, batch 4
-    baseline: 1379.0
-    value: 1859.0
+    baseline: 1559.0
+    value: 2339.0
   - label: seq 4k, batch 1
-    baseline: 1478.0
-    value: 1977.0
+    baseline: 1541.0
+    value: 2404.0
   - label: seq 4k, batch 2
-    baseline: 1482.0
-    value: 2040.0
+    baseline: 1535.0
+    value: 2286.0
   - label: seq 8k, batch 1
-    baseline: 1482.0
-    value: 2027.0
+    baseline: 1496.0
+    value: 2206.0
   - label: seq 8k, batch 2
     baseline: null
-    value: 2010.0
+    value: 2114.0
   - label: seq 16k, batch 1
     baseline: null
-    value: 1951.0
+    value: 1989.0
   - label: seq 32k, batch 1
     baseline: null
-    value: 1854.0
+    value: 1748.0
 optimization:
   category: sft-step-time
   dataset: HuggingFaceFW/fineweb-edu
