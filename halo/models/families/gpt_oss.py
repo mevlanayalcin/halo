@@ -7,6 +7,8 @@ never materialize the 13-26 GiB logits plane. Preserves exact MoE ``load_balanci
 
 from __future__ import annotations
 
+from halo.models.gradient_checkpointing import apply_distributed_selective_gc
+
 import functools
 import logging
 import os
@@ -159,6 +161,10 @@ def _patch_gpt_oss_fused_head() -> None:
         output_router_logits = (
             output_router_logits if output_router_logits is not None else self.config.output_router_logits
         )
+        if input_ids is not None:
+            apply_distributed_selective_gc(self, int(input_ids.numel()), input_ids.device)
+        elif inputs_embeds is not None:
+            apply_distributed_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
         outputs = self.model(
             input_ids=input_ids,
             attention_mask=attention_mask,

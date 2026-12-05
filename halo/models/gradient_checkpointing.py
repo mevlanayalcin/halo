@@ -262,3 +262,83 @@ def _call_with_gradient_carrying_input(self, *args, **kwargs):
 
 # At import, as every trainer imports this module and every transformers layer that checkpoints itself runs this call.
 GradientCheckpointingLayer.__call__ = _call_with_gradient_carrying_input
+
+
+def apply_distributed_selective_gc(
+    model: nn.Module,
+    n_tokens: int,
+    device: torch.device,
+    *,
+    safety_gib: float = 22.0,
+) -> None:
+    """Bypass gradient checkpointing on the tail K layers that fit safely inside unused GPU VRAM.
+    Synchronizes ``avail`` across all distributed ranks via a one-time ``all_reduce(MIN)`` per ``n_tokens``
+    (zero per-step syncs in scored steps) and reserves step-1 AdamW/gradient memory before step 1."""
+    import os
+
+    if device.type != "cuda":
+        return
+    if os.environ.get("HALO_SELECTIVE_GC", "1").strip().lower() in ("0", "false", "no", "off"):
+        return
+
+    base = getattr(model, "model", model)
+    lm = getattr(base, "language_model", base)
+    layers = getattr(lm, "layers", None)
+    if not layers:
+        return
+
+    orig_gc = getattr(model, "_halo_orig_layer_gc", None)
+    if orig_gc is None:
+        cur = [bool(getattr(l, "gradient_checkpointing", False)) for l in layers]
+        if not any(cur):
+            return
+        orig_gc = cur
+        model._halo_orig_layer_gc = orig_gc
+
+    if not (model.training and torch.is_grad_enabled()):
+        for l, flag in zip(layers, orig_gc):
+            l.gradient_checkpointing = flag
+        return
+
+    cache: dict[int, int] = getattr(model, "_halo_sel_gc_cache", None)
+    if cache is None:
+        cache = {}
+        model._halo_sel_gc_cache = cache
+
+    k_unckpt = cache.get(n_tokens)
+    if k_unckpt is None:
+        override = os.environ.get("HALO_SELECTIVE_GC_UNCKPT_LAYERS")
+        if override is not None and override.strip() != "":
+            k_unckpt = max(0, min(len(layers), int(override.strip())))
+        else:
+            total_bytes = torch.cuda.get_device_properties(device).total_memory
+            base_alloc = torch.cuda.memory_allocated(device)
+            p_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
+            # Reserve bf16 grad (2B) + fp32 AdamW m,v (8B) if step-1 optimizer states are not yet allocated.
+            opt_reserve = (p_train * 10) if (p_train > 200_000_000 and base_alloc < p_train * 8) else 0
+            s_gib = float(os.environ.get("HALO_SELECTIVE_GC_SAFETY_GIB", str(safety_gib)))
+            avail = max(0, int(total_bytes - base_alloc - opt_reserve - int(s_gib * (1024**3))))
+            if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
+                t_avail = torch.tensor([avail], device=device, dtype=torch.int64)
+                torch.distributed.all_reduce(t_avail, op=torch.distributed.ReduceOp.MIN)
+                avail = int(t_avail.item())
+
+            cfg = getattr(lm, "config", getattr(model, "config", None))
+            text_cfg = getattr(cfg, "text_config", cfg)
+            H = int(getattr(text_cfg, "hidden_size", 4096))
+            I = int(getattr(text_cfg, "intermediate_size", getattr(text_cfg, "moe_intermediate_size", H * 2)))
+            moe_i = int(getattr(text_cfg, "moe_intermediate_size", I))
+            top_k = int(getattr(text_cfg, "num_experts_per_tok", getattr(text_cfg, "top_k", 1)))
+            head_dim = int(getattr(text_cfg, "head_dim", 128))
+            Dq = int(getattr(text_cfg, "num_attention_heads", 32)) * head_dim
+            Dkv = int(getattr(text_cfg, "num_key_value_heads", 8)) * head_dim
+            ff_term = max(3 * I, 4 * top_k * moe_i)
+            per_layer = int(1.35 * n_tokens * 2 * (8 * H + 4 * Dq + 2 * Dkv + ff_term))
+            k_unckpt = min(len(layers), avail // max(1, per_layer))
+        cache[n_tokens] = k_unckpt
+        logger.info("selective GC: tokens=%d -> uncheckpointing tail %d/%d layers", n_tokens, k_unckpt, len(layers))
+
+    cutoff = len(layers) - k_unckpt
+    for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc)):
+        if orig_flag:
+            layer.gradient_checkpointing = idx < cutoff
