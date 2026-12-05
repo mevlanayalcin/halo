@@ -351,9 +351,9 @@ def _get_liger_ce_sum(softcap: float | None) -> LigerCrossEntropyLoss:
     ce = _COMPACT_DENSE_CE_CACHE.get(softcap)
     if ce is None:
         if softcap is not None:
-            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum", softcap=softcap)
+            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none", softcap=softcap)
         else:
-            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="sum")
+            ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none")
         _COMPACT_DENSE_CE_CACHE[softcap] = ce
     return ce
 
@@ -398,7 +398,7 @@ def _compact_adaptive_head_ce_sum(
         if return_token_accuracy:
             # softcap(x) = c * tanh(x / c) is strictly monotonic, so argmax before softcap is exact.
             tok_acc = (logits.detach().argmax(dim=-1) == kept_targets).sum().float() / valid_count
-        loss_sum = _get_liger_ce_sum(transform.softcap)(logits, kept_targets).float()
+        loss_sum = _get_liger_ce_sum(transform.softcap)(logits, kept_targets).float().sum()
         return loss_sum, tok_acc, valid_count
 
     loss_sum, predicted = fused_head_ce_sum(
@@ -445,11 +445,10 @@ def _patch_nemotron_fused_head() -> None:
         input_ids=None,
         attention_mask=None,
         position_ids=None,
-        past_key_values=None,
+        cache=None,
         inputs_embeds=None,
         labels=None,
         use_cache=None,
-        cache_position=None,
         logits_to_keep=0,
         **kwargs,
     ):
@@ -460,11 +459,10 @@ def _patch_nemotron_fused_head() -> None:
                 input_ids=input_ids,
                 attention_mask=attention_mask,
                 position_ids=position_ids,
-                past_key_values=past_key_values,
+                cache=cache,
                 inputs_embeds=inputs_embeds,
                 labels=labels,
                 use_cache=use_cache,
-                cache_position=cache_position,
                 logits_to_keep=logits_to_keep,
                 **kwargs,
             )
@@ -473,19 +471,14 @@ def _patch_nemotron_fused_head() -> None:
         return_token_accuracy = kwargs.pop("return_token_accuracy", False)
         kwargs.pop("shift_labels", None)
 
-        backbone_kwargs = dict(kwargs)
-        if past_key_values is not None:
-            backbone_kwargs["past_key_values"] = past_key_values
-        if cache_position is not None:
-            backbone_kwargs["cache_position"] = cache_position
-
-        outputs = self.backbone(
+        outputs = self.model(
             input_ids=input_ids,
             attention_mask=attention_mask,
             position_ids=position_ids,
+            cache=cache,
             inputs_embeds=inputs_embeds,
             use_cache=use_cache,
-            **backbone_kwargs,
+            **kwargs,
         )
 
         hidden_states = outputs[0]
@@ -517,11 +510,11 @@ def _patch_nemotron_fused_head() -> None:
         else:
             loss = loss_sum / max(valid_count, 1)
 
-        from transformers.modeling_outputs import CausalLMOutputWithPast
-        out = CausalLMOutputWithPast(
+        from transformers.modeling_outputs import MoeCausalLMOutputWithPast
+        out = MoeCausalLMOutputWithPast(
             loss=loss,
             logits=None,
-            past_key_values=getattr(outputs, "past_key_values", getattr(outputs, "cache", None)),
+            cache=outputs.cache,
             hidden_states=outputs.hidden_states,
             attentions=getattr(outputs, "attentions", None),
         )
