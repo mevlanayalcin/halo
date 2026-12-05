@@ -38,6 +38,7 @@ Post-training `thinkingmachines/Inkling-2-Mini` (24-layer recurrent-depth archit
 
 ## Platforms used
 
+- **Firecrawl** (`firecrawl`): scraped 4 primary `cp-algorithms` specification pages (`16,000` chars across Aho-Corasick, SCC, Edmonds-Karp, and DP) to ground zero-contamination problem specifications.
 - **OpenRouter** (`openrouter`, `deepseek/deepseek-v3.2`): generated the zero-contamination iterative algorithm training (`130`) and held-out (`48`) task suites prior to live stdlib sandbox filtering.
 - **NVIDIA RTX 6000 PRO (96 GB)**: executed Halo 1.3.0 LoRA SFT (`658.7s`), 3-seed Base vs Tuned held-out evaluation (`144` live runs per model), and the 4-pillar general capability retention audit.
 

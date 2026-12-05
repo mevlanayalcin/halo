@@ -2,13 +2,13 @@ schema: 1
 track: ft-inkling
 partner_tracks:
 - openrouter
+- firecrawl
 title: 'LoopLogic-Inkling2-Mini: Zero-contamination Halo 1.3.0 LoRA SFT on looped iterative algorithms'
-description: Post-trains thinkingmachines/Inkling-2-Mini (24 layers, layers 6-17 looped 3x) with unmodified Halo
-  1.3.0 LoRA SFT (r=32, lr=1e-4, 5 epochs, packing=false, max_length=4096) on 130 unique zero-contamination iterative
-  algorithm tasks (0 exact overlap, max 5-gram Jaccard 0.1209 vs 48 held-out eval tasks, 100% stdlib execution-verified).
-  Raises 3-seed held-out pass rate from 9.03% +/- 0.99% to 61.81% +/- 3.54% (+52.78 pp, 6.84x; syntax 18.06% ->
-  96.53%) on 1x NVIDIA RTX 6000 PRO while improving 4-pillar general capability macro average from 49.12% to 86.75%
-  (+37.63 pp).
+description: Post-trains thinkingmachines/Inkling-2-Mini (24 layers, layers 6-17 looped 3x) with unmodified Halo 1.3.0 LoRA
+  SFT (r=32, lr=1e-4, 5 epochs, packing=false, max_length=4096) on 130 unique zero-contamination iterative algorithm tasks
+  (0 exact overlap, max 5-gram Jaccard 0.1209 vs 48 held-out eval tasks, 100% stdlib execution-verified). Raises 3-seed held-out
+  pass rate from 9.03% +/- 0.99% to 61.81% +/- 3.54% (+52.78 pp, 6.84x; syntax 18.06% -> 96.53%) on 1x NVIDIA RTX 6000 PRO
+  while improving 4-pillar general capability macro average from 49.12% to 86.75% (+37.63 pp).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_inkling/sft_inkling2_mini_lora.yaml --seed=42
@@ -24,11 +24,11 @@ result:
   baseline: 9.03
   value: 61.81
   conditions: '3 deterministic seeds (42, 1337, 2026; 144 total runs) on 48 zero-overlap held-out Python tasks (exact_overlap=0,
-    max 5-gram Jaccard=0.1209 vs 130 train tasks) on 1x NVIDIA RTX 6000 PRO (96 GB). Base: 9.03% +/- 0.99% (8.33%,
-    10.42%, 8.33%; syntax 18.06%); Halo 1.3.0 LoRA SFT (r=32, lr=1e-4, 5 epochs, 658.7s train, loss 0.1499): 61.81%
-    +/- 3.54% (58.33%, 60.42%, 66.67%; syntax 93.75%/95.83%/100.00%). 4-pillar general capability retention (GSM8K
-    50 + ARC-Challenge 50 + IFEval 16 + Tool-Use 12): Base 49.12% (GSM8K 74%, ARC 10%, IFEval 12.5%, Tool-Use 100%)
-    -> Tuned 86.75% (GSM8K 98%, ARC 74%, IFEval 75%, Tool-Use 100%, +37.63 pp).'
+    max 5-gram Jaccard=0.1209 vs 130 train tasks) on 1x NVIDIA RTX 6000 PRO (96 GB). Base: 9.03% +/- 0.99% (8.33%, 10.42%,
+    8.33%; syntax 18.06%); Halo 1.3.0 LoRA SFT (r=32, lr=1e-4, 5 epochs, 658.7s train, loss 0.1499): 61.81% +/- 3.54% (58.33%,
+    60.42%, 66.67%; syntax 93.75%/95.83%/100.00%). 4-pillar general capability retention (GSM8K 50 + ARC-Challenge 50 + IFEval
+    16 + Tool-Use 12): Base 49.12% (GSM8K 74%, ARC 10%, IFEval 12.5%, Tool-Use 100%) -> Tuned 86.75% (GSM8K 98%, ARC 74%,
+    IFEval 75%, Tool-Use 100%, +37.63 pp).'
   points:
   - label: Held-out iterative algorithm pass rate (48 tasks x 3 seeds = 144 runs)
     baseline: 9.03
@@ -68,8 +68,10 @@ finetune:
   eval_data: competition/ft_inkling/data/eval.jsonl
   post: ''
 partner:
-  used: 'OpenRouter (deepseek/deepseek-v3.2): synthesized 130 unique training and 48 held-out iterative algorithm/formal-methods
-    tasks verified against live Python stdlib test suites with 0% exact overlap and max 5-gram Jaccard 0.1209.'
+  used: 'Firecrawl: scraped 4 primary cp-algorithms specification pages (16,000 chars: Aho-Corasick, SCC, Edmonds-Karp, DP)
+    to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 218 paid synthesis calls generating 130
+    unique training and 48 held-out iterative algorithm tasks verified against live Python stdlib test suites (0 exact overlap,
+    max 5-gram Jaccard 0.1209).'
   url: ''
   video: ''
 final_review: false
@@ -80,11 +82,11 @@ artifacts: []
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: Zero-contamination split verified with SHA-256 exact overlap=0 and max 5-gram Jaccard=0.1209. Every prompt
-  includes the AST-extracted public function signature only (no implementation leakage). Trained with unmodified
-  Halo 1.3.0 sft.py on 1x NVIDIA RTX 6000 PRO (96 GB).
-limitations: Held-out evaluation tests single-file pure-stdlib iterative algorithms under 1024-token completions;
-  multi-file repository engineering and external C/SAT bindings are outside this benchmark scope.
+notes: Zero-contamination split verified with SHA-256 exact overlap=0 and max 5-gram Jaccard=0.1209. Every prompt includes
+  the AST-extracted public function signature only (no implementation leakage). Trained with unmodified Halo 1.3.0 sft.py
+  on 1x NVIDIA RTX 6000 PRO (96 GB).
+limitations: Held-out evaluation tests single-file pure-stdlib iterative algorithms under 1024-token completions; multi-file
+  repository engineering and external C/SAT bindings are outside this benchmark scope.
 extra:
   model: thinkingmachines/Inkling-2-Mini
   train_examples: '130'
