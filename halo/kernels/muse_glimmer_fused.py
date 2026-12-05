@@ -1001,3 +1001,100 @@ def fused_silu_mul(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
     if _use_triton(gate) and gate.shape == up.shape and gate.dtype == up.dtype:
         return _FusedSiLUMulFn.apply(gate, up)
     return torch.nn.functional.silu(gate) * up
+
+
+if _HAS_TRITON:
+    @triton.jit
+    def _packed_silu_mul_fwd_kernel(
+        gu_ptr,
+        out_ptr,
+        stride_gu_row,
+        stride_out_row,
+        I: tl.constexpr,
+        BLOCK: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        blk = tl.program_id(1)
+        cols = blk * BLOCK + tl.arange(0, BLOCK)
+        mask = cols < I
+        base = row * stride_gu_row
+        g = tl.load(gu_ptr + base + cols, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(gu_ptr + base + I + cols, mask=mask, other=0.0).to(tl.float32)
+        s = tl.sigmoid(g)
+        y = g * s * u
+        tl.store(out_ptr + row * stride_out_row + cols, y, mask=mask)
+
+    @triton.jit
+    def _packed_silu_mul_bwd_kernel(
+        dy_ptr,
+        gu_ptr,
+        dgu_ptr,
+        stride_dy_row,
+        stride_gu_row,
+        stride_dgu_row,
+        I: tl.constexpr,
+        BLOCK: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        blk = tl.program_id(1)
+        cols = blk * BLOCK + tl.arange(0, BLOCK)
+        mask = cols < I
+        g_base = row * stride_gu_row
+        dy = tl.load(dy_ptr + row * stride_dy_row + cols, mask=mask, other=0.0).to(tl.float32)
+        g = tl.load(gu_ptr + g_base + cols, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(gu_ptr + g_base + I + cols, mask=mask, other=0.0).to(tl.float32)
+        s = tl.sigmoid(g)
+        gs = g * s
+        dg = dy * u * (s * (1.0 + g * (1.0 - s)))
+        du = dy * gs
+        d_base = row * stride_dgu_row
+        tl.store(dgu_ptr + d_base + cols, dg, mask=mask)
+        tl.store(dgu_ptr + d_base + I + cols, du, mask=mask)
+
+
+class _FusedPackedSiLUMulFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, gu: torch.Tensor) -> torch.Tensor:
+        orig_shape = gu.shape[:-1]
+        two_i = gu.shape[-1]
+        I = two_i // 2
+        gu2d = gu.reshape(-1, two_i)
+        if not gu2d.is_contiguous():
+            gu2d = gu2d.contiguous()
+        M = gu2d.shape[0]
+        out2d = torch.empty((M, I), device=gu.device, dtype=gu.dtype)
+        if M > 0 and I > 0:
+            block = 1024
+            grid = (M, (I + block - 1) // block)
+            _packed_silu_mul_fwd_kernel[grid](
+                gu2d, out2d, gu2d.stride(0), out2d.stride(0), I=I, BLOCK=block, num_warps=8
+            )
+        ctx.save_for_backward(gu2d)
+        ctx.orig_shape = orig_shape
+        ctx.I = I
+        return out2d.view(*orig_shape, I)
+
+    @staticmethod
+    def backward(ctx: Any, dy: torch.Tensor):
+        (gu2d,) = ctx.saved_tensors
+        I = ctx.I
+        dy2d = dy.reshape(-1, I)
+        if not dy2d.is_contiguous():
+            dy2d = dy2d.contiguous()
+        M = gu2d.shape[0]
+        dgu2d = torch.empty_like(gu2d)
+        if M > 0 and I > 0:
+            block = 1024
+            grid = (M, (I + block - 1) // block)
+            _packed_silu_mul_bwd_kernel[grid](
+                dy2d, gu2d, dgu2d, dy2d.stride(0), gu2d.stride(0), dgu2d.stride(0), I=I, BLOCK=block, num_warps=8
+            )
+        return dgu2d.view(*ctx.orig_shape, 2 * I)
+
+
+def fused_packed_silu_mul(gu: torch.Tensor) -> torch.Tensor:
+    """Zero-copy Triton ``F.silu(gu[..., :I]) * gu[..., I:]`` on contiguous packed ``[gate; up]`` projection output."""
+    if _use_triton(gu) and gu.shape[-1] % 2 == 0:
+        return _FusedPackedSiLUMulFn.apply(gu)
+    g, u = gu.chunk(2, dim=-1)
+    return torch.nn.functional.silu(g) * u

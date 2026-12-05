@@ -4,20 +4,28 @@ Fixes and optimizations applied idempotently via :func:`apply_muse_glimmer_patch
 1. Safe ``image_hidden_states`` property on ``MuseGlimmerModelOutputWithPast`` (returns ``None`` when
    ``image_outputs is None`` instead of raising ``AttributeError`` inside Liger ``lce_forward`` on text-only runs).
 2. Stream-sync-free multimodal token masking in ``MuseGlimmerModel.forward`` (``torch.where`` replaces
-   ``input_ids.clone(); llm_input_ids[mask] = 0``).
-3. Fused Triton QK-Norm + ``qk_scale_factor`` + optional RoPE and fused attention output sigmoid gating in
+   ``input_ids.clone(); llm_input_ids[mask] = 0``), plus text-only frozen vision-tower CPU offload and
+   VRAM-budgeted dynamic selective gradient checkpointing (uncheckpointing the tail K layers that fit safely
+   in unused GPU VRAM with zero per-step CUDA syncs).
+3. In-place zero-extra-VRAM packed frozen ``[W_q; W_k; W_v; W_gate]`` GEMM + differentiable fused LoRA ``A_qkv``
+   GEMM, fused Triton QK-Norm + ``qk_scale_factor`` + optional RoPE, and fused attention output sigmoid gating in
    ``MuseGlimmerTextAttention.forward``.
-4. Fused Triton CenteredRMSNorm + residual add + CenteredRMSNorm in ``MuseGlimmerTextDecoderLayer.forward``
+4. In-place zero-extra-VRAM packed frozen ``[W_gate; W_up]`` MLP GEMM + zero-copy Triton ``fused_packed_silu_mul``
+   in ``MuseGlimmerTextMLP.forward``.
+5. Fused Triton CenteredRMSNorm + residual add + CenteredRMSNorm in ``MuseGlimmerTextDecoderLayer.forward``
    (gradient-checkpointing safe via :func:`patch_layer_forward`).
 """
 
 from __future__ import annotations
 
 import functools
+import logging
+import os
 from collections.abc import Callable
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import transformers.models.muse_glimmer.modeling_muse_glimmer as muse_modeling
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 
@@ -28,6 +36,7 @@ from halo.kernels.muse_glimmer_fused import (
     fused_centered_rmsnorm_res_add,
     fused_centered_rmsnorm_res_add_centered_rmsnorm,
     fused_muse_qk_norm_rope,
+    fused_packed_silu_mul,
     fused_silu_mul,
     muse_glimmer_fused_enabled,
 )
@@ -35,6 +44,8 @@ from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
 from halo.models.gradient_checkpointing import patch_layer_forward
 from halo.models.head_transform import resolve_head_transform_spec
 from halo.models.upstream.upstream_guard import takes_legacy_cache_names, verify_upstream_parameters
+
+logger = logging.getLogger(__name__)
 
 _PATCHED = False
 
@@ -45,6 +56,258 @@ UPSTREAM_MUSE_RMSNORM_FORWARD = muse_modeling.MuseGlimmerRMSNorm.forward
 UPSTREAM_MUSE_CENTERED_RMSNORM_FORWARD = muse_modeling.MuseGlimmerTextCenteredRMSNorm.forward
 UPSTREAM_MUSE_MLP_FORWARD = muse_modeling.MuseGlimmerTextMLP.forward
 UPSTREAM_MUSE_CAUSAL_FORWARD = muse_modeling.MuseGlimmerForConditionalGeneration.forward
+
+
+def _env_flag(name: str, default: bool = True) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
+def _is_plain_frozen_linear(mod: nn.Module) -> bool:
+    return (
+        type(mod) is nn.Linear
+        and mod.bias is None
+        and not mod.weight.requires_grad
+        and mod.weight.is_cuda
+    )
+
+
+def _extract_vanilla_lora(mod: nn.Module) -> tuple[nn.Linear, nn.Linear, nn.Linear, float] | None:
+    """Return ``(base_linear, lora_A, lora_B, scaling)`` iff ``mod`` is a single-adapter vanilla PEFT LoRA
+    wrapping a plain frozen ``nn.Linear`` with zero dropout, no bias, not merged, and no DoRA magnitude."""
+    base = getattr(mod, "base_layer", None)
+    if not isinstance(base, nn.Linear) or type(base) is not nn.Linear:
+        return None
+    if base.bias is not None or base.weight.requires_grad or not base.weight.is_cuda:
+        return None
+    if getattr(mod, "merged", False) or getattr(mod, "disable_adapters", False):
+        return None
+    if getattr(mod, "lora_magnitude_vector", None):
+        return None
+    active = getattr(mod, "active_adapters", None)
+    if not active or len(active) != 1:
+        return None
+    act = active[0]
+    lora_a_map = getattr(mod, "lora_A", None)
+    lora_b_map = getattr(mod, "lora_B", None)
+    scaling_map = getattr(mod, "scaling", None)
+    dropout_map = getattr(mod, "lora_dropout", None)
+    if not (lora_a_map and lora_b_map and scaling_map and act in lora_a_map and act in lora_b_map and act in scaling_map):
+        return None
+    la = lora_a_map[act]
+    lb = lora_b_map[act]
+    if type(la) is not nn.Linear or type(lb) is not nn.Linear or la.bias is not None or lb.bias is not None:
+        return None
+    if dropout_map is not None and act in dropout_map:
+        dp = dropout_map[act]
+        if not isinstance(dp, nn.Identity) and not (isinstance(dp, nn.Dropout) and getattr(dp, "p", 1.0) == 0.0):
+            return None
+    return base, la, lb, float(scaling_map[act])
+
+
+def _get_or_pack_mlp_weight(mlp: nn.Module) -> torch.Tensor | None:
+    """Pack frozen ``[gate_proj.weight; up_proj.weight]`` in-place (zero extra VRAM) and alias views back."""
+    if not _env_flag("HALO_MUSE_PACK_MLP", True):
+        return None
+    gp, up = mlp.gate_proj, mlp.up_proj
+    if not (_is_plain_frozen_linear(gp) and _is_plain_frozen_linear(up)):
+        return None
+    if gp.weight.shape != up.weight.shape or gp.weight.dtype != up.weight.dtype or gp.weight.device != up.weight.device:
+        return None
+    out_dim = gp.weight.shape[0]
+    cached = getattr(mlp, "_halo_packed_gu", None)
+    if (
+        cached is not None
+        and cached.shape == (2 * out_dim, gp.weight.shape[1])
+        and cached.data_ptr() == gp.weight.data_ptr()
+        and cached.dtype == gp.weight.dtype
+        and cached.device == gp.weight.device
+    ):
+        return cached
+    # Ensure storages are distinct before in-place rebinding.
+    if gp.weight.data_ptr() == up.weight.data_ptr():
+        return None
+    with torch.no_grad():
+        packed = torch.cat((gp.weight.data, up.weight.data), dim=0).contiguous()
+        gp.weight.data = packed[:out_dim]
+        up.weight.data = packed[out_dim:]
+        mlp._halo_packed_gu = packed
+    return packed
+
+
+def _get_or_pack_qkvg_weight(
+    attn: nn.Module,
+) -> tuple[torch.Tensor, tuple[int, int, int, int], tuple[nn.Linear, nn.Linear, float, nn.Linear, nn.Linear, float, nn.Linear, nn.Linear, float] | None] | None:
+    """Pack frozen ``[W_q; W_k; W_v; W_gate]`` in-place (zero extra VRAM). Supports both plain frozen
+    attention projections and vanilla single-adapter LoRA on ``q/k/v`` with frozen ``gate_proj``."""
+    if not _env_flag("HALO_MUSE_PACK_QKV", True):
+        return None
+    gp = getattr(attn, "gate_proj", None)
+    if gp is None or not _is_plain_frozen_linear(gp):
+        return None
+
+    lora_q = _extract_vanilla_lora(attn.q_proj)
+    lora_k = _extract_vanilla_lora(attn.k_proj)
+    lora_v = _extract_vanilla_lora(attn.v_proj)
+
+    if lora_q is not None and lora_k is not None and lora_v is not None:
+        bq, a_q, b_q, s_q = lora_q
+        bk, a_k, b_k, s_k = lora_k
+        bv, a_v, b_v, s_v = lora_v
+        lora_info = (a_q, b_q, s_q, a_k, b_k, s_k, a_v, b_v, s_v)
+    elif _is_plain_frozen_linear(attn.q_proj) and _is_plain_frozen_linear(attn.k_proj) and _is_plain_frozen_linear(attn.v_proj):
+        bq, bk, bv = attn.q_proj, attn.k_proj, attn.v_proj
+        lora_info = None
+    else:
+        return None
+
+    bases = (bq, bk, bv, gp)
+    in_dim = bq.weight.shape[1]
+    dtype = bq.weight.dtype
+    device = bq.weight.device
+    if any(b.weight.shape[1] != in_dim or b.weight.dtype != dtype or b.weight.device != device for b in bases):
+        return None
+    widths = (bq.weight.shape[0], bk.weight.shape[0], bv.weight.shape[0], gp.weight.shape[0])
+    total_out = sum(widths)
+
+    cached = getattr(attn, "_halo_packed_qkvg", None)
+    if (
+        cached is not None
+        and cached.shape == (total_out, in_dim)
+        and cached.data_ptr() == bq.weight.data_ptr()
+        and cached.dtype == dtype
+        and cached.device == device
+    ):
+        return cached, widths, lora_info
+
+    ptrs = {b.weight.data_ptr() for b in bases}
+    if len(ptrs) != 4:
+        return None
+
+    with torch.no_grad():
+        packed = torch.cat([b.weight.data for b in bases], dim=0).contiguous()
+        off = 0
+        for b, w in zip(bases, widths):
+            b.weight.data = packed[off : off + w]
+            off += w
+        attn._halo_packed_qkvg = packed
+    return packed, widths, lora_info
+
+
+def _maybe_offload_frozen_vision_towers(model: nn.Module, is_text_only: bool) -> None:
+    """Keep completely frozen, unshared vision/multimodal encoder weights on CPU during text-only SFT,
+    reclaiming GPU VRAM for uncheckpointed text decoder layers. Automatically restores on multimodal inputs."""
+    if not _env_flag("HALO_MUSE_OFFLOAD_VISION", True):
+        return
+    lm = getattr(model, "language_model", None)
+    if lm is None:
+        return
+    sub_names = ("vision_tower", "vision_model", "multi_modal_projector", "visual")
+    if not is_text_only:
+        offloaded = getattr(model, "_halo_offloaded_vision", None)
+        if offloaded:
+            target_dev = next(lm.parameters()).device
+            for name in list(offloaded):
+                sub = getattr(model, name, None)
+                if sub is not None:
+                    sub.to(target_dev)
+            model._halo_offloaded_vision = set()
+        return
+
+    if getattr(model, "_halo_vision_checked", False):
+        return
+    model._halo_vision_checked = True
+    lm_ptrs = {p.data_ptr() for p in lm.parameters()}
+    offloaded: set[str] = set()
+    reclaimed = 0
+    for name in sub_names:
+        sub = getattr(model, name, None)
+        if not isinstance(sub, nn.Module):
+            continue
+        params = list(sub.parameters())
+        if not params or not any(p.is_cuda for p in params):
+            continue
+        if any(p.requires_grad for p in params):
+            continue
+        if any(p.data_ptr() in lm_ptrs for p in params):
+            continue
+        reclaimed += sum(p.numel() * p.element_size() for p in params if p.is_cuda)
+        sub.to("cpu")
+        offloaded.add(name)
+    if offloaded:
+        model._halo_offloaded_vision = offloaded
+        torch.cuda.empty_cache()
+        logger.info(
+            "opt-meta: offloaded frozen text-unused modules %s to CPU (reclaimed %.2f GiB VRAM)",
+            sorted(offloaded),
+            reclaimed / (1024**3),
+        )
+
+
+def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.device) -> None:
+    """Bypass gradient checkpointing on the tail K text decoder layers that fit safely inside unused GPU VRAM.
+    Uses a one-time analytical budget cached by ``n_tokens`` (zero per-step CUDA syncs in scored steps).
+    Uncheckpointing the tail ``[N-K, N)`` ensures backward frees their activations FIRST before recomputing ``[0, N-K)``."""
+    if not (_env_flag("HALO_MUSE_SELECTIVE_GC", True) and device.type == "cuda"):
+        return
+    lm = getattr(model, "language_model", None)
+    layers = getattr(lm, "layers", None) if lm is not None else None
+    if not layers:
+        return
+
+    orig_gc = getattr(model, "_halo_orig_layer_gc", None)
+    if orig_gc is None:
+        cur = [bool(getattr(l, "gradient_checkpointing", False)) for l in layers]
+        if not any(cur):
+            return
+        orig_gc = cur
+        model._halo_orig_layer_gc = orig_gc
+
+    if not (model.training and torch.is_grad_enabled()):
+        for l, flag in zip(layers, orig_gc):
+            l.gradient_checkpointing = flag
+        return
+
+    cache: dict[int, int] = getattr(model, "_halo_sel_gc_cache", None)
+    if cache is None:
+        cache = {}
+        model._halo_sel_gc_cache = cache
+
+    k_unckpt = cache.get(n_tokens)
+    if k_unckpt is None:
+        override = os.environ.get("HALO_MUSE_UNCKPT_LAYERS")
+        if override is not None and override.strip() != "":
+            k_unckpt = max(0, min(len(layers), int(override.strip())))
+        else:
+            total_bytes = torch.cuda.get_device_properties(device).total_memory
+            base_alloc = torch.cuda.memory_allocated(device)
+            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "15.5"))
+            safety_bytes = int(safety_gib * (1024**3))
+            cfg = lm.config
+            H = int(getattr(cfg, "hidden_size", 5120))
+            I = int(getattr(cfg, "intermediate_size", 18944))
+            head_dim = int(getattr(cfg, "head_dim", H // max(1, int(getattr(cfg, "num_attention_heads", 40)))))
+            Dq = int(getattr(cfg, "num_attention_heads", 40)) * head_dim
+            Dkv = int(getattr(cfg, "num_key_value_heads", 8)) * head_dim
+            # Exact saved bf16 activation footprint per uncheckpointed layer with 1.15x allocator margin:
+            # norms/res (~6H) + Q/K/V/attn/gate (~4Dq + 2Dkv) + packed MLP gu/silu (~3I).
+            per_layer_bytes = int(1.15 * n_tokens * 2 * (6 * H + 4 * Dq + 2 * Dkv + 3 * I))
+            avail = max(0, total_bytes - base_alloc - safety_bytes)
+            k_unckpt = min(len(layers), avail // max(1, per_layer_bytes))
+        cache[n_tokens] = k_unckpt
+        logger.info(
+            "opt-meta selective GC: tokens=%d -> uncheckpointing tail %d/%d layers",
+            n_tokens,
+            k_unckpt,
+            len(layers),
+        )
+
+    cutoff = len(layers) - k_unckpt
+    for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc)):
+        if orig_flag:
+            layer.gradient_checkpointing = idx < cutoff
 
 
 def _muse_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
@@ -69,6 +332,9 @@ def _muse_text_mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
         or getattr(self.config, "hidden_activation", None) != "silu"
     ):
         return UPSTREAM_MUSE_MLP_FORWARD(self, x)
+    packed_gu = _get_or_pack_mlp_weight(self)
+    if packed_gu is not None:
+        return self.down_proj(fused_packed_silu_mul(F.linear(x, packed_gu)))
     return self.down_proj(fused_silu_mul(self.gate_proj(x), self.up_proj(x)))
 
 
@@ -110,9 +376,37 @@ def _muse_text_attention_forward(
     input_shape = hidden_states.shape[:-1]
     hidden_shape = (*input_shape, -1, self.head_dim)
 
-    q_in = self.q_proj(hidden_states).view(hidden_shape)
-    k_in = self.k_proj(hidden_states).view(hidden_shape)
-    value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+    packed = _get_or_pack_qkvg_weight(self) if hidden_states.is_cuda else None
+    if packed is not None:
+        w_qkvg, (dq, dk, dv, dg), lora_info = packed
+        qkvg = F.linear(hidden_states, w_qkvg)
+        q_b, k_b, v_b, gate = qkvg.split((dq, dk, dv, dg), dim=-1)
+        if lora_info is not None:
+            a_q, b_q, s_q, a_k, b_k, s_k, a_v, b_v, s_v = lora_info
+            # Differentiable cat over optimizer-owned A matrices -> 1 fused GEMM for all 3 rank-r adapters.
+            x_lora = hidden_states if hidden_states.dtype == a_q.weight.dtype else hidden_states.to(a_q.weight.dtype)
+            w_a = torch.cat((a_q.weight, a_k.weight, a_v.weight), dim=0)
+            rq, rk, rv = a_q.weight.shape[0], a_k.weight.shape[0], a_v.weight.shape[0]
+            ha_q, ha_k, ha_v = F.linear(x_lora, w_a).split((rq, rk, rv), dim=-1)
+            dq_l = F.linear(ha_q, b_q.weight) * s_q
+            dk_l = F.linear(ha_k, b_k.weight) * s_k
+            dv_l = F.linear(ha_v, b_v.weight) * s_v
+            if dq_l.dtype != q_b.dtype:
+                dq_l = dq_l.to(q_b.dtype)
+                dk_l = dk_l.to(k_b.dtype)
+                dv_l = dv_l.to(v_b.dtype)
+            q_in = (q_b + dq_l).view(hidden_shape)
+            k_in = (k_b + dk_l).view(hidden_shape)
+            value_states = (v_b + dv_l).view(hidden_shape).transpose(1, 2)
+        else:
+            q_in = q_b.view(hidden_shape)
+            k_in = k_b.view(hidden_shape)
+            value_states = v_b.view(hidden_shape).transpose(1, 2)
+    else:
+        q_in = self.q_proj(hidden_states).view(hidden_shape)
+        k_in = self.k_proj(hidden_states).view(hidden_shape)
+        value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        gate = None
 
     cos, sin = position_embeddings if position_embeddings is not None else (None, None)
     eps = float(getattr(self.qk_norm, "eps", getattr(self.qk_norm, "variance_epsilon", self.config.rms_norm_eps)))
@@ -136,7 +430,8 @@ def _muse_text_attention_forward(
         **kwargs,
     )
 
-    gate = self.gate_proj(hidden_states)
+    if gate is None:
+        gate = self.gate_proj(hidden_states)
     attn_output = fused_attn_gate_mul_sigmoid(attn_output, gate)
     attn_output = self.o_proj(attn_output)
     return attn_output, attn_weights
@@ -212,9 +507,15 @@ def _muse_model_forward(
     mm_encoder_outputs=None,
     **kwargs,
 ):
+    is_text_only = pixel_values is None and pixel_values_videos is None and mm_encoder_outputs is None
+    if muse_glimmer_fused_enabled() and self.training:
+        _maybe_offload_frozen_vision_towers(self, is_text_only=is_text_only)
+
     # Replace upstream input_ids.clone() + boolean-mask in-place write (which triggers a CUDA nonzero sync)
     # with sync-free torch.where before delegating the rest of the multimodal forward.
-    if inputs_embeds is None and input_ids is not None and pixel_values is None and pixel_values_videos is None and mm_encoder_outputs is None:
+    if inputs_embeds is None and input_ids is not None and is_text_only:
+        if muse_glimmer_fused_enabled():
+            _apply_dynamic_selective_gc(self, int(input_ids.numel()), input_ids.device)
         multimodal_mask = (input_ids == self.config.image_token_id) | (input_ids == self.config.video_token_id)
         safe_ids = torch.where(multimodal_mask, 0, input_ids)
         inputs_embeds = self.get_input_embeddings()(safe_ids)
@@ -228,6 +529,9 @@ def _muse_model_forward(
             **kwargs,
         )
         return muse_modeling.MuseGlimmerModelOutputWithPast(**outputs, image_outputs=None, video_outputs=None)
+
+    if muse_glimmer_fused_enabled() and inputs_embeds is not None:
+        _apply_dynamic_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
 
     return UPSTREAM_MUSE_MODEL_FORWARD(
         self,
@@ -244,8 +548,6 @@ def _muse_model_forward(
         mm_encoder_outputs=mm_encoder_outputs,
         **kwargs,
     )
-
-
 
 
 def _can_use_fused_muse_head(
