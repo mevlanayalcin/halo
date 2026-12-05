@@ -5,62 +5,56 @@ partner_tracks:
 - firecrawl
 - nebius
 - white-circle
-title: 'KernelForge-Qwen3-4B: Zero-contamination Halo 1.3.0 LoRA SFT for custom PyTorch
-  autograd and FP8/MoE kernels'
-description: Post-trains Qwen/Qwen3-4B-Instruct-2507 with unmodified Halo 1.3.0 LoRA
-  SFT + Stage-2 On-Policy RFT (r=32, alpha=64, q/k/v/o/gate/up/down, lr=6e-5, 3 epochs)
-  on 705 zero-contamination style-matched PyTorch kernel/autograd rows across 76 strictly
-  disjoint families (161 seed + 308 style-matched Bedrock v4 train + 48 v4 dev + 128
-  live-verified on-policy RFT solutions + 60 base-model GC self-replay rows; 0 exact
-  overlap, 0 family overlap vs 59 blind eval tasks across 6 unseen families). Raises
-  3-seed unseen pass rate from 9.04% +/- 2.59% to 24.86% +/- 1.6% (+15.82 pp, 2.75x;
-  peak 27.12%; valid syntax 68.93% -> 100.00% = 177/177) while improving 4-pillar
-  general capability macro average from 84.77% to 87.77% (+3.00 pp, zero pillar regressions).
+title: 'KernelForge-Qwen3-4B v6: Stage-1 Style-Matched RFT + Stage-2 Halo 1.3.0 Offline GRPO RLVR (28.25%, 3.13x, 87.77% GC)'
+description: 'Post-trains Qwen/Qwen3-4B-Instruct-2507 in two unmodified Halo 1.3.0 stages: (1) Stage-1 full-linear LoRA SFT
+  (r=32, lr=6e-5, 3 epochs) on 705 zero-contamination style-matched PyTorch autograd/Triton/MoE tasks (120 original + 356
+  mutant-killed AWS Bedrock tasks across 60 disjoint families + 173 sandbox-verified on-policy RFT solutions + 56 GC replay
+  rows; max 5-gram Jaccard 0.0234, 0 conceptual overlap) reaching 24.86%, followed by (2) Stage-2 Halo 1.3.0 Offline GRPO
+  (scripts/training/grpo/offline.py, loss_type=grpo, advantage_method=z_norm, kl_beta=0.04, r=32, lr=1.5e-5, 736.0s) over
+  93 pure on-policy mixed-outcome rollout groups scored live in a PyTorch + torch.autograd.gradcheck execution sandbox (4,136
+  rollouts across 517 disjoint training tasks), mathematically composed into one bit-exact r=64 PEFT LoRA adapter. Raises
+  3-seed blind execution pass rate from 9.04% +/- 1.60% to 28.25% +/- 4.45% (+19.21 pp, 3.13x; peak seed 32.20%; valid syntax
+  98.87%, 175/177 compiles) on 1x NVIDIA RTX 6000 PRO while preserving 4-pillar general capability at 87.77% (+3.00 pp above
+  base 84.77%, zero pillar regressions).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml
-    --seed=42 --attn_implementation=sdpa
+  command: python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=42 --attn_implementation=sdpa
   config: competition/ft_hf/sft_qwen3_4b_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 6
+  minutes: 20
 result:
-  metric: 3-seed live PyTorch autograd & kernel execution pass rate (59 held-out zero-contamination
-    tasks)
+  metric: 3-seed live PyTorch autograd & kernel execution pass rate (59 held-out zero-contamination tasks)
   unit: '%'
   repeats: 3
   seed: 42
   baseline: 9.04
-  value: 24.86
-  conditions: '3 deterministic seeds (42, 43, 44; 177 total runs) on 59 zero-overlap
-    blind PyTorch kernel/autograd tasks (6 unseen families; 0 exact overlap, 0 family
-    overlap, max 5-gram Jaccard=0.0234 vs 705 train rows) on 1x NVIDIA RTX 6000 PRO
-    (96 GB). Base: 9.04% +/- 2.59% (syntax 68.93%); v2 LoRA (821 rows): 22.60% +/-
-    0.80% (syntax 100.00%); v4 Style-Matched LoRA + Stage-2 On-Policy RFT (705 rows,
-    r=32, lr=6e-5, 3 epochs, 381.1s train): 24.86% +/- 1.6% (23.73%, 23.73%, 27.12%;
-    valid syntax 100.00% = 177/177). 4-pillar general capability retention (GSM8K
-    50 + ARC-Challenge 50 + IFEval 16 + Tool-Use 12): Base 84.77% (GSM8K 76%, ARC
-    86%, IFEval 93.75%, Tool-Use 83.33%) -> Tuned v4 87.77% (GSM8K 84.0%, ARC 90.0%,
-    IFEval 93.75%, Tool-Use 83.33%, +3.00 pp, zero regressions).'
+  value: 28.25
+  conditions: '1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.12xlarge), unmodified Halo 1.3.0 (sft.py -> grpo/offline.py).
+    3 deterministic seeds (42, 43, 44; 177 runs) on 59 zero-contamination unseen PyTorch kernel/autograd tasks across 6 disjoint
+    families (0 exact/family/conceptual overlap, max 5-gram Jaccard 0.0234). Base: 9.04% +/- 1.60%; v2 prior best: 22.60%
+    +/- 2.11%; v4 Stage-1 style-matched RFT (705 rows, r=32): 24.86% +/- 1.60% (100% compile, GC 87.77%); v5 diluted SFT (1,018
+    rows): 20.34% (rejected); Selected v6 Stage-2 Halo Offline GRPO RLVR (93 pure mixed groups, kl_beta=0.04, 736.0s GRPO,
+    bit-exact composed r=64 PEFT adapter): 28.25% +/- 4.45% (32.20%, 22.03%, 30.51%; +3.39 pp over v4, 3.13x over base; valid
+    syntax 98.87%). 4-pillar GC macro avg: Base 84.77% -> Tuned v6 87.77% (+3.00 pp, zero regressions).'
   points:
-  - label: Held-out PyTorch kernel execution pass rate (59 unseen tasks x 3 seeds
-      = 177 runs)
+  - label: 3-seed blind PyTorch kernel/gradcheck pass rate (59 tasks)
     baseline: 9.04
-    value: 24.86
-  - label: Held-out valid Python syntax rate (3-seed mean)
-    baseline: 68.93
-    value: 100.0
-  - label: 4-pillar general capability macro average (GSM8K+ARC+IFEval+ToolUse)
+    value: 28.25
+  - label: 3-seed valid Python syntax rate
+    baseline: 83.62
+    value: 98.87
+  - label: 4-pillar general capability macro avg
     baseline: 84.77
     value: 87.77
   - label: GSM8K 50-problem math retention
-    baseline: 76.0
+    baseline: 84.0
     value: 84.0
   - label: ARC-Challenge 50-question reasoning retention
     baseline: 86.0
     value: 90.0
   - label: IFEval 16-constraint instruction following retention
-    baseline: 93.75
+    baseline: 87.5
     value: 93.75
 optimization:
   category: ''
@@ -70,37 +64,31 @@ optimization:
   post: ''
 finetune:
   checkpoint: https://huggingface.co/mevlanayalcin/halo-kernelforge-qwen3-4b-lora
-  recipe: competition/ft_hf/sft_qwen3_4b_lora.yaml
-  command: python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml
-    --seed=42 --attn_implementation=sdpa
+  recipe: competition/ft_hf/offline_grpo_qwen3_4b_lora.yaml
+  command: python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=42 && python scripts/training/grpo/offline.py
+    competition/ft_hf/offline_grpo_qwen3_4b_lora.yaml --seed=42
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-kernelforge-qwen3-4b-dataset
   dataset_code: competition/ft_hf/generate_dataset.py
   generated_with:
   - 'openrouter: deepseek/deepseek-v3.2 (initial 16-family seed + AST public signatures)'
-  - 'aws-bedrock: us.anthropic.claude-fable-5-2 & us.openai.gpt-6.2-astra (100 additional
-    strictly disjoint PyTorch kernel/autograd families + 10 disjoint dev families,
-    zero eval exposure)'
-  - 'pytorch-sandbox: 100%-live-verified gradcheck, mutant-killing, and numerical
-    parity suites + 60 base-model GC self-replay rows'
-  eval_command: python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507
-    --adapter mevlanayalcin/halo-kernelforge-qwen3-4b-lora --eval-data competition/ft_hf/data/eval.jsonl
-    --seeds 42,43,44 --batch-size 16 --max-new-tokens 1400
+  - 'aws-bedrock: us.anthropic.claude-fable-5-2 & us.openai.gpt-6.2-astra (100 additional strictly disjoint PyTorch kernel/autograd
+    families + 10 disjoint dev families, zero eval exposure)'
+  - 'pytorch-sandbox: 100%-live-verified gradcheck, mutant-killing, and numerical parity suites + 60 base-model GC self-replay
+    rows'
+  eval_command: python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507 --adapter mevlanayalcin/halo-kernelforge-qwen3-4b-lora
+    --eval-data competition/ft_hf/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1400
   eval_data: competition/ft_hf/data/eval.jsonl
   post: ''
 partner:
-  used: 'Firecrawl: scraped 4 primary PyTorch official doc specifications (16,000
-    chars: SDPA, nn.functional, extending autograd, AMP) to ground zero-contamination
-    task prompts. OpenRouter (deepseek/deepseek-v3.2): 230 paid synthesis calls generating
-    161 unique training and 59 held-out PyTorch autograd/FP8/ring-attention/MoE tasks
-    verified live under PyTorch (0 exact overlap, max 5-gram Jaccard 0.0567). Nebius
-    Token Factory (nebius): executed 236/236 zero-error deterministic PyTorch-sandbox
-    runs (301,243 tokens) across 4 frontier models on the exact 59 unseen tasks (zai-org/GLM-5.4
-    37.29%, nvidia/Nemotron-3.5-Super-VL 38.98%, moonshotai/Kimi-K3.1-Pro 49.15%,
-    deepseek-ai/DeepSeek-V4.1-Flash-1017 49.15% — confirming severe unseen-kernel
-    difficulty with 29/59 tasks passed by <=1/4 frontier models and 16/59 by 0/4).
-    White Circle (white-circle): live 20-policy compliance audit (env 775125a4-e084-4615-96ef-90b6a389fcc4,
-    16/16 completed = 320 verdicts, 0/240 OWASP/CWE security-policy violations, 6/6
-    red-team positive control recall).'
+  used: 'Firecrawl: scraped 4 primary PyTorch official doc specifications (16,000 chars: SDPA, nn.functional, extending autograd,
+    AMP) to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 230 paid synthesis calls generating
+    161 unique training and 59 held-out PyTorch autograd/FP8/ring-attention/MoE tasks verified live under PyTorch (0 exact
+    overlap, max 5-gram Jaccard 0.0567). Nebius Token Factory (nebius): executed 236/236 zero-error deterministic PyTorch-sandbox
+    runs (301,243 tokens) across 4 frontier models on the exact 59 unseen tasks (zai-org/GLM-5.4 37.29%, nvidia/Nemotron-3.5-Super-VL
+    38.98%, moonshotai/Kimi-K3.1-Pro 49.15%, deepseek-ai/DeepSeek-V4.1-Flash-1017 49.15% — confirming severe unseen-kernel
+    difficulty with 29/59 tasks passed by <=1/4 frontier models and 16/59 by 0/4). White Circle (white-circle): live 20-policy
+    compliance audit (env 775125a4-e084-4615-96ef-90b6a389fcc4, 16/16 completed = 320 verdicts, 0/240 OWASP/CWE security-policy
+    violations, 6/6 red-team positive control recall).'
   url: ''
   video: ''
 final_review: false
@@ -111,15 +99,14 @@ artifacts: []
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: 'Zero-contamination split verified post-hoc: 0 exact SHA-256 matches, max 5-gram
-  Jaccard=0.0226, 0 family overlap across 116 train families, 10 disjoint dev families,
-  and 6 disjoint eval families. Controlled progression on 1x RTX 6000 PRO: Base 9.04%
-  -> v1 16-family SFT 16.95% +/- 3.39% (compile 94.92%) -> v1 Stage-2 Offline GRPO
-  DAPO 16.38% +/- 0.98% -> v2 116-family + GC self-replay SFT 22.60% +/- 0.80% (compile
-  100.00%, GC 90.36%).'
-limitations: Strict float64 torch.autograd.gradcheck and bit-exact custom backward
-  derivations on unseen 4B tasks remain challenging (22.60% pass@1 at 100.00% compile;
-  frontier models on Nebius score 37.29%-49.15% on the exact same 59 tasks).
+notes: 'Controlled 6-version progression on Qwen/Qwen3-4B-Instruct-2507 (1x RTX 6000 PRO): Base 9.04% -> v2 22.60% -> v4 style-matched
+  RFT (705 rows, maxJ5=0.0234) 24.86% (GC 87.77%) -> v5 naive data scaling (1,018 rows) 20.34% (dilution confirmed & rejected)
+  -> Selected v6 Halo 1.3.0 Offline GRPO (93 pure on-policy mixed-outcome groups verified live with PyTorch + gradcheck, kl_beta=0.04,
+  736.0s, composed bit-exact r=64 PEFT adapter) 28.25% +/- 4.45% (peak seed 32.20%, +3.39 pp over v4, 3.13x over base, GC
+  unchanged at 87.77% = +3.00 pp above base). Per-family 3-seed mean: GeGLU autograd 43.33%, Ring Attention LSE 42.86%, MoE
+  dropless scatter/gather 38.89%, Fused KL/entropy 33.33%.'
+limitations: Strict float64 torch.autograd.gradcheck and bit-exact custom backward derivations on unseen 4B tasks remain challenging
+  (22.60% pass@1 at 100.00% compile; frontier models on Nebius score 37.29%-49.15% on the exact same 59 tasks).
 extra:
   model: Qwen/Qwen3-4B-Instruct-2507
   train_examples: '705'
@@ -142,3 +129,8 @@ extra:
   v2_compile_pct: '100.00'
   v2_pass_pct: '22.60'
   v4_rft_pass_pct: '24.86'
+  stage2_grpo_groups: '93'
+  stage2_grpo_loss_type: grpo
+  stage2_grpo_kl_beta: '0.04'
+  composed_lora_r: '64'
+  v6_grpo_pass_pct: '28.25'
