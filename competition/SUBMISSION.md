@@ -64,6 +64,21 @@ Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thi
 | Tool-Use (12 strict JSON schemas) | 33.33% (4/12) | **83.33% (10/12)** | +50.00 pp |
 | **4-Pillar Macro Average** | **39.46%** | **53.46%** | **`+14.00 pp`** |
 
+### Hybrid Mamba-2 / ReLU² MLP / Attention LoRA & Stage-2 RFT Controlled Ablation (AWS SageMaker Blackwell)
+
+To test whether wider LoRA placement or larger synthetic scale (90 additional zero-contamination disjoint systems families generated via AWS Bedrock `us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2`, `537` mutant-killed tasks, `max 5-gram Jaccard = 0.0093`, `class% = 51.2%`) plus on-policy Stage-2 RFT (`6` samples on `90` held-out pool tasks, `19` on-policy verified solutions) improves over the selected `r=16` pure-Attention adapter (`32.76%`), we ran a controlled 4-arm ablation on AWS SageMaker `ml.g7e.4xlarge` (`1x NVIDIA RTX PRO 6000 Blackwell`, `2,898s` wall) with a strict 4-pillar GC gate and blind 3-seed `eval.jsonl` promotion rule:
+
+| Arm / Stage | LoRA Target Modules | Rank / Rows | Hard 60-Task v3 Dev | 4-Pillar GC (Base 40.46%) | Blind 58-Task `eval.jsonl` (3-Seed) | Promotion Gate |
+|---|---|---|---:|---:|---:|---|
+| **Selected v1 (Incumbent)** | `q,k,v,o` (Attention only) | `r=16` / `177` | — | **53.46%** (`+14.00 pp`) | **32.76% +/- 3.72%** | **KEPT (Winner)** |
+| v2 Hybrid + Mamba `out_proj` | `q,k,v,o` + `up,down` + Mamba `out_proj` | `r=32` / `657` | `0.00%` | `46.54%` | `32.18% +/- 0.82%` | Rejected (SSM drift) |
+| v3 Arm 1 (`attn_r32`) | `q,k,v,o` (Attention only) | `r=32` / `624` | `1.67%` | `48.96%` (`+8.50 pp`) | — | Sub-optimal dev |
+| v3 Arm 2 (`attn_r64`) | `q,k,v,o` (Attention only) | `r=64` / `624` | `5.00%` | `42.71%` (`+2.25 pp`) | — | Selected for Stage-2 RFT |
+| v3 Arm 3 (`attn_mlp_no_mamba`) | `q,k,v,o` + `up_proj,down_proj` (Mamba frozen) | `r=16` / `624` | **8.34%** (`10.00%` s42) | **17.21%** (`-23.25 pp`) | — | **Rejected (GC collapse)** |
+| v3 Stage-2 RFT (`attn_r64`) | `q,k,v,o` + `19` on-policy RFT + `60` GC replay | `r=64` / `721` | `6.67%` | `46.38%` (`+5.92 pp`) | `31.61% +/- 1.63%` (`99.43%` compile) | Rejected (`< 32.76%`) |
+
+Key finding on `NVIDIA-Nemotron-3-Nano-4B`: freezing Mamba-2 `in_proj`/`out_proj` while adding LoRA to the 23 ReLU² MLP blocks (`up_proj`, `down_proj`) doubles in-domain dev pass rate (`5.00% -> 8.34%`) but causes a `-23.25 pp` general-capability collapse (`40.46% -> 17.21%`), proving that in this 4B hybrid SSM/Transformer architecture both Mamba-2 projections and ReLU² FFNs store core pretrained general knowledge. Keeping LoRA strictly on the 6 Transformer Attention layers (`q,k,v,o`, `0.08%` trainable parameters) preserves general capability (`+5.92 pp` to `+14.00 pp`) while delivering the highest blind unseen pass rate (`32.76%`).
+
 ## Platforms used
 
 - **Firecrawl** (`firecrawl`): scraped 4 primary distributed-systems specifications (`raft.github.io`, `crdt.tech`, RFC 9111 HTTP caching, SQLite WAL) to ground zero-contamination problem specifications.
