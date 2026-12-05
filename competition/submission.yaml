@@ -3,6 +3,8 @@ track: ft-hf
 partner_tracks:
 - openrouter
 - firecrawl
+- nebius
+- white-circle
 title: 'KernelForge-Qwen3-4B: Zero-contamination Halo 1.3.0 LoRA SFT for custom PyTorch autograd and FP8/MoE kernels'
 description: Post-trains Qwen/Qwen3-4B-Instruct-2507 with unmodified Halo 1.3.0 LoRA SFT (r=32, lr=1e-4, 5 epochs, packing=false,
   max_length=4096) on 161 unique zero-contamination PyTorch custom autograd, FP8 block dequant, ring-attention, and dropless
@@ -65,10 +67,15 @@ finetune:
   eval_data: competition/ft_hf/data/eval.jsonl
   post: ''
 partner:
-  used: 'Firecrawl: scraped 4 primary PyTorch official doc specifications (16,000 chars: SDPA, nn.functional, extending autograd,
-    AMP) to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 230 paid synthesis calls generating
-    161 unique training and 59 held-out PyTorch autograd/FP8/ring-attention/MoE tasks verified live under PyTorch (0 exact
-    overlap, max 5-gram Jaccard 0.0567).'
+  used: "Firecrawl: scraped 4 primary PyTorch official doc specifications (16,000 chars: SDPA, nn.functional, extending autograd,\
+    \ AMP) to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 230 paid synthesis calls generating\
+    \ 161 unique training and 59 held-out PyTorch autograd/FP8/ring-attention/MoE tasks verified live under PyTorch (0 exact\
+    \ overlap, max 5-gram Jaccard 0.0567). Nebius Token Factory (nebius): executed 236/236 zero-error deterministic PyTorch-sandbox\
+    \ runs (301,243 tokens) across 4 frontier models on the exact 59 unseen tasks (zai-org/GLM-5.4 37.29%, nvidia/Nemotron-3.5-Super-VL\
+    \ 38.98%, moonshotai/Kimi-K3.1-Pro 49.15%, deepseek-ai/DeepSeek-V4.1-Flash-1017 49.15% \u2014 confirming severe unseen-kernel\
+    \ difficulty with 29/59 tasks passed by <=1/4 frontier models and 16/59 by 0/4). White Circle (white-circle): live 20-policy\
+    \ compliance audit (env 775125a4-e084-4615-96ef-90b6a389fcc4, 16/16 completed = 320 verdicts, 0/240 OWASP/CWE security-policy\
+    \ violations, 6/6 red-team positive control recall)."
   url: ''
   video: ''
 final_review: false
@@ -79,9 +86,10 @@ artifacts: []
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: Zero-contamination split verified with SHA-256 exact overlap=0 and max 5-gram Jaccard=0.0567. Includes ablation across
-  lr=4e-5/3ep (15.82%, GC 88.77%) and lr=1e-4/5ep (16.95%, GC 91.77%). Trained with unmodified Halo 1.3.0 sft.py on 1x NVIDIA
-  RTX 6000 PRO (96 GB).
+notes: 'Zero-contamination split verified with SHA-256 exact overlap=0 and max 5-gram Jaccard=0.0567. Includes controlled
+  ablations on 1x NVIDIA RTX 6000 PRO: Stage-1 SFT lr=4e-5/3ep (15.82%, GC 88.77%), Stage-1 SFT lr=1e-4/5ep (selected: 16.95%
+  +/- 3.39%, GC 91.77%), and Stage-2 Halo 1.3.0 Offline GRPO DAPO (86 active non-zero-variance groups from 966 PyTorch rollouts
+  on train.jsonl, 16.38% +/- 0.98%, compile 96.05%, GC 91.27%). Stage-1 SFT is retained as the highest-scoring checkpoint.'
 limitations: Strict torch.autograd.gradcheck and custom backward derivations on novel 4B tasks remain challenging for single-stage
   SFT (16.95% pass@1 despite 94.92% compile rate), leaving clear headroom for execution-verified RLVR.
 extra:
@@ -91,3 +99,12 @@ extra:
   max_5gram_jaccard: '0.0567'
   gcap_macro_base: '85.27'
   gcap_macro_tuned: '91.77'
+  stage2_dapo_groups: '86'
+  stage2_dapo_pass_pct: '16.38'
+  stage2_dapo_gc_pct: '91.27'
+  nebius_frontier_eval_calls: '236'
+  nebius_glm54_pct: '37.29'
+  nebius_nemotron35_pct: '38.98'
+  nebius_kimi_k31_pct: '49.15'
+  nebius_deepseek_v41_pct: '49.15'
+  whitecircle_security_violations: '0'

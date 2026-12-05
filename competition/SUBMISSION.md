@@ -36,7 +36,37 @@ Post-training `Qwen/Qwen3-4B-Instruct-2507` with unmodified Halo 1.3.0 LoRA SFT 
 | Tool-Use (12 strict JSON schemas) | 83.33% (10/12) | **83.33% (10/12)** | 0.00 pp |
 | **4-Pillar Macro Average** | **85.27%** | **91.77%** | **`+6.50 pp`** |
 
+
+### Controlled Stage-2 Ablation: Halo 1.3.0 Offline GRPO (DAPO) on `1x RTX 6000 PRO`
+
+To test whether execution-verified offline RL lifts 4B performance further on unseen custom-autograd/FP8 families, we generated `966` (`161 x 6`) PyTorch sandbox-verified rollouts strictly from `train.jsonl` (`27.54%` train rollout pass rate, yielding `86` active non-zero-variance DAPO groups) and ran unmodified `scripts/training/grpo/offline.py competition/ft_hf/offline_grpo_qwen3_4b_lora.yaml` (`loss_type: dapo`, `1,979.5s`):
+
+| Variant (`1x NVIDIA RTX 6000 PRO`) | 3-Seed Unseen Pass Rate | Compile Rate | 4-Pillar GC Macro |
+|---|---:|---:|---:|
+| Base (`Qwen3-4B-Instruct-2507`) | `9.04% +/- 2.59%` | `68.93%` | `85.27%` |
+| Stage-1 LoRA SFT (`lr=4e-5, 3ep`) | `15.82%` | `93.22%` | `88.77%` |
+| **Stage-1 LoRA SFT (`lr=1e-4, 5ep`, selected)** | **`16.95% +/- 3.39%`** | `94.92%` | **`91.77%`** (`+6.50 pp`) |
+| Stage-2 Halo Offline GRPO DAPO (`86` active groups) | `16.38% +/- 0.98%` | **`96.05%`** | `91.27%` (`+6.00 pp`) |
+
+Stage-2 DAPO tightened seed variance (`3.39% -> 0.98%`) and raised compile validity (`94.92% -> 96.05%`), while Stage-1 LoRA SFT kept a `+0.57 pp` edge on mean pass rate and `+0.50 pp` on 4-pillar GC and is therefore selected.
+
+### Frontier Calibration on Nebius Token Factory (`236/236` Live PyTorch Sandbox Runs, 0 API Errors)
+
+Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thinking=False`, `temp=0.0`) on the exact same `59` unseen PyTorch kernel tasks confirms that even frontier models solve less than half of the suite (`29/59` tasks passed by `<=1/4` frontier models, `16/59` by `0/4`):
+
+| Model | PyTorch Execution Pass Rate (59 Tasks) | Valid Syntax | Avg Latency | Total Tokens |
+| :--- | ---: | ---: | ---: | ---: |
+| Base `Qwen3-4B-Instruct-2507` (local) | `9.04% +/- 2.59%` | `68.93%` | local GPU | — |
+| **Halo 1.3.0 LoRA SFT `Qwen3-4B` (ours)** | **`16.95% +/- 3.39%`** | **`94.92%`** | **local GPU** | — |
+| `zai-org/GLM-5.4` (Nebius) | `37.29%` (22/59) | `91.5%` | `19.24s` | `90,596` |
+| `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `38.98%` (23/59) | `88.1%` | `3.46s` | `80,162` |
+| `moonshotai/Kimi-K3.1-Pro` (Nebius) | `49.15%` (29/59) | `96.6%` | `6.27s` | `63,004` |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `49.15%` (29/59) | `93.2%` | `5.94s` | `67,481` |
+
 ## Platforms used
+
+- **Nebius Token Factory** (`nebius`): executed `236/236` zero-error deterministic PyTorch-sandbox evaluations (`301,243` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `59` unseen tasks.
+- **White Circle** (`white-circle`): live 20-policy compliance audit (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/240` OWASP/CWE security-policy violations, `6/6` red-team recall).
 
 - **Firecrawl** (`firecrawl`): scraped 4 official PyTorch primary documentation pages (`16,000` chars across SDPA, `nn.functional`, extending autograd, and AMP) to ground zero-contamination problem specifications.
 - **OpenRouter** (`openrouter`, `deepseek/deepseek-v3.2`): generated the zero-contamination PyTorch kernel training (`161`) and held-out (`59`) task suites prior to live PyTorch sandbox filtering.
