@@ -334,6 +334,7 @@ class _FusedMistral4QueryPrep(torch.autograd.Function):
     ) -> torch.Tensor:
         q_c = q_in.contiguous()
         cos_c = cos.contiguous()
+        assert cos.shape == sin.shape and not cos.requires_grad and not sin.requires_grad
         sin_c = sin.contiguous()
         batch, seq_len, heads, qk_dim = q_c.shape
         has_scale = beta is not None and max_pos is not None and position_ids is not None
@@ -438,6 +439,7 @@ class _FusedMistral4KVPrep(torch.autograd.Function):
         kv_c = kv_b_out.contiguous()
         kr_c = k_rot.contiguous()
         cos_c = cos.contiguous()
+        assert cos.shape == sin.shape and not cos.requires_grad and not sin.requires_grad
         sin_c = sin.contiguous()
         batch, seq_len, heads, _ = kv_c.shape
         half_rope = d_rope // 2
