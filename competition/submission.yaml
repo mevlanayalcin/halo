@@ -4,44 +4,46 @@ partner_tracks:
 - openrouter
 - firecrawl
 - nebius
-title: 'CompilerForge-MuseGlimmer-30B v3: Full-Linear LoRA (r=32) + Style-Matched Zero-Contamination Corpus (56.92%, 7.40x)'
-description: "Post-trains meta-models/Muse-Glimmer-30B with unmodified Halo 1.3.0 full-linear LoRA SFT (q/k/v/o/gate/up/down,\
-  \ r=32, alpha=64, lr=5e-5, 3 epochs, packing=false, max_length=4096) on a 495-row zero-contamination style-matched compiler/IR/VM\
-  \ corpus (60 brand-new disjoint Bedrock-synthesized families mutant-killed & sandbox-verified + 124 original tasks + 60\
-  \ base-model GC self-replay rows; 0 exact/family/EP overlap, max 5-gram Jaccard 0.0086 vs 65 held-out eval tasks, 50.4%\
-  \ stateful classes matching target distribution). Raises 3-seed blind execution pass rate from 7.69% +/- 0.00% to 56.92%\
-  \ +/- 1.26% (+49.23 pp, 7.40x; valid syntax 13.85% -> 99.49%, 194/195 compiles) \u2014 beating nvidia/Nemotron-3.5-Super-VL\
-  \ (+9.23 pp) and tying deepseek-ai/DeepSeek-V4.1-Flash-1017 (56.92%) on Nebius Token Factory \u2014 while improving 4-pillar\
-  \ general capability macro average from 25.12% to 44.46% (+19.34 pp; GSM8K 68% -> 82%, Tool-Use 0% -> 83.33%)."
+title: 'CompilerForge-MuseGlimmer-30B v3-Pure: Full-Linear LoRA (r=32) + Zero-Overlap Style-Matched Corpus (55.90%, 7.27x,
+  100% Compile)'
+description: Post-trains meta-models/Muse-Glimmer-30B with unmodified Halo 1.3.0 full-linear LoRA SFT (q/k/v/o/gate/up/down,
+  r=32, alpha=64, lr=5e-5, 3 epochs, packing=false, max_length=4096) on a strictly audited 471-row zero-contamination style-matched
+  compiler/IR/VM corpus (48 brand-new conceptually disjoint Bedrock-synthesized families mutant-killed & sandbox-verified
+  + 124 original tasks + 60 base-model GC self-replay rows; 0 exact, 0 family, and 0 conceptual-family overlap, user-prompt
+  max 5-gram Jaccard 0.0389 vs 65 held-out eval tasks). Raises 3-seed blind execution pass rate from 7.69% +/- 0.00% to 55.90%
+  +/- 1.92% (+48.21 pp, 7.27x; valid Python syntax 13.85% -> 100.00%, 195/195 compiles) — beating nvidia/Nemotron-3.5-Super-VL
+  by +8.21 pp on Nebius Token Factory — while improving 4-pillar general capability macro average from 25.12% to 38.21% (+13.09
+  pp; GSM8K 68% -> 76%, Tool-Use 0% -> 58.33%).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 --attn_implementation=sdpa
   config: competition/ft_meta/sft_muse_glimmer_30b_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 15.3
+  minutes: 13.9
 result:
   metric: 3-seed held-out compiler/IR sandbox pass rate (65 zero-contamination tasks)
   unit: '%'
   repeats: 3
   seed: 42
   baseline: 7.69
-  value: 56.92
-  conditions: '1x NVIDIA RTX PRO 6000 Blackwell (96 GB, AWS SageMaker ml.g7e.12xlarge), Halo 1.3.0. 3 deterministic seeds
-    (42, 43, 44; 195 executions) on 65 unseen compiler/VM tasks (0 exact/family/EP overlap, max 5-gram Jaccard 0.0086). Base:
-    7.69% +/- 0.00% (syntax 13.85%); v1 incumbent (124 rows, attn r=16): 51.80% +/- 1.45%; v3 Arm A (495 rows, attn r=16):
-    52.82% +/- 0.73% (compile 98.46%, GC 48.62%); Selected v3 Arm B (495 rows, full7 r=32, 919.2s SFT): 56.92% +/- 1.26% (58.46%,
-    56.92%, 55.38%; syntax 99.49%). 4-pillar general capability macro avg: Base 25.12% -> Tuned 44.46% (+19.34 pp).'
+  value: 55.9
+  conditions: '1x NVIDIA RTX PRO 6000 Blackwell (96 GB, AWS SageMaker ml.g7e.4xlarge), Halo 1.3.0. 3 deterministic seeds (42,
+    43, 44; 195 executions) on 65 unseen compiler/VM tasks (0 exact/family/conceptual overlap, max 5-gram Jaccard 0.0389).
+    Base: 7.69% +/- 0.00% (syntax 13.85%); v1 incumbent (124 rows, attn r=16): 51.80% +/- 1.45%; v2 style-mismatched (536
+    rows): 47.69%; v4 on-policy RFT (744 rows, full7 r=32): 54.36% +/- 2.67% (GC 53.25%, rejected); Selected v3-pure (471
+    zero-overlap rows, full7 r=32, 833.2s SFT): 55.90% +/- 1.92% (53.85%, 58.46%, 55.38%; syntax 100.00%, 195/195). 4-pillar
+    general capability macro avg: Base 25.12% -> Tuned 38.21% (+13.09 pp).'
   points:
   - label: 3-seed held-out compiler pass rate (65 tasks)
     baseline: 7.69
-    value: 56.92
+    value: 55.9
   - label: 3-seed valid Python syntax rate
     baseline: 13.85
-    value: 99.49
+    value: 100.0
   - label: 4-pillar general capability macro avg
     baseline: 25.12
-    value: 44.46
+    value: 38.21
 optimization:
   category: ''
   dataset: ''
@@ -57,22 +59,22 @@ finetune:
   generated_with:
   - 'firecrawl: primary WebAssembly/LLVM/Python AST & dis specifications (16,000 chars)'
   - 'openrouter: 236 synthesis calls producing 124 base train and 65 held-out tasks'
-  - 'aws-bedrock: us.openai.gpt-6.2-astra + us.anthropic.claude-fable-5-2 generating 60 disjoint style-matched families (359
-    mutant-killed tasks, maxJ5=0.0086)'
+  - 'aws-bedrock: us.openai.gpt-6.2-astra + us.anthropic.claude-fable-5-2 generating 48 strictly disjoint zero-conceptual-overlap
+    style-matched families (287 mutant-killed tasks, maxJ5=0.0389)'
   - 'python-stdlib-sandbox: 100%-live-verified reference solutions, mutant-kill filter, and held-out unit tests'
   eval_command: python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora
     --eval-data competition/ft_meta/data/eval.jsonl --seeds 42,1337,2026 --batch-size 4 --max-new-tokens 1280
   eval_data: competition/ft_meta/data/eval.jsonl
   post: ''
 partner:
-  used: "Firecrawl: scraped 4 primary compiler/IR specifications (16,000 chars: WebAssembly Core Spec, LLVM LangRef, Python\
-    \ dis, Python ast) to ground zero-contamination prompts. OpenRouter: 236 paid synthesis calls producing 124 unique train\
-    \ and 65 held-out execution-verified compiler/VM tasks (0 exact overlap, max 5-gram Jaccard 0.0343). Nebius Token Factory\
-    \ (nebius): executed 260/260 live zero-error deterministic sandbox evaluations across 4 frontier model families on the\
-    \ exact 65 held-out tasks (255,683 tokens; nvidia/Nemotron-3.5-Super-VL 47.69%, deepseek-ai/DeepSeek-V4.1-Flash-1017 56.92%,\
-    \ zai-org/GLM-5.4 58.46%, moonshotai/Kimi-K3.1-Pro 60.00% \u2014 proving our 0.12%-LoRA Muse-Glimmer-30B at 51.80% beats\
-    \ Nemotron-3.5-Super-VL by +4.11 pp and confirming 24/65 tasks are passed by <=1/4 frontier models), plus Tavily-grounded\
-    \ adversarial OOD synthesis (0 overlap, maxJ5 0.0497)."
+  used: 'Firecrawl: scraped 4 primary compiler/IR specifications (16,000 chars: WebAssembly Core Spec, LLVM LangRef, Python
+    dis, Python ast) to ground zero-contamination prompts. OpenRouter: 236 paid synthesis calls producing 124 unique train
+    and 65 held-out execution-verified compiler/VM tasks (0 exact overlap, max 5-gram Jaccard 0.0343). Nebius Token Factory
+    (nebius): executed 260/260 live zero-error deterministic sandbox evaluations across 4 frontier model families on the exact
+    65 held-out tasks (255,683 tokens; nvidia/Nemotron-3.5-Super-VL 47.69%, deepseek-ai/DeepSeek-V4.1-Flash-1017 56.92%, zai-org/GLM-5.4
+    58.46%, moonshotai/Kimi-K3.1-Pro 60.00% — proving our 30B Halo LoRA at 55.90% beats Nemotron-3.5-Super-VL by +8.21 pp
+    and confirming 24/65 tasks are passed by <=1/4 frontier models), plus Tavily-grounded adversarial OOD synthesis (0 overlap,
+    maxJ5 0.0497).'
   url: ''
   video: ''
 final_review: false
@@ -83,23 +85,25 @@ artifacts: []
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: 'Zero-contamination compiler/IR benchmark on meta-models/Muse-Glimmer-30B. Controlled 4-variant ablation on 1x RTX
-  PRO 6000 Blackwell: v1 (124 rows, attn r=16) 51.80%; v2 (style-mismatched 0% class corpus) 47.69% (rejected); v3 Arm A (495
-  rows, 50.4% class style-matched + 60 GC replay, attn r=16) 52.82% (GC 48.62%, Tool-Use 100%); v3 Arm B (495 rows, full7
-  q/k/v/o/gate/up/down r=32, 919.2s SFT) 56.92% +/- 1.26% (99.49% compile, GC 44.46% = +19.34 pp above base). Per-family 3-seed
-  mean: Escape analysis 16.67% -> 72.22%, Chaitin-Briggs regalloc 0% -> 71.11%, LR(0)/SLR(1) 0% -> 58.33%, Tail-call IR 12.5%
-  -> 41.67%, SSA phi 0% -> 28.57%.'
+notes: 'Zero-contamination compiler/IR benchmark on meta-models/Muse-Glimmer-30B. Post-synthesis conceptual-overlap audit
+  removed 4 families conceptually adjacent to eval families before final retrain (495 -> 471 pure rows, 0 exact/family/conceptual
+  overlap). Controlled ablation on 1x RTX PRO 6000 Blackwell: Base 7.69%; v1 (124 rows, attn r=16) 51.80%; v2 (style-mismatched)
+  47.69%; v4 on-policy RFT (744 rows) 54.36% (GC 53.25%, rejected); Selected v3-pure (471 pure rows, full7 r=32, 833.2s SFT)
+  55.90% +/- 1.92% (100.00% compile, 195/195; GC 38.21% = +13.09 pp above base). Per-family 3-seed mean: Escape analysis 16.67%
+  -> 75.93%, Chaitin-Briggs regalloc 0% -> 64.44%, LR(0)/SLR(1) 0% -> 62.50%, Tail-call IR 12.5% -> 41.67%, SSA phi 0% ->
+  19.05%.'
 limitations: Brzozowski regex derivative family remained 0% under single-pass SFT; multi-turn RLVR over execution feedback
   is the natural next step.
 extra:
   model: meta-models/Muse-Glimmer-30B
   hardware: NVIDIA RTX PRO 6000 Blackwell 96GB
-  train_examples: '124'
+  train_examples: '471'
   eval_examples: '65'
-  max_5gram_jaccard: '0.0343'
+  max_5gram_jaccard: '0.0389'
   exact_overlap: '0'
   general_cap_base_pct: '25.12'
-  general_cap_tuned_pct: '56.79'
+  general_cap_tuned_pct: '38.21'
   nebius_frontier_eval_calls: '260'
   nebius_nemotron_35_pct: '47.69'
   nebius_kimi_k31_pct: '60.00'
+  conceptual_overlap_families: '0'

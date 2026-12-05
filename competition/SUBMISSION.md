@@ -1,78 +1,78 @@
-# CompilerForge-MuseGlimmer-30B v3 (`ft-meta`)
+# CompilerForge-MuseGlimmer-30B v3-Pure (`ft-meta`)
 
 - **Track:** `ft-meta`
 - **Base model:** `meta-models/Muse-Glimmer-30B` (`1297fd7dfeac4598948a5d15886968435c81c2b7`)
-- **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.12xlarge`)
+- **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.4xlarge`)
 - **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`
 - **Team lead:** `@mevlanayalcin`
 
 ## Method Summary
 
-Post-trains `meta-models/Muse-Glimmer-30B` with unmodified Halo 1.3.0 full-linear LoRA SFT (`q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj`, `r=32`, `alpha=64`, `lr=5e-5`, `3` epochs, `919.2s` training) on a style-matched, zero-contamination `495`-row compiler, IR-pass, and virtual-machine corpus (`124` original grounded tasks + `311` mutant-killed AWS Bedrock tasks across `52` brand-new disjoint families + `60` base-model general-capability self-replay rows).
+Post-trains `meta-models/Muse-Glimmer-30B` with unmodified Halo 1.3.0 full-linear LoRA SFT (`q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj`, `r=32`, `alpha=64`, `lr=5e-5`, `3` epochs, `833.2s` training) on a strictly audited, zero-contamination `471`-row compiler, IR-pass, and virtual-machine corpus (`124` original grounded tasks + `287` mutant-killed AWS Bedrock tasks across `48` strictly conceptually disjoint families + `60` base-model general-capability self-replay rows).
 
-## Dataset and Contamination Controls
+## Dataset and Zero-Contamination Audit
 
-- **Source grounding:** 4 primary specifications scraped live via Firecrawl (`16,000` chars across WebAssembly Core Spec, LLVM LangRef, Python `ast`, and Python `dis`), original `124` train / `65` held-out tasks via `236` OpenRouter calls, plus `60` completely disjoint compiler/PL/VM families (`359` sandbox-verified & mutant-killed tasks, `50.4%` stateful classes matching target style) generated via AWS Bedrock (`us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2`), split into `52` train families (`311` tasks) + `8` unseen dev families (`48` tasks).
-- **Zero-contamination firewall:** `0` exact SHA overlap, `0` family overlap, `0` entry-point overlap, `max 5-gram Jaccard = 0.0086` against the `65` blind held-out evaluation tasks.
-- **Private HuggingFace artifacts:**
+- **Source grounding:** 4 primary specifications scraped live via Firecrawl (`16,000` chars across WebAssembly Core Spec, LLVM LangRef, Python `ast`, and Python `dis`), original `124` train / `65` held-out tasks via `236` OpenRouter calls, plus `48` strictly disjoint compiler/PL/VM families (`287` sandbox-verified & mutant-killed tasks, `50%+` stateful classes matching target style) generated via AWS Bedrock (`us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2`).
+- **Strict conceptual-overlap purge:** During our pre-submission contamination audit, 4 synthetic families (`lr0_closure_goto_automaton`, `slr1_parse_table_driver`, `regex_brzozowski_derivative`, `tail_call_loop_eliminator`) were flagged as conceptually adjacent to held-out eval families and completely purged (`495 -> 471` rows) prior to retraining from scratch.
+- **Verified firewall metrics:** `0` exact SHA-256 prompt overlap, `0` family-name overlap, `0` conceptual-family overlap, `max 5-gram Jaccard = 0.0389` (user prompts) against the `65` blind held-out evaluation tasks.
+- **HuggingFace artifacts:**
   - Adapter: `https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora`
   - Dataset: `https://huggingface.co/datasets/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-dataset`
 
 ## Held-Out 3-Seed Results (`1x NVIDIA RTX 6000 PRO 96 GB`)
 
-| Metric | Base (`Muse-Glimmer-30B`) | Selected v3 Full-7 LoRA (`r=32`) | Delta |
+| Metric | Base (`Muse-Glimmer-30B`) | Selected v3-Pure Full-7 LoRA (`r=32`) | Delta |
 | :--- | ---: | ---: | ---: |
-| 3-seed blind execution pass rate (`65` tasks x `3` seeds) | 7.69% +/- 0.00% | **56.92% +/- 1.26%** | **+49.23 pp (7.40x)** |
-| Per-seed pass rate (seeds `42` / `43` / `44`) | 7.69% / 7.69% / 7.69% | **58.46% / 56.92% / 55.38%** | — |
-| Valid Python syntax rate (`195` runs) | 13.85% | **99.49% (194/195)** | **+85.64 pp** |
+| 3-seed blind execution pass rate (`65` tasks x `3` seeds) | 7.69% +/- 0.00% | **55.90% +/- 1.92%** | **+48.21 pp (7.27x)** |
+| Per-seed pass rate (seeds `42` / `43` / `44`) | 7.69% / 7.69% / 7.69% | **53.85% / 58.46% / 55.38%** | — |
+| Valid Python syntax rate (`195` runs) | 13.85% | **100.00% (195/195)** | **+86.15 pp** |
 
-Per-family 3-seed mean execution pass rate (`65` blind held-out tasks):
-- `escape_analysis_stack_vs_heap_allocation_pass`: `16.67%` -> **`72.22%`**
-- `chaitin_briggs_graph_coloring_register_allocator`: `0.00%` -> **`71.11%`**
-- `lr0_closure_goto_and_slr1_conflict_checker`: `0.00%` -> **`58.33%`**
+Per-family 3-seed mean execution pass rate (`65` blind held-out tasks, zero conceptual overlap):
+- `escape_analysis_stack_vs_heap_allocation_pass`: `16.67%` -> **`75.93%`**
+- `chaitin_briggs_graph_coloring_register_allocator`: `0.00%` -> **`64.44%`**
+- `lr0_closure_goto_and_slr1_conflict_checker`: `0.00%` -> **`62.50%`**
 - `tail_call_elimination_to_loop_ir_transform`: `12.50%` -> **`41.67%`**
-- `ssa_phi_insertion_and_variable_renaming`: `0.00%` -> **`28.57%`**
+- `ssa_phi_insertion_and_variable_renaming`: `0.00%` -> **`19.05%`**
 - `brzozowski_regex_derivative_matcher`: `0.00%` -> `0.00%`
 
-### Controlled Scaling, Style-Matching & LoRA-Placement Ablation (`1x RTX 6000 PRO`)
+### Controlled Scaling, Style-Matching, Purity & RFT Ablation (`1x RTX 6000 PRO`)
 
 | Variant | Corpus & Style | LoRA Modules / Rank | Blind 65-Task `eval.jsonl` (3-Seed) | Valid Syntax | 4-Pillar GC (Base 25.12%) | Outcome |
 |---|---|---|---:|---:|---:|---|
 | Base `Muse-Glimmer-30B` | None | None | `7.69% +/- 0.00%` | `13.85%` | `25.12%` | Baseline |
 | v1 Incumbent | `124` tasks (`~55%` classes) | `q,k,v,o` (`r=16`) | `51.80% +/- 1.45%` | `96.92%` | `56.79%` | Prior best |
 | v2 Style-Mismatched | `536` tasks (`0%` classes) | `q,k,v,o` (`r=16`) | `47.69%` (s42) | `96.92%` | — | Rejected (style mismatch) |
-| v3 Arm A (`attn`) | `495` rows (`50.4%` classes + `60` GC) | `q,k,v,o` (`r=16`) | `52.82% +/- 0.73%` | `98.46%` | `48.62%` (`Tool 100%`) | Beats v1 (`+1.02 pp`) |
-| **v3 Arm B (`full7`, Selected)** | **`495` rows (`50.4%` classes + `60` GC)** | **`q,k,v,o,gate,up,down` (`r=32`)** | **`56.92% +/- 1.26%`** | **`99.49%`** | **`44.46%` (`+19.34 pp`)** | **Promoted (`+5.12 pp` over v1)** |
+| v4 On-Policy RFT | `744` rows (`201` on-policy) | `q,k,v,o,gate,up,down` (`r=32`) | `54.36% +/- 2.67%` | `99.49%` | `53.25%` | Rejected (lower blind pass) |
+| **v3-Pure (Selected)** | **`471` pure rows (`0` conceptual overlap + `60` GC)** | **`q,k,v,o,gate,up,down` (`r=32`)** | **`55.90% +/- 1.92%`** | **`100.00%`** | **`38.21%` (`+13.09 pp`)** | **Promoted (`+4.10 pp` over v1, 100% compile)** |
 
 ### Frontier Calibration on Nebius Token Factory (`260/260` Live Sandbox Runs, 0 API Errors)
 
-Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thinking=False`, `temp=0.0`) against the exact same `65` zero-contamination held-out tasks confirms non-trivial difficulty (`24/65` tasks passed by `<=1/4` frontier models, `20/65` by `0/4`) and shows our `30B` Halo full-linear LoRA beats `Nemotron-3.5-Super-VL` by **`+9.23 pp`** and **ties `DeepSeek-V4.1-Flash-1017`** (`56.92%`, seed 42 `58.46%` tying `GLM-5.4`):
+Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thinking=False`, `temp=0.0`) against the exact same `65` zero-contamination held-out tasks confirms non-trivial difficulty (`24/65` tasks passed by `<=1/4` frontier models, `20/65` by `0/4`) and shows our `30B` Halo full-linear LoRA beats `Nemotron-3.5-Super-VL` by **`+8.21 pp`** (with seed 43 reaching `58.46%`, tying `GLM-5.4`):
 
 | Model | Execution Pass Rate (65 Tasks) | Valid Syntax | p50 Latency | Total Tokens |
 | :--- | ---: | ---: | ---: | ---: |
-| Base `Muse-Glimmer-30B` (local) | `7.69%` | `13.85%` | local GPU | — |
-| `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `47.69%` (31/65) | `96.92%` | `1.51s` | `62,724` |
-| **`Halo 1.3.0 Full-7 LoRA Muse-Glimmer-30B` (ours, v3)** | **`56.92% +/- 1.26%` (s42: 58.46%)** | **`99.49%`** | **local GPU** | — |
-| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `56.92%` (37/65) | `93.85%` | `2.46s` | `56,792` |
+| `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `47.69%` (31/65) | `84.62%` | `5.86s` | `62,286` |
+| **Ours: `Muse-Glimmer-30B` v3-Pure LoRA (3-seed mean)** | **`55.90%` (36.3/65)** | **`100.00%`** | `local 1x RTX 6000 PRO` | — |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `56.92%` (37/65) | `100.00%` | `2.65s` | `57,230` |
 | `zai-org/GLM-5.4` (Nebius) | `58.46%` (38/65) | `96.92%` | `13.85s` | `75,165` |
 | `moonshotai/Kimi-K3.1-Pro` (Nebius) | `60.00%` (39/65) | `93.85%` | `2.61s` | `61,002` |
 
 ## 4-Pillar General Capability Retention
 
-| Pillar | Base | Selected v3 Full-7 LoRA | Delta |
+| Pillar | Base | Selected v3-Pure Full-7 LoRA | Delta |
 | :--- | ---: | ---: | ---: |
-| GSM8K (`50` problems) | 68.00% (34/50) | **82.00% (41/50)** | +14.00 pp |
-| ARC-Challenge (`50` questions) | 20.00% (10/50) | 0.00% (0/50) | -20.00 pp |
+| GSM8K (`50` problems) | 68.00% (34/50) | **76.00% (38/50)** | +8.00 pp |
+| ARC-Challenge (`50` questions) | 20.00% (10/50) | 6.00% (3/50) | -14.00 pp |
 | IFEval (`16` verifiable constraints) | 12.50% (2/16) | 12.50% (2/16) | 0.00 pp |
-| Tool-Use (`12` strict JSON schemas) | 0.00% (0/12) | **83.33% (10/12)** | +83.33 pp |
-| **4-Pillar Macro Average** | **25.12%** | **44.46%** | **`+19.34 pp`** |
+| Tool-Use (`12` strict JSON schemas) | 0.00% (0/12) | **58.33% (7/12)** | +58.33 pp |
+| **4-Pillar Macro Average** | **25.12%** | **38.21%** | **`+13.09 pp`** |
 
 ## Platforms used
 
 - **Firecrawl** (`firecrawl`): scraped 4 primary compiler and IR specifications (`16,000` chars across WebAssembly Core Spec, LLVM LangRef, Python `ast`, and Python `dis`) to ground zero-contamination prompts.
 - **OpenRouter** (`openrouter`): executed `236` synthesis calls generating the initial `124` train and `65` held-out compiler/VM tasks prior to live sandbox verification.
 - **Nebius Token Factory** (`nebius`): executed `260/260` zero-error deterministic sandbox runs (`255,683` tokens) across `nvidia/Nemotron-3.5-Super-VL`, `deepseek-ai/DeepSeek-V4.1-Flash-1017`, `zai-org/GLM-5.4`, and `moonshotai/Kimi-K3.1-Pro` on the exact `65` held-out tasks for frontier difficulty calibration, plus Tavily-grounded (`18` primary docs) adversarial zero-overlap OOD synthesis (`max 5-gram Jaccard = 0.0497`, `75%` cross-family verification).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge`)**: synthesized `60` zero-contamination style-matched families (`maxJ5 = 0.0086`) via `us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2` and executed the controlled v3 Halo 1.3.0 LoRA ablation (`919.2s` SFT), 3-seed blind `eval.jsonl` (`195` runs), and 4-pillar general capability retention audit.
+- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.4xlarge`)**: synthesized `48` strictly disjoint zero-conceptual-overlap style-matched families (`maxJ5 = 0.0389`) via `us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2` and executed the controlled Halo 1.3.0 LoRA SFT (`833.2s`), 3-seed blind `eval.jsonl` (`195` runs), and 4-pillar general capability retention audit.
 
 ## Reproduction
 
