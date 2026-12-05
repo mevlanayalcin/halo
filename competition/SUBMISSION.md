@@ -9,7 +9,22 @@
 - **Team lead:** `@mevlanayalcin`
 - **Branch:** `ft-mistral`
 
+
+### Frontier Calibration on Nebius Token Factory (`316/316` Live Exploit-Sandbox Runs, 0 API Errors)
+
+Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thinking=False`, `temp=0.0`) on the exact same `79` held-out security remediation tasks confirms that our 8B Halo 1.3.0 White Circle 20-policy RLVR `Ministral-3-8B` (`100.00%` across all 3 seeds) **beats all 4 of 4 frontier models by `+6.33 pp` to `+36.71 pp`**:
+
+| Model | Security Remediation Pass Rate (79 Tasks) | Valid Syntax | Total Tokens |
+| :--- | ---: | ---: | ---: |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `63.29%` (50/79) | `93.7%` | `106,002` |
+| `zai-org/GLM-5.4` (Nebius) | `70.89%` (56/79) | `81.0%` | `120,451` |
+| `moonshotai/Kimi-K3.1-Pro` (Nebius) | `87.34%` (69/79) | `91.1%` | `72,714` |
+| `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `93.67%` (74/79) | `98.7%` | `69,595` |
+| **Halo 1.3.0 White Circle RLVR `Ministral-3-8B` (ours)** | **`100.00% +/- 0.00%` (79/79 x 3 seeds)** | **`100.0%`** | — |
+
 ## Platforms used
+
+- **Nebius Token Factory** (`nebius`): executed `316/316` zero-error deterministic exploit-sandbox evaluations (`368,762` tokens) across `DeepSeek-V4.1-Flash-1017`, `GLM-5.4`, `Kimi-K3.1-Pro`, and `Nemotron-3.5-Super-VL` on the exact `79` held-out tasks (our 8B White Circle RLVR model beats all 4/4 frontier models).
 
 | Platform | Role in this track | Verified evidence |
 |---|---|---|
