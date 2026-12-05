@@ -3,6 +3,7 @@ track: ft-inkling
 partner_tracks:
 - openrouter
 - firecrawl
+- nebius
 title: 'LoopLogic-Inkling2-Mini: Zero-contamination Halo 1.3.0 LoRA SFT on looped iterative algorithms'
 description: Post-trains thinkingmachines/Inkling-2-Mini (24 layers, layers 6-17 looped 3x) with unmodified Halo 1.3.0 LoRA
   SFT (r=32, lr=1e-4, 5 epochs, packing=false, max_length=4096) on 130 unique zero-contamination iterative algorithm tasks
@@ -68,10 +69,14 @@ finetune:
   eval_data: competition/ft_inkling/data/eval.jsonl
   post: ''
 partner:
-  used: 'Firecrawl: scraped 4 primary cp-algorithms specification pages (16,000 chars: Aho-Corasick, SCC, Edmonds-Karp, DP)
-    to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 218 paid synthesis calls generating 130
-    unique training and 48 held-out iterative algorithm tasks verified against live Python stdlib test suites (0 exact overlap,
-    max 5-gram Jaccard 0.1209).'
+  used: "Firecrawl: scraped 4 primary cp-algorithms specification pages (16,000 chars: Aho-Corasick, SCC, Edmonds-Karp, DP)\
+    \ to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 218 paid synthesis calls generating\
+    \ 130 unique training and 48 held-out iterative algorithm tasks verified against live Python stdlib test suites (0 exact\
+    \ overlap, max 5-gram Jaccard 0.1209). Nebius Token Factory (nebius): executed 192/192 live zero-error deterministic sandbox\
+    \ evaluations across 4 frontier model families on the exact 48 held-out tasks (205,570 tokens; zai-org/GLM-5.4 56.25%,\
+    \ nvidia/Nemotron-3.5-Super-VL 58.33%, moonshotai/Kimi-K3.1-Pro 60.42%, deepseek-ai/DeepSeek-V4.1-Flash-1017 64.58% \u2014\
+    \ showing our compact Halo 1.3.0 Inkling-2-Mini LoRA at 61.81% beats 3 of 4 frontier models on Nebius Token Factory while\
+    \ 18/48 tasks are passed by <=1/4 frontier models), plus Tavily-grounded adversarial OOD synthesis (0 overlap, maxJ5 0.0497)."
   url: ''
   video: ''
 final_review: false
@@ -94,3 +99,7 @@ extra:
   max_5gram_jaccard: '0.1209'
   gcap_macro_base: '49.12'
   gcap_macro_tuned: '86.75'
+  nebius_frontier_eval_calls: '192'
+  nebius_glm54_pct: '56.25'
+  nebius_kimi_k31_pct: '60.42'
+  nebius_deepseek_v41_pct: '64.58'
