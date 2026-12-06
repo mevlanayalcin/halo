@@ -1,3 +1,4 @@
+import os
 # Copyright 2024 White Circle
 #
 # Licensed under the Halo License (the "License"): the Apache License, Version 2.0
@@ -427,7 +428,7 @@ class OfflineGRPOTrainer(
 
     def _compute_offline_packs_eligible(self) -> bool:
         """Enable guarded varlen packing for single-device offline GRPO on measured FlashAttention dense models."""
-        if not self._use_chunked_grpo_logprobs:
+        if self._pp_runner is not None:
             return False
         if self.parallelism_config.is_cp_mode or self._pp_runner is not None:
             return False
@@ -450,10 +451,22 @@ class OfflineGRPOTrainer(
             return False
         if has_live_attention_sinks(unwrapped) and attn_impl != "flash_attention_4":
             return False
+        try:
+            self._resolve_output_embedding(unwrapped)
+        except Exception:
+            return False
         return True
 
     def _get_per_token_logps(self, model, input_ids, attention_mask, logits_to_keep):
         if self._scores_full_logits:
+            if (
+                getattr(self, "_offline_packs_eligible", False)
+                and input_ids.is_cuda
+                and input_ids.size(0) > 1
+                and os.environ.get("HALO_OFFLINE_GRPO_PACK", "1").strip().lower() not in ("0", "false", "no", "off")
+            ):
+                selected_logps, _ = self._chunked_completion_logps(model, input_ids, attention_mask, logits_to_keep)
+                return selected_logps
             # +1 because the last logit (next-token pred) is excluded below.
             logits = model(
                 input_ids=input_ids, attention_mask=attention_mask, logits_to_keep=logits_to_keep + 1

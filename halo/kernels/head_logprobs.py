@@ -485,6 +485,158 @@ def _validate_low_rank(hidden: torch.Tensor, weight: torch.Tensor, low_rank: Seq
             )
 
 
+
+
+try:
+    import triton
+    import triton.language as tl
+
+    _HAS_TRITON = True
+except Exception:
+    _HAS_TRITON = False
+
+
+if _HAS_TRITON:
+    @triton.jit
+    def _selective_log_softmax_fwd_kernel(
+        logits_ptr,
+        targets_ptr,
+        out_logp_ptr,
+        out_lse_ptr,
+        stride_l_row,
+        V: tl.constexpr,
+        BLOCK_V: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        row_ptr = logits_ptr + row * stride_l_row
+        tgt = tl.load(targets_ptr + row).to(tl.int32)
+        m = tl.full((), float("-inf"), dtype=tl.float32)
+        s = tl.zeros((), dtype=tl.float32)
+        for v0 in tl.range(0, V, BLOCK_V):
+            offs = v0 + tl.arange(0, BLOCK_V)
+            mask = offs < V
+            x = tl.load(row_ptr + offs, mask=mask, other=float("-inf")).to(tl.float32)
+            block_m = tl.max(x, axis=0)
+            new_m = tl.maximum(m, block_m)
+            s = s * tl.exp(m - new_m) + tl.sum(tl.exp(x - new_m), axis=0)
+            m = new_m
+        lse = m + tl.log(s)
+        tl.store(out_lse_ptr + row, lse)
+        valid = (tgt >= 0) & (tgt < V)
+        t_val = tl.load(row_ptr + tl.where(valid, tgt, 0), mask=valid, other=0.0).to(tl.float32)
+        tl.store(out_logp_ptr + row, tl.where(valid, t_val - lse, 0.0))
+
+    @triton.jit
+    def _selective_log_softmax_bwd_kernel(
+        logits_ptr,
+        lse_ptr,
+        targets_ptr,
+        grad_out_ptr,
+        dlogits_ptr,
+        stride_l_row,
+        stride_dl_row,
+        V: tl.constexpr,
+        BLOCK_V: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        vb = tl.program_id(1)
+        offs = vb * BLOCK_V + tl.arange(0, BLOCK_V)
+        mask = offs < V
+        tgt = tl.load(targets_ptr + row).to(tl.int32)
+        valid = (tgt >= 0) & (tgt < V)
+        g = tl.where(valid, tl.load(grad_out_ptr + row).to(tl.float32), 0.0)
+        lse = tl.load(lse_ptr + row).to(tl.float32)
+        x = tl.load(logits_ptr + row * stride_l_row + offs, mask=mask, other=0.0).to(tl.float32)
+        p = tl.exp(x - lse)
+        is_tgt = offs == tgt
+        dx = g * (tl.where(is_tgt, 1.0, 0.0) - p)
+        tl.store(dlogits_ptr + row * stride_dl_row + offs, dx, mask=mask)
+
+
+class _DenseSelectiveLogSoftmaxFn(torch.autograd.Function):
+    """Exact fp32-accumulated selective log-softmax over 2-D ``[N, V]`` logits with zero ``[N, V]`` fp32 softmax buffer."""
+
+    @staticmethod
+    def forward(ctx, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        logits_c = logits.contiguous()
+        targets_c = targets.contiguous()
+        n_rows, vocab_size = logits_c.shape
+        out_logp = torch.empty((n_rows,), device=logits_c.device, dtype=torch.float32)
+        out_lse = torch.empty((n_rows,), device=logits_c.device, dtype=torch.float32)
+        if n_rows > 0:
+            BLOCK_V = 4096
+            _selective_log_softmax_fwd_kernel[(n_rows,)](
+                logits_c,
+                targets_c,
+                out_logp,
+                out_lse,
+                logits_c.stride(0),
+                V=vocab_size,
+                BLOCK_V=BLOCK_V,
+                num_warps=8,
+            )
+        ctx.save_for_backward(logits_c, out_lse, targets_c)
+        return out_logp
+
+    @staticmethod
+    def backward(ctx, grad_out: torch.Tensor):
+        logits_c, out_lse, targets_c = ctx.saved_tensors
+        n_rows, vocab_size = logits_c.shape
+        grad_out_c = grad_out.contiguous()
+        dlogits = torch.empty_like(logits_c)
+        if n_rows > 0:
+            BLOCK_V = 4096
+            grid = (n_rows, (vocab_size + BLOCK_V - 1) // BLOCK_V)
+            _selective_log_softmax_bwd_kernel[grid](
+                logits_c,
+                out_lse,
+                targets_c,
+                grad_out_c,
+                dlogits,
+                logits_c.stride(0),
+                dlogits.stride(0),
+                V=vocab_size,
+                BLOCK_V=BLOCK_V,
+                num_warps=8,
+            )
+        return dlogits, None
+
+
+def _dense_head_logprobs_eligible(
+    flat_hidden: torch.Tensor,
+    weight: torch.Tensor,
+    flat_targets: torch.Tensor,
+    bias: torch.Tensor | None,
+    temperature: float,
+    logit_scale: float | None,
+    softcap: float | None,
+    compute_entropy: bool,
+    low_rank: Sequence[LowRankDelta],
+) -> bool:
+    if not _HAS_TRITON or not flat_hidden.is_cuda:
+        return False
+    if os.environ.get("HALO_HEAD_DENSE_LOGPROBS", "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    if compute_entropy or low_rank or bias is not None or softcap is not None:
+        return False
+    if flat_targets.dim() != 1 or temperature != 1.0 or (logit_scale is not None and logit_scale != 1.0):
+        return False
+    if flat_hidden.shape[0] == 0:
+        return False
+    cap_gib = float(os.environ.get("HALO_HEAD_DENSE_LIMIT_GIB", "3.0"))
+    if cap_gib <= 0.0:
+        return False
+    logits_bytes = flat_hidden.shape[0] * weight.shape[0] * flat_hidden.element_size()
+    if logits_bytes > int(cap_gib * (1024**3)):
+        return False
+    # Only engage dense path when we have comfortable VRAM headroom for logits + dlogits
+    total_b = torch.cuda.get_device_properties(flat_hidden.device).total_memory
+    alloc_b = torch.cuda.memory_allocated(flat_hidden.device)
+    if alloc_b + 2 * logits_bytes + int(8.0 * (1024**3)) > total_b:
+        return False
+    return True
+
+
 def chunked_head_logprobs(
     hidden: torch.Tensor,
     weight: torch.Tensor,
@@ -507,6 +659,14 @@ def chunked_head_logprobs(
     _validate_low_rank(hidden, weight, low_rank)
     multi = targets.dim() > 1 and targets.shape[:-1] == hidden.shape[:-1]
     flat_targets = targets.reshape(-1, targets.shape[-1]) if multi else targets.reshape(-1)
+    flat_hidden = hidden.reshape(-1, hidden.shape[-1])
+    if not multi and _dense_head_logprobs_eligible(
+        flat_hidden, weight, flat_targets, bias, temperature, logit_scale, softcap, compute_entropy, low_rank
+    ):
+        w_eff = weight.to(flat_hidden.dtype) if weight.dtype != flat_hidden.dtype else weight
+        logits = torch.nn.functional.linear(flat_hidden, w_eff)
+        logps = _DenseSelectiveLogSoftmaxFn.apply(logits, flat_targets)
+        return logps.reshape(targets.shape), None
     low_rank_tensors = [
         tensor
         for delta in low_rank

@@ -357,7 +357,6 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
             return logps, entropies, None
         if (
             getattr(self, "_offline_packs_eligible", False)
-            and self.model.training
             and self._armed_completion_term is None
             and input_ids.size(0) > 1
             and batch_size >= input_ids.size(0)
