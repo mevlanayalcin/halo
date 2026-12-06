@@ -420,12 +420,13 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
             use_attn_gc = _env_flag("HALO_MUSE_ATTN_GC", True) and mlp_frozen
             use_mid_gc = _env_flag("HALO_MUSE_MID_GC", False) and mlp_frozen and not use_attn_gc
             if use_attn_gc:
-                # ATTN_GC + MLP_LIVE keeps 82.5% of layer GEMM FLOPs live (packed_gu + SwiGLU + down)
-                # while saving ONLY gu (2*I) + post_ff_in (H) + ckpt boundary (2*H) ≈ 3*H + 2*I bf16!
-                per_attngc_bytes = int(1.08 * n_tokens * 2 * (3.0 * H + 2.0 * I))
-                # Upgrading ATTN_GC -> FULL NOGC adds attention saved tensors (without FP32 LoRA copies!):
-                # x_in/res (2*H) + q_in/k_in/Q/K/V/O/gate (4.2*Dq + 2.5*Dkv) + post_attn/pre_ff (1*H)
-                per_nogc_extra = int(1.08 * n_tokens * 2 * (2.5 * H + 4.2 * Dq + 2.5 * Dkv))
+                # Calibrated against live SM120 peak_gb across 1k..32k: ATTN_GC + MLP_LIVE keeps 82.5% of layer
+                # GEMM FLOPs live while incremental activation cost above baseline_act is ~1.35*H + 2.0*I bf16.
+                attngc_scale = float(os.environ.get("HALO_MUSE_ATTNGC_SCALE", "1.04"))
+                nogc_scale = float(os.environ.get("HALO_MUSE_NOGC_SCALE", "1.02"))
+                per_attngc_bytes = int(attngc_scale * n_tokens * 2 * (1.35 * H + 2.0 * I))
+                # Upgrading ATTN_GC -> FULL NOGC adds attention saved tensors (without FP32 LoRA copies!)
+                per_nogc_extra = int(nogc_scale * n_tokens * 2 * (2.5 * H + 4.0 * Dq + 2.2 * Dkv))
                 n_active = min(L, avail // max(1, per_attngc_bytes))
                 rem = max(0, avail - n_active * per_attngc_bytes)
                 n_nogc = min(n_active, rem // max(1, per_nogc_extra))
