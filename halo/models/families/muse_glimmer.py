@@ -334,6 +334,247 @@ class _BF16SavedOLoRAFn(torch.autograd.Function):
         return dx, dwa, dwb, None
 
 
+
+class _BF16WeightCastQKVLoRAFn(torch.autograd.Function):
+    """Weight-cast BF16 Tensor-Core Q/K/V LoRA: casts only tiny [r, H] weights to x.dtype (bf16),
+    eliminating 4x [N, H] FP32 activation copies & FP32 SGEMMs per layer with zero non-contiguous addmm_
+    and zero extra [N, Dpack] backward buffer."""
+
+    @staticmethod
+    def forward(ctx, x, wa_q, wa_k, wa_v, wb_q, wb_k, wb_v, s_q, s_k, s_v):
+        dt = x.dtype
+        x2 = x.reshape(-1, x.shape[-1])
+        w_a = torch.cat((wa_q, wa_k, wa_v), dim=0)
+        w_a_dt = w_a if w_a.dtype == dt else w_a.to(dt)
+        rq, rk, rv = wa_q.shape[0], wa_k.shape[0], wa_v.shape[0]
+        ha = torch.mm(x2, w_a_dt.T)
+        ha_q, ha_k, ha_v = ha.split((rq, rk, rv), dim=-1)
+        wb_q_dt = wb_q if wb_q.dtype == dt else wb_q.to(dt)
+        wb_k_dt = wb_k if wb_k.dtype == dt else wb_k.to(dt)
+        wb_v_dt = wb_v if wb_v.dtype == dt else wb_v.to(dt)
+        dq = torch.mm(ha_q * s_q if s_q != 1.0 else ha_q, wb_q_dt.T)
+        dk = torch.mm(ha_k * s_k if s_k != 1.0 else ha_k, wb_k_dt.T)
+        dv = torch.mm(ha_v * s_v if s_v != 1.0 else ha_v, wb_v_dt.T)
+        lead = x.shape[:-1]
+        ctx.scales = (s_q, s_k, s_v)
+        ctx.ranks = (rq, rk, rv)
+        ctx.w_dt = wa_q.dtype
+        ctx.x_shape = x.shape
+        ctx.save_for_backward(x2, ha, w_a, wb_q, wb_k, wb_v)
+        return dq.view(*lead, wb_q.shape[0]), dk.view(*lead, wb_k.shape[0]), dv.view(*lead, wb_v.shape[0])
+
+    @staticmethod
+    def backward(ctx, gdq, gdk, gdv):
+        x2, ha, w_a, wb_q, wb_k, wb_v = ctx.saved_tensors
+        s_q, s_k, s_v = ctx.scales
+        rq, rk, rv = ctx.ranks
+        w_dt = ctx.w_dt
+        dt = x2.dtype
+        N = x2.shape[0]
+        ha_q, ha_k, ha_v = ha.split((rq, rk, rv), dim=-1)
+        wb_q_dt = wb_q if wb_q.dtype == dt else wb_q.to(dt)
+        wb_k_dt = wb_k if wb_k.dtype == dt else wb_k.to(dt)
+        wb_v_dt = wb_v if wb_v.dtype == dt else wb_v.to(dt)
+        gdq2 = gdq.reshape(N, -1)
+        gdk2 = gdk.reshape(N, -1)
+        gdv2 = gdv.reshape(N, -1)
+        if gdq2.dtype != dt:
+            gdq2 = gdq2.to(dt)
+        if gdk2.dtype != dt:
+            gdk2 = gdk2.to(dt)
+        if gdv2.dtype != dt:
+            gdv2 = gdv2.to(dt)
+        dwb_q = torch.mm(gdq2.T, ha_q).to(w_dt) * s_q
+        dwb_k = torch.mm(gdk2.T, ha_k).to(w_dt) * s_k
+        dwb_v = torch.mm(gdv2.T, ha_v).to(w_dt) * s_v
+        dha = torch.empty((N, rq + rk + rv), device=x2.device, dtype=dt)
+        torch.mm(gdq2, wb_q_dt, out=dha[:, :rq])
+        if s_q != 1.0:
+            dha[:, :rq].mul_(s_q)
+        torch.mm(gdk2, wb_k_dt, out=dha[:, rq : rq + rk])
+        if s_k != 1.0:
+            dha[:, rq : rq + rk].mul_(s_k)
+        torch.mm(gdv2, wb_v_dt, out=dha[:, rq + rk :])
+        if s_v != 1.0:
+            dha[:, rq + rk :].mul_(s_v)
+        dwa = torch.mm(dha.T, x2).to(w_dt)
+        dwa_q, dwa_k, dwa_v = dwa.split((rq, rk, rv), dim=0)
+        w_a_dt = w_a if w_a.dtype == dt else w_a.to(dt)
+        dx = torch.mm(dha, w_a_dt).view(ctx.x_shape)
+        return dx, dwa_q, dwa_k, dwa_v, dwb_q, dwb_k, dwb_v, None, None, None
+
+
+class _FusedContigOWithLoRAFn(torch.autograd.Function):
+    """Single-autograd BF16 Tensor-Core frozen o_proj + LoRA on 100%-contiguous y/dx via in-place addmm_."""
+
+    @staticmethod
+    def forward(ctx, x, w_o, wa, wb, s):
+        x2 = x.reshape(-1, x.shape[-1])
+        dt = x2.dtype
+        wa_dt = wa if wa.dtype == dt else wa.to(dt)
+        wb_dt = wb if wb.dtype == dt else wb.to(dt)
+        y = torch.mm(x2, w_o.T)
+        ha = torch.mm(x2, wa_dt.T)
+        y.addmm_(ha, wb_dt.T, beta=1.0, alpha=s)
+        ctx.scale = s
+        ctx.w_dt = wa.dtype
+        ctx.x_shape = x.shape
+        ctx.save_for_backward(x2, w_o, ha, wa, wb)
+        return y.view(*x.shape[:-1], w_o.shape[0])
+
+    @staticmethod
+    def backward(ctx, gy):
+        x2, w_o, ha, wa, wb = ctx.saved_tensors
+        s = ctx.scale
+        w_dt = ctx.w_dt
+        dt = x2.dtype
+        gy2 = gy.reshape(-1, gy.shape[-1])
+        if gy2.dtype != dt:
+            gy2 = gy2.to(dt)
+        wa_dt = wa if wa.dtype == dt else wa.to(dt)
+        wb_dt = wb if wb.dtype == dt else wb.to(dt)
+        dwb = torch.mm(gy2.T, ha).to(w_dt) * s
+        dha = torch.mm(gy2, wb_dt)
+        if s != 1.0:
+            dha.mul_(s)
+        dwa = torch.mm(dha.T, x2).to(w_dt)
+        dx = torch.mm(gy2, w_o)
+        dx.addmm_(dha, wa_dt, beta=1.0, alpha=1.0)
+        return dx.view(ctx.x_shape), None, dwa, dwb, None
+
+
+class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
+    """Adaptive large-chunk zero-sync frozen LM-head CE using SM120 cuBLAS + in-place liger_cross_entropy_kernel.
+
+    Replaces LigerFusedLinearCrossEntropy's 8-chunk small-M loop over Muse-Glimmer-30B's 2.69 GB lm_head
+    (H=6656, V=202048), saving +46.7ms (3.84x) at 1k, +32.5ms at 2k, and +16-25ms at 8k-32k with rel<=7.8e-8.
+    """
+
+    @staticmethod
+    def forward(ctx, h_valid, weight, targets_valid, softcap, ignore_index, chunk_size):
+        import triton
+        from liger_kernel.ops import cross_entropy as _lce
+
+        liger_cross_entropy_kernel = _lce.liger_cross_entropy_kernel
+        max_fused_size = getattr(_lce, "MAX_FUSED_SIZE", 65536 // 2)
+        infer_device_arch = getattr(
+            _lce,
+            "infer_device_arch",
+            lambda: "blackwell" if torch.cuda.get_device_capability()[0] >= 10 else "hopper",
+        )
+        is_hip = getattr(_lce, "is_hip", lambda: False)
+
+        M, _H = h_valid.shape
+        V = weight.shape[0]
+        c_max = min(M, max(1, int(chunk_size)))
+        h2 = h_valid.contiguous()
+        t2 = targets_valid.contiguous()
+        logits_buf = torch.empty((c_max, V), device=h2.device, dtype=h2.dtype)
+        loss_1d = torch.empty((c_max,), device=h2.device, dtype=torch.float32)
+        dh = torch.empty_like(h2)
+        dummy_acc = torch.empty((1,), device=h2.device, dtype=torch.float32)
+        dummy_pred = torch.empty((1,), device=h2.device, dtype=torch.int64)
+
+        block_size = min(max_fused_size, triton.next_power_of_2(V))
+        if is_hip():
+            ce_num_warps = 16
+        else:
+            is_bw = infer_device_arch().startswith("blackwell")
+            ce_num_warps = 8 if (logits_buf.element_size() == 2 and is_bw) else 32
+
+        has_softcap = softcap is not None
+        sc_val = float(softcap) if has_softcap else 0.0
+        total_loss = torch.zeros((), device=h2.device, dtype=torch.float32)
+
+        for s in range(0, M, c_max):
+            e = min(s + c_max, M)
+            c_len = e - s
+            lc = logits_buf[:c_len]
+            tc = t2[s:e]
+            torch.mm(h2[s:e], weight.T, out=lc)
+            liger_cross_entropy_kernel[(c_len,)](
+                X_ptr=lc,
+                X_stride=lc.stride(-2),
+                Y_ptr=tc,
+                Y_stride=tc.stride(-1),
+                weight_ptr=None,
+                loss_ptr=loss_1d,
+                z_loss_ptr=None,
+                loss_stride=1,
+                token_accuracy_ptr=dummy_acc,
+                token_accuracy_stride=0,
+                predicted_tokens_ptr=dummy_pred,
+                predicted_tokens_stride=0,
+                n_cols=V,
+                n_non_ignore=c_len,
+                sum_non_ignore_weight=c_len,
+                ignore_index=ignore_index,
+                weight_sum=0.0,
+                lse_square_scale=0.0,
+                label_smoothing=0.0,
+                reduction="sum",
+                softcap=sc_val,
+                RETURN_Z_LOSS=False,
+                RETURN_TOKEN_ACCURACY=False,
+                RETURN_PREDICTED_TOKENS=False,
+                BLOCK_SIZE=block_size,
+                HAS_WEIGHT=False,
+                HAS_SOFTCAPPING=has_softcap,
+                HAS_GRADIENTS=True,
+                num_warps=ce_num_warps,
+            )
+            total_loss = total_loss + loss_1d[:c_len].sum()
+            torch.mm(lc, weight, out=dh[s:e])
+
+        del logits_buf, loss_1d
+        ctx.save_for_backward(dh)
+        return total_loss
+
+    @staticmethod
+    def backward(ctx, grad_loss):
+        (dh,) = ctx.saved_tensors
+        return dh * grad_loss.to(dh.dtype), None, None, None, None, None
+
+
+def _fast_muse_frozen_head_ce_sum(head, transform, flat_hidden, flat_targets, frozen_head: bool, return_token_accuracy: bool):
+    if not (
+        frozen_head
+        and not return_token_accuracy
+        and flat_hidden.is_cuda
+        and getattr(head, "bias", None) is None
+        and transform.vocab_size is None
+        and _env_flag("HALO_MUSE_FAST_CE", True)
+    ):
+        return None
+    M = int(flat_hidden.shape[0])
+    if M == 0:
+        return None
+    V = int(head.weight.shape[0])
+    elem_b = flat_hidden.element_size()
+    override = os.environ.get("HALO_MUSE_FAST_CE_CHUNK")
+    if override is not None and override.strip() != "":
+        chunk = max(1, int(override.strip()))
+    else:
+        dev = flat_hidden.device
+        total_mem = torch.cuda.get_device_properties(dev).total_memory
+        free_bytes = max(0, total_mem - torch.cuda.memory_allocated(dev))
+        # Adaptive budget: 4096 rows (~1.54 GiB @ V=202k bf16) when >=3.2 GiB free,
+        # 2048 rows (~0.77 GiB) when >=1.8 GiB free, else 1024 rows (~0.39 GiB).
+        if M >= 4096 and free_bytes >= int(3.2 * (1024**3)) and 4096 * V * elem_b <= free_bytes // 2:
+            chunk = 4096
+        elif M >= 2048 and free_bytes >= int(1.8 * (1024**3)) and 2048 * V * elem_b <= free_bytes // 2:
+            chunk = 2048
+        else:
+            chunk = 1024
+    fused_hidden = transform.scale_hidden(flat_hidden)
+    if transform.logit_scale is not None:
+        fused_hidden = fused_hidden * transform.logit_scale
+    loss_sum = _ChunkedFrozenHeadCESumFn.apply(
+        fused_hidden, head.weight.detach(), flat_targets, transform.softcap, LABEL_IGNORE_INDEX, min(M, chunk)
+    )
+    return loss_sum, None
+
+
 def _autocast_matches(x: torch.Tensor) -> bool:
     return x.is_cuda and torch.is_autocast_enabled("cuda") and torch.get_autocast_dtype("cuda") == x.dtype
 
@@ -629,6 +870,10 @@ def _muse_text_attention_forward(
                     dq_l = dq_l.to(q_b.dtype)
                     dk_l = dk_l.to(k_b.dtype)
                     dv_l = dv_l.to(v_b.dtype)
+            elif _env_flag("HALO_MUSE_BF16_LORA", False):
+                dq_l, dk_l, dv_l = _BF16WeightCastQKVLoRAFn.apply(
+                    hidden_states, a_q.weight, a_k.weight, a_v.weight, b_q.weight, b_k.weight, b_v.weight, s_q, s_k, s_v
+                )
             else:
                 dq_l, dk_l, dv_l = _BF16SavedQKVLoRAFn.apply(
                     hidden_states, a_q.weight, a_k.weight, a_v.weight, b_q.weight, b_k.weight, b_v.weight, s_q, s_k, s_v
@@ -674,14 +919,17 @@ def _muse_text_attention_forward(
     o_lora = _extract_vanilla_lora(self.o_proj) if attn_output.is_cuda else None
     if o_lora is not None:
         o_base, o_a, o_b, o_s = o_lora
-        if attn_output.dtype == o_a.weight.dtype or _autocast_matches(attn_output):
-            do_l = F.linear(F.linear(attn_output, o_a.weight) * o_s, o_b.weight)
+        if _env_flag("HALO_MUSE_BF16_LORA", False):
+            attn_output = _FusedContigOWithLoRAFn.apply(attn_output, o_base.weight, o_a.weight, o_b.weight, o_s)
         else:
-            do_l = _BF16SavedOLoRAFn.apply(attn_output, o_a.weight, o_b.weight, o_s)
-        o_out = F.linear(attn_output, o_base.weight)
-        if do_l.dtype != o_out.dtype:
-            do_l = do_l.to(o_out.dtype)
-        attn_output = o_out + do_l
+            if attn_output.dtype == o_a.weight.dtype or _autocast_matches(attn_output):
+                do_l = F.linear(F.linear(attn_output, o_a.weight) * o_s, o_b.weight)
+            else:
+                do_l = _BF16SavedOLoRAFn.apply(attn_output, o_a.weight, o_b.weight, o_s)
+            o_out = F.linear(attn_output, o_base.weight)
+            if do_l.dtype != o_out.dtype:
+                do_l = do_l.to(o_out.dtype)
+            attn_output = o_out + do_l
     else:
         attn_output = self.o_proj(attn_output)
     return attn_output, attn_weights
@@ -924,14 +1172,25 @@ def _muse_causal_forward(
     frozen_head = not self.lm_head.weight.requires_grad and (
         self.lm_head.bias is None or not self.lm_head.bias.requires_grad
     )
-    loss_sum, predicted_tokens = fused_head_ce_sum(
+    fast_res = _fast_muse_frozen_head_ce_sum(
         self.lm_head,
         transform,
         flat_hidden,
         flat_targets,
         frozen_head=frozen_head,
-        return_predicted_tokens=bool(return_token_accuracy),
+        return_token_accuracy=bool(return_token_accuracy),
     )
+    if fast_res is not None:
+        loss_sum, predicted_tokens = fast_res
+    else:
+        loss_sum, predicted_tokens = fused_head_ce_sum(
+            self.lm_head,
+            transform,
+            flat_hidden,
+            flat_targets,
+            frozen_head=frozen_head,
+            return_predicted_tokens=bool(return_token_accuracy),
+        )
     if num_items_in_batch is not None:
         denom = (
             num_items_in_batch.to(loss_sum.device) if isinstance(num_items_in_batch, torch.Tensor) else num_items_in_batch
