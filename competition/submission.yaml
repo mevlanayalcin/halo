@@ -2,17 +2,17 @@ schema: 1
 track: opt-inkling
 partner_tracks:
 - modal
-title: 'Loop-aware Inkling-2 optimization v3: 2.231x (+123.1%) official compare.py geomean, peak 2.744x, -9.8 GiB VRAM at
+title: 'Loop-aware Inkling-2 optimization v4: 2.238x (+123.8%) official compare.py geomean, peak 2.731x, -9.8 GiB VRAM at
   2k b5, and 16k context unlock on 1x RTX 6000 PRO'
-description: 'Eliminates the dominant attention, LM-head, recomputation, and memory bottlenecks in thinkingmachines/Inkling-2-Mini
+description: 'Eliminates the dominant attention, message-gate, LM-head, recomputation, and memory bottlenecks in thinkingmachines/Inkling-2-Mini
   with integrated optimizations (0 edits to scripts/benchmarks/reference/): (1) atomic-free Triton relative-position attention
-  kernel v2, (2) fused softcapped ignored-row compacted LM head CE with lazy argmax (return_predicted_tokens=False), (3) exact-physics
-  distributed-synced dynamic selective gradient checkpointing (4.0 GiB safety reserve), (4) frozen-bank recomputation cache
-  + rank-space addmm LoRA across the 3x looped layers 6-17, and (5) text-only vision-tower CPU offload. Verified with official
-  scripts/benchmarks/reference/compare.py --repeats 3 on 1x NVIDIA RTX 6000 PRO: 2.231x (+123.1%) geometric mean speedup across
-  all 7 fitting points (peak 2.744x at 1k b8: 1,590.4 -> 4,363.6 tok/s/GPU), 7/7 points outside noise, ALL 7/7 official checks
-  PASS on every point (finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean), and 16k b1 unlocked at
-  3,761.0 tok/s/GPU (82.4 GiB).'
+  kernel v2, (2) 3-way batched QKV message-gate + bmm + frozen-norm grid=(N,) + zero-sync conv pos, (3) fused softcapped ignored-row
+  compacted LM head CE with lazy argmax (return_predicted_tokens=False), (4) exact-physics distributed-synced dynamic selective
+  gradient checkpointing (4.0 GiB safety reserve, (B,S)-keyed), (5) frozen-bank recomputation cache + rank-space addmm LoRA
+  across the 3x looped layers 6-17, and (6) text-only vision-tower CPU offload. Verified with official scripts/benchmarks/reference/compare.py
+  --repeats 3 on 1x NVIDIA RTX 6000 PRO: 2.238x (+123.8%) geometric mean speedup across all 7 fitting points (peak 2.731x
+  at 1k b8: 1,588.9 -> 4,340.0 tok/s/GPU), 7/7 points outside noise, ALL 7/7 official checks PASS on every point (finite_loss,
+  batch_digests, order, data, step1_loss, loss_band, loss_mean), and 16k b1 unlocked at 3,745.2 tok/s/GPU (82.5 GiB).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --root /tmp/halo-ref
@@ -25,39 +25,39 @@ result:
   unit: tokens/s/GPU
   repeats: 3
   seed: 42
-  baseline: 1489.7
-  value: 3323.9
+  baseline: 1489.4
+  value: 3333.2
   conditions: 'Official scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff
-    --repeats 3 on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.4xlarge), head fd11f171eb4e. Geometric mean over all
-    7 of 9 paired points: 1489.7 -> 3323.9 tok/s/GPU (gain 2.231x, +123.1%, 7/7 points outside noise; peak 2.744x at seq 1k
-    b8: 4,363.6 tok/s/GPU). Peak VRAM reduced by -9.8 GiB at 2k b5 (92.9 -> 83.1 GiB) while unlocking seq 16k b1 (base OOM
-    -> 3,761.0 tok/s/GPU at 82.4 GiB). ALL 7/7 official checks PASS on every single point: finite_loss, batch_digests, order,
+    --repeats 3 on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.8xlarge), head a3f60a519ee0. Geometric mean over all
+    7 of 9 paired points: 1489.4 -> 3333.2 tok/s/GPU (gain 2.238x, +123.8%, 7/7 points outside noise; peak 2.731x at seq 1k
+    b8: 4,340.0 tok/s/GPU). Peak VRAM reduced by -9.8 GiB at 2k b5 (92.9 -> 83.1 GiB) while unlocking seq 16k b1 (base OOM
+    -> 3,745.2 tok/s/GPU at 82.5 GiB). ALL 7/7 official checks PASS on every single point: finite_loss, batch_digests, order,
     data, step1_loss, loss_band, loss_mean.'
   points:
   - label: seq 1k, batch 1
-    baseline: 920.4
-    value: 1576.6
+    baseline: 915.9
+    value: 1605.7
   - label: seq 1k, batch 8
-    baseline: 1590.4
-    value: 4363.6
+    baseline: 1588.9
+    value: 4340.0
   - label: seq 2k, batch 1
-    baseline: 1503.7
-    value: 2840.0
+    baseline: 1501.8
+    value: 2849.6
   - label: seq 2k, batch 5
-    baseline: 1602.7
-    value: 4127.6
+    baseline: 1601.4
+    value: 4104.8
   - label: seq 4k, batch 1
-    baseline: 1666.2
-    value: 3595.4
+    baseline: 1675.9
+    value: 3651.6
   - label: seq 4k, batch 2
-    baseline: 1671.7
-    value: 3978.6
+    baseline: 1671.9
+    value: 3966.2
   - label: seq 8k, batch 1
-    baseline: 1657.3
-    value: 3885.4
+    baseline: 1657.7
+    value: 3872.1
   - label: seq 16k, batch 1
     baseline: null
-    value: 3761.0
+    value: 3745.2
 optimization:
   category: sft-step-time
   dataset: HuggingFaceFW/fineweb-edu
