@@ -302,7 +302,7 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
         else:
             total_bytes = torch.cuda.get_device_properties(device).total_memory
             base_alloc = torch.cuda.memory_allocated(device)
-            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "4.2"))
+            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "4.6"))
             safety_bytes = int(safety_gib * (1024**3))
             cfg = lm.config
             H = int(getattr(cfg, "hidden_size", 6656))
@@ -323,8 +323,8 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
                 and _is_plain_frozen_linear(getattr(first_mlp, "down_proj", None))
             )
             if can_mid:
-                per_mid_bytes = int(1.03 * n_tokens * 2 * (4.5 * H + 3.0 * Dq + 1.0 * Dkv))
-                per_nogc_extra = int(1.03 * n_tokens * 2 * (2.5 * I - 0.5 * H))
+                per_mid_bytes = int(1.05 * n_tokens * 2 * (4.5 * H + 3.5 * Dq + 2.0 * Dkv + 0.5 * I))
+                per_nogc_extra = int(1.05 * n_tokens * 2 * (2.0 * I))
                 n_mid_plus_nogc = min(L, avail // max(1, per_mid_bytes))
                 rem = max(0, avail - n_mid_plus_nogc * per_mid_bytes)
                 n_nogc = min(n_mid_plus_nogc, rem // max(1, per_nogc_extra))
