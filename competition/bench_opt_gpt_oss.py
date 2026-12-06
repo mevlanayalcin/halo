@@ -240,6 +240,8 @@ def main() -> None:
     ap.add_argument("--no-probe-max-batch", dest="probe_max_batch", action="store_false")
     ap.add_argument("--root", default="/tmp/opt_gpt_oss_bench")
     ap.add_argument("--out", default="/tmp/opt_gpt_oss_bench/results.json")
+    ap.add_argument("--resume", action="store_true", default=True)
+    ap.add_argument("--no-resume", dest="resume", action="store_false")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
 
@@ -260,35 +262,63 @@ def main() -> None:
 
     seqs = [int(x) for x in args.seqs.split(",") if x.strip()]
     summary: dict[str, Any] = {"track": "opt-gpt-oss", "model": MODEL_ID, "revision": MODEL_REV, "base_commit": args.base_commit, "points": []}
-    speedups: list[float] = []
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    done_by_key: dict[tuple[int, int], dict[str, Any]] = {}
+    done_max_by_seq: dict[int, dict[str, Any]] = {}
+    if args.resume and out_path.is_file():
+        try:
+            prev = json.loads(out_path.read_text())
+            if prev.get("track") == "opt-gpt-oss" and prev.get("base_commit") == args.base_commit:
+                for pt in prev.get("points", []):
+                    if pt.get("value") is not None or pt.get("head_oom"):
+                        done_by_key[(int(pt["seq"]), int(pt["batch"]))] = pt
+                        if int(pt["batch"]) > 1:
+                            done_max_by_seq[int(pt["seq"])] = pt
+                if done_by_key:
+                    print(f"[resume] Loaded {len(done_by_key)} completed points from {out_path}", flush=True)
+        except Exception as exc:
+            print(f"[resume] Ignoring unreadable {out_path}: {exc}", flush=True)
+
+    def _flush() -> None:
+        sps = [float(p["speedup"]) for p in summary["points"] if p.get("speedup")]
+        summary["geomean_speedup"] = round(math.exp(sum(math.log(x) for x in sps) / len(sps)), 4) if sps else None
+        out_path.write_text(json.dumps(summary, indent=2))
 
     for seq in seqs:
         n_rows = max(96, args.steps * 12)
         ds_dir = build_fixed_dataset(repo_head, root / "data", seq, n_rows=n_rows)
-        p1 = bench_point(repo_base, repo_head, cfg_tpl, ds_dir, seq, 1, args.steps, args.repeats, root)
+        if (seq, 1) in done_by_key:
+            p1 = done_by_key[(seq, 1)]
+            print(f"[resume] Skipping completed (seq={seq}, batch=1): speedup={p1.get('speedup')}", flush=True)
+        else:
+            p1 = bench_point(repo_base, repo_head, cfg_tpl, ds_dir, seq, 1, args.steps, args.repeats, root)
         summary["points"].append(p1)
-        if p1["speedup"]:
-            speedups.append(p1["speedup"])
+        _flush()
 
         if args.probe_max_batch and seq <= 16384:
-            max_tok = 32768
-            cands = [b for b in [8, 6, 4, 2] if b * seq <= max_tok]
-            if cands and not p1["base_oom"]:
-                b_base = probe_max_batch(repo_base, cfg_tpl, ds_dir, seq, root, "base", cands)
-                if b_base >= 2:
-                    p_max = bench_point(repo_base, repo_head, cfg_tpl, ds_dir, seq, b_base, args.steps, args.repeats, root)
-                    summary["points"].append(p_max)
-                    if p_max["speedup"]:
-                        speedups.append(p_max["speedup"])
-                else:
-                    b_head = probe_max_batch(repo_head, cfg_tpl, ds_dir, seq, root, "head", [2])
-                    if b_head >= 2:
-                        p_unlock = bench_point(repo_base, repo_head, cfg_tpl, ds_dir, seq, b_head, args.steps, args.repeats, root, skip_base=True)
-                        p_unlock["base_oom"] = True
-                        summary["points"].append(p_unlock)
-
-        summary["geomean_speedup"] = round(math.exp(sum(math.log(x) for x in speedups) / len(speedups)), 4) if speedups else None
-        Path(args.out).write_text(json.dumps(summary, indent=2))
+            if seq in done_max_by_seq:
+                pm = done_max_by_seq[seq]
+                print(f"[resume] Skipping completed (seq={seq}, batch={pm.get('batch')}): speedup={pm.get('speedup')}", flush=True)
+                summary["points"].append(pm)
+                _flush()
+            else:
+                max_tok = 32768
+                cands = [b for b in [8, 6, 4, 2] if b * seq <= max_tok]
+                if cands and not p1["base_oom"]:
+                    b_base = probe_max_batch(repo_base, cfg_tpl, ds_dir, seq, root, "base", cands)
+                    if b_base >= 2:
+                        p_max = bench_point(repo_base, repo_head, cfg_tpl, ds_dir, seq, b_base, args.steps, args.repeats, root)
+                        summary["points"].append(p_max)
+                        _flush()
+                    else:
+                        b_head = probe_max_batch(repo_head, cfg_tpl, ds_dir, seq, root, "head", [2])
+                        if b_head >= 2:
+                            p_unlock = bench_point(repo_base, repo_head, cfg_tpl, ds_dir, seq, b_head, args.steps, args.repeats, root, skip_base=True)
+                            p_unlock["base_oom"] = True
+                            summary["points"].append(p_unlock)
+                            _flush()
 
     print("BENCH_DONE:", json.dumps(summary, indent=2), flush=True)
 
