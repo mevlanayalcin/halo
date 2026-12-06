@@ -59,6 +59,88 @@ def _get_liger_ce_sum(softcap: float | None) -> LigerCrossEntropyLoss:
     return ce
 
 
+
+class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, h_valid, weight, targets_valid, softcap, ignore_index, chunk_size):
+        import triton
+        from liger_kernel.ops import cross_entropy as _lce
+        liger_cross_entropy_kernel = _lce.liger_cross_entropy_kernel
+        max_fused_size = getattr(_lce, "MAX_FUSED_SIZE", 65536 // 2)
+        infer_device_arch = getattr(_lce, "infer_device_arch", lambda: "blackwell" if torch.cuda.get_device_capability()[0] >= 10 else "hopper")
+        is_hip = getattr(_lce, "is_hip", lambda: False)
+        M, _H = h_valid.shape
+        V = weight.shape[0]
+        c_max = min(M, max(1, int(chunk_size)))
+        h2 = h_valid.contiguous()
+        t2 = targets_valid.contiguous()
+        logits_buf = torch.empty((c_max, V), device=h2.device, dtype=h2.dtype)
+        loss_1d = torch.zeros((c_max,), device=h2.device, dtype=torch.float32)
+        dh = torch.empty_like(h2)
+        dummy_acc = torch.empty((1,), device=h2.device, dtype=torch.float32)
+        dummy_pred = torch.empty((1,), device=h2.device, dtype=torch.int64)
+        block_size = min(max_fused_size, triton.next_power_of_2(V))
+        ce_num_warps = 16 if is_hip() else (8 if (logits_buf.element_size() == 2 and infer_device_arch().startswith("blackwell")) else 32)
+        has_softcap = softcap is not None
+        sc_val = float(softcap) if has_softcap else 0.0
+        total_loss = torch.zeros((), device=h2.device, dtype=torch.float32)
+        for s in range(0, M, c_max):
+            e = min(s + c_max, M)
+            c_len = e - s
+            lc = logits_buf[:c_len]
+            tc = t2[s:e]
+            loss_1d[:c_len].zero_()
+            torch.mm(h2[s:e], weight.T, out=lc)
+            liger_cross_entropy_kernel[(c_len,)](
+                X_ptr=lc, X_stride=lc.stride(-2), Y_ptr=tc, Y_stride=tc.stride(-1),
+                weight_ptr=None, loss_ptr=loss_1d, z_loss_ptr=None, loss_stride=1,
+                token_accuracy_ptr=dummy_acc, token_accuracy_stride=0,
+                predicted_tokens_ptr=dummy_pred, predicted_tokens_stride=0,
+                n_cols=V, n_non_ignore=c_len, sum_non_ignore_weight=c_len,
+                ignore_index=ignore_index, weight_sum=0.0, lse_square_scale=0.0,
+                label_smoothing=0.0, reduction="sum", softcap=sc_val,
+                RETURN_Z_LOSS=False, RETURN_TOKEN_ACCURACY=False, RETURN_PREDICTED_TOKENS=False,
+                BLOCK_SIZE=block_size, HAS_WEIGHT=False, HAS_SOFTCAPPING=has_softcap,
+                HAS_GRADIENTS=True, num_warps=ce_num_warps,
+            )
+            total_loss = total_loss + loss_1d[:c_len].sum()
+            torch.mm(lc, weight, out=dh[s:e])
+        del logits_buf, loss_1d
+        ctx.save_for_backward(dh)
+        return total_loss
+
+    @staticmethod
+    def backward(ctx, grad_loss):
+        (dh,) = ctx.saved_tensors
+        return dh * grad_loss.to(dh.dtype), None, None, None, None, None
+
+
+def _fast_chunked_frozen_ce_sum(head, transform, kept_hidden, kept_targets, *, frozen_head: bool, return_token_accuracy: bool):
+    if not (
+        frozen_head and not return_token_accuracy and kept_hidden.is_cuda
+        and getattr(head, "bias", None) is None and transform.vocab_size is None
+        and os.environ.get("HALO_FAST_FROZEN_CE", "1").strip().lower() not in ("0", "false", "no", "off")
+    ):
+        return None
+    M = int(kept_hidden.shape[0])
+    V = int(head.weight.shape[0])
+    elem_b = kept_hidden.element_size()
+    dev = kept_hidden.device
+    free_bytes = max(0, torch.cuda.get_device_properties(dev).total_memory - torch.cuda.memory_allocated(dev))
+    if M <= 16384 and M >= 4096 and free_bytes >= int(4.5 * (1024**3)) and 4096 * V * elem_b <= free_bytes // 2:
+        chunk = 4096
+    elif M <= 16384 and M >= 2048 and free_bytes >= int(2.8 * (1024**3)) and 2048 * V * elem_b <= free_bytes // 2:
+        chunk = 2048
+    else:
+        chunk = 1024
+    fused_h = transform.scale_hidden(kept_hidden)
+    if transform.logit_scale is not None:
+        fused_h = fused_h * transform.logit_scale
+    return _ChunkedFrozenHeadCESumFn.apply(
+        fused_h, head.weight.detach(), kept_targets, transform.softcap, LABEL_IGNORE_INDEX, min(M, chunk)
+    )
+
+
 def _compact_adaptive_head_ce_sum(
     head: torch.nn.Linear,
     transform: HeadTransform,
@@ -85,6 +167,11 @@ def _compact_adaptive_head_ce_sum(
 
     kept_hidden = flat_hidden.index_select(0, keep_idx)
     kept_targets = flat_targets.index_select(0, keep_idx)
+    fast_loss = _fast_chunked_frozen_ce_sum(
+        head, transform, kept_hidden, kept_targets, frozen_head=frozen_head, return_token_accuracy=return_token_accuracy
+    )
+    if fast_loss is not None:
+        return fast_loss, None, valid_count
     est_bytes = valid_count * head.out_features * kept_hidden.element_size()
 
     if est_bytes <= _head_dense_max_bytes():
@@ -129,7 +216,7 @@ def _can_use_fused_mistral3_head(model, labels, shift_labels, logits_to_keep) ->
     head = getattr(model, "lm_head", None)
     if type(head) is not torch.nn.Linear or not head.weight.is_cuda:
         return False
-    return not hasattr(model, "peft_config")
+    return not getattr(head, "active_adapter", None)
 
 
 def _patch_mistral3_fused_head() -> None:
@@ -176,6 +263,7 @@ def _patch_mistral3_fused_head() -> None:
         return_token_accuracy = kwargs.pop("return_token_accuracy", False)
         kwargs.pop("shift_labels", None)
 
+        _maybe_offload_frozen_mistral3_vision(self, pixel_values is None)
         if input_ids is not None:
             apply_distributed_selective_gc(self, int(input_ids.numel()), input_ids.device)
         elif inputs_embeds is not None:
@@ -434,3 +522,387 @@ def apply_mistral4_patches() -> None:
     _patch_mistral3_fused_head()
     if is_global_main_process():
         logger.info("Patched Mistral 4 with fused Triton MLA RoPE/scale/KV-expand and Mistral3 fused linear CE")
+
+
+def _m3_is_plain_frozen_linear(mod) -> bool:
+    return (
+        type(mod) is torch.nn.Linear
+        and mod.bias is None
+        and not mod.weight.requires_grad
+        and mod.weight.is_cuda
+    )
+
+
+def _m3_extract_vanilla_lora(mod):
+    if not hasattr(mod, "base_layer") or not hasattr(mod, "lora_A") or not hasattr(mod, "lora_B"):
+        return None
+    if getattr(mod, "merged", False) or getattr(mod, "disable_adapters", False):
+        return None
+    active = getattr(mod, "active_adapters", None)
+    if not active or len(active) != 1:
+        return None
+    name = active[0]
+    if name not in mod.lora_A or name not in mod.lora_B:
+        return None
+    if getattr(mod, "use_dora", {}).get(name, False):
+        return None
+    drop = getattr(mod, "lora_dropout", {}).get(name, None)
+    if drop is not None and not isinstance(drop, torch.nn.Identity) and float(getattr(drop, "p", 0.0)) > 0.0:
+        return None
+    base = mod.base_layer
+    if not _m3_is_plain_frozen_linear(base):
+        return None
+    a = mod.lora_A[name]
+    b = mod.lora_B[name]
+    if type(a) is not torch.nn.Linear or type(b) is not torch.nn.Linear or a.bias is not None or b.bias is not None:
+        return None
+    s = float(mod.scaling[name])
+    return base, a, b, s
+
+
+class _M3BF16Saved2ProjLoRAFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, wa1, wa2, wb1, wb2, s1, s2):
+        w_a = torch.cat((wa1, wa2), dim=0)
+        x_w = x if x.dtype == w_a.dtype else x.to(w_a.dtype)
+        r1, r2 = wa1.shape[0], wa2.shape[0]
+        h1, h2 = F.linear(x_w, w_a).split((r1, r2), dim=-1)
+        d1 = F.linear(h1 * s1, wb1)
+        d2 = F.linear(h2 * s2, wb2)
+        if d1.dtype != x.dtype:
+            d1 = d1.to(x.dtype)
+            d2 = d2.to(x.dtype)
+        ctx.scales = (s1, s2)
+        ctx.ranks = (r1, r2)
+        ctx.save_for_backward(x, h1, h2, w_a, wb1, wb2)
+        return d1, d2
+
+    @staticmethod
+    def backward(ctx, gd1, gd2):
+        x, h1, h2, w_a, wb1, wb2 = ctx.saved_tensors
+        s1, s2 = ctx.scales
+        w_dt = w_a.dtype
+        gd1_2 = gd1.reshape(-1, gd1.shape[-1])
+        gd2_2 = gd2.reshape(-1, gd2.shape[-1])
+        if gd1_2.dtype != w_dt:
+            gd1_2 = gd1_2.to(w_dt)
+            gd2_2 = gd2_2.to(w_dt)
+        h1_2 = h1.reshape(-1, h1.shape[-1])
+        h2_2 = h2.reshape(-1, h2.shape[-1])
+        dwb1 = (gd1_2.T @ h1_2) * s1
+        dwb2 = (gd2_2.T @ h2_2) * s2
+        dha = torch.cat(((gd1_2 @ wb1) * s1, (gd2_2 @ wb2) * s2), dim=-1)
+        x2 = x.reshape(-1, x.shape[-1])
+        x2_w = x2 if x2.dtype == w_dt else x2.to(w_dt)
+        dwa = dha.T @ x2_w
+        r1, r2 = ctx.ranks
+        dwa1, dwa2 = dwa.split((r1, r2), dim=0)
+        dx = (dha @ w_a).view_as(x)
+        if dx.dtype != x.dtype:
+            dx = dx.to(x.dtype)
+        return dx, dwa1, dwa2, dwb1, dwb2, None, None
+
+
+class _M3BF16Saved3ProjLoRAFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, wa1, wa2, wa3, wb1, wb2, wb3, s1, s2, s3):
+        w_a = torch.cat((wa1, wa2, wa3), dim=0)
+        x_w = x if x.dtype == w_a.dtype else x.to(w_a.dtype)
+        r1, r2, r3 = wa1.shape[0], wa2.shape[0], wa3.shape[0]
+        h1, h2, h3 = F.linear(x_w, w_a).split((r1, r2, r3), dim=-1)
+        d1 = F.linear(h1 * s1, wb1)
+        d2 = F.linear(h2 * s2, wb2)
+        d3 = F.linear(h3 * s3, wb3)
+        if d1.dtype != x.dtype:
+            d1 = d1.to(x.dtype)
+            d2 = d2.to(x.dtype)
+            d3 = d3.to(x.dtype)
+        ctx.scales = (s1, s2, s3)
+        ctx.ranks = (r1, r2, r3)
+        ctx.save_for_backward(x, h1, h2, h3, w_a, wb1, wb2, wb3)
+        return d1, d2, d3
+
+    @staticmethod
+    def backward(ctx, gd1, gd2, gd3):
+        x, h1, h2, h3, w_a, wb1, wb2, wb3 = ctx.saved_tensors
+        s1, s2, s3 = ctx.scales
+        w_dt = w_a.dtype
+        g1 = gd1.reshape(-1, gd1.shape[-1])
+        g2 = gd2.reshape(-1, gd2.shape[-1])
+        g3 = gd3.reshape(-1, gd3.shape[-1])
+        if g1.dtype != w_dt:
+            g1, g2, g3 = g1.to(w_dt), g2.to(w_dt), g3.to(w_dt)
+        dwb1 = (g1.T @ h1.reshape(-1, h1.shape[-1])) * s1
+        dwb2 = (g2.T @ h2.reshape(-1, h2.shape[-1])) * s2
+        dwb3 = (g3.T @ h3.reshape(-1, h3.shape[-1])) * s3
+        dha = torch.cat(((g1 @ wb1) * s1, (g2 @ wb2) * s2, (g3 @ wb3) * s3), dim=-1)
+        x2 = x.reshape(-1, x.shape[-1])
+        x2_w = x2 if x2.dtype == w_dt else x2.to(w_dt)
+        dwa = dha.T @ x2_w
+        r1, r2, r3 = ctx.ranks
+        dwa1, dwa2, dwa3 = dwa.split((r1, r2, r3), dim=0)
+        dx = (dha @ w_a).view_as(x)
+        if dx.dtype != x.dtype:
+            dx = dx.to(x.dtype)
+        return dx, dwa1, dwa2, dwa3, dwb1, dwb2, dwb3, None, None, None
+
+
+class _M3BF16Saved1ProjLoRAFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, wa, wb, s):
+        x_w = x if x.dtype == wa.dtype else x.to(wa.dtype)
+        ha = F.linear(x_w, wa)
+        y = F.linear(ha * s, wb)
+        if y.dtype != x.dtype:
+            y = y.to(x.dtype)
+        ctx.scale = s
+        ctx.save_for_backward(x, ha, wa, wb)
+        return y
+
+    @staticmethod
+    def backward(ctx, gy):
+        x, ha, wa, wb = ctx.saved_tensors
+        s = ctx.scale
+        w_dt = wa.dtype
+        gy2 = gy.reshape(-1, gy.shape[-1])
+        if gy2.dtype != w_dt:
+            gy2 = gy2.to(w_dt)
+        dwb = (gy2.T @ ha.reshape(-1, ha.shape[-1])) * s
+        dha = (gy2 @ wb) * s
+        x2 = x.reshape(-1, x.shape[-1])
+        x2_w = x2 if x2.dtype == w_dt else x2.to(w_dt)
+        dwa = dha.T @ x2_w
+        dx = (dha @ wa).view_as(x)
+        if dx.dtype != x.dtype:
+            dx = dx.to(x.dtype)
+        return dx, dwa, dwb, None
+
+
+def _m3_pack_frozen_weights(owner, attr: str, bases: tuple[torch.nn.Linear, ...]):
+    in_dim = bases[0].weight.shape[1]
+    dtype = bases[0].weight.dtype
+    device = bases[0].weight.device
+    if any(b.weight.shape[1] != in_dim or b.weight.dtype != dtype or b.weight.device != device for b in bases):
+        return None
+    widths = tuple(b.weight.shape[0] for b in bases)
+    total_out = sum(widths)
+    cached = getattr(owner, attr, None)
+    if (
+        cached is not None
+        and cached.shape == (total_out, in_dim)
+        and cached.data_ptr() == bases[0].weight.data_ptr()
+        and cached.dtype == dtype
+        and cached.device == device
+    ):
+        return cached, widths
+    if len({b.weight.data_ptr() for b in bases}) != len(bases):
+        return None
+    with torch.no_grad():
+        packed = torch.cat([b.weight.data for b in bases], dim=0).contiguous()
+        off = 0
+        for b, w in zip(bases, widths):
+            b.weight.data = packed[off : off + w]
+            off += w
+        setattr(owner, attr, packed)
+    return packed, widths
+
+
+def _maybe_offload_frozen_mistral3_vision(model: torch.nn.Module, is_text_only: bool) -> None:
+    if os.environ.get("HALO_MISTRAL3_OFFLOAD_VISION", "1").strip().lower() in ("0", "false", "no", "off"):
+        return
+    base = getattr(model, "model", model)
+    lm = getattr(base, "language_model", None)
+    if lm is None:
+        return
+    sub_names = ("vision_tower", "multi_modal_projector")
+    if not is_text_only:
+        offloaded = getattr(base, "_halo_offloaded_vision", None)
+        if offloaded:
+            dev = next(lm.parameters()).device
+            for name in list(offloaded):
+                sub = getattr(base, name, None)
+                if sub is not None:
+                    sub.to(dev)
+            base._halo_offloaded_vision = set()
+        return
+    if getattr(base, "_halo_vision_checked", False):
+        return
+    base._halo_vision_checked = True
+    lm_ptrs = {p.data_ptr() for p in lm.parameters()}
+    offloaded = set()
+    for name in sub_names:
+        sub = getattr(base, name, None)
+        if not isinstance(sub, torch.nn.Module):
+            continue
+        params = list(sub.parameters())
+        if not params or not any(p.is_cuda for p in params):
+            continue
+        if any(p.requires_grad for p in params) or any(p.data_ptr() in lm_ptrs for p in params):
+            continue
+        sub.to("cpu")
+        offloaded.add(name)
+    if offloaded:
+        base._halo_offloaded_vision = offloaded
+        torch.cuda.empty_cache()
+
+
+def apply_ministral3_patches() -> None:
+    """Apply fused Triton kernels + packed frozen/LoRA projections + compacted frozen-head FastCE for Ministral-3."""
+    import transformers.models.ministral3.modeling_ministral3 as m3_modeling
+    from halo.kernels.ministral3_fused import (
+        fused_ministral3_res_add_rmsnorm,
+        fused_ministral3_rmsnorm,
+        fused_ministral3_rope_scale,
+        fused_packed_silu_mul,
+        ministral3_fused_enabled,
+    )
+
+    _patch_mistral3_fused_head()
+
+    if not getattr(m3_modeling.Ministral3RMSNorm.forward, "_halo_m3_fused", False):
+        orig_rms = m3_modeling.Ministral3RMSNorm.forward
+
+        @functools.wraps(orig_rms)
+        def fast_rms(self, hidden_states):
+            if ministral3_fused_enabled() and hidden_states.is_cuda:
+                return fused_ministral3_rmsnorm(hidden_states, self.weight, self.variance_epsilon)
+            return orig_rms(self, hidden_states)
+
+        fast_rms._halo_m3_fused = True
+        m3_modeling.Ministral3RMSNorm.forward = fast_rms
+
+    if not getattr(m3_modeling.Ministral3MLP.forward, "_halo_m3_fused", False):
+        orig_mlp = m3_modeling.Ministral3MLP.forward
+
+        @functools.wraps(orig_mlp)
+        def fast_mlp(self, x):
+            if ministral3_fused_enabled() and x.is_cuda:
+                lg = _m3_extract_vanilla_lora(self.gate_proj)
+                lu = _m3_extract_vanilla_lora(self.up_proj)
+                ld = _m3_extract_vanilla_lora(self.down_proj)
+                if lg is not None and lu is not None:
+                    bg, ag, bg_b, sg = lg
+                    bu, au, bu_b, su = lu
+                    pk = _m3_pack_frozen_weights(self, "_halo_packed_gu", (bg, bu))
+                    if pk is not None:
+                        w_gu, (wg, wu) = pk
+                        gu = F.linear(x, w_gu)
+                        dg, du = _M3BF16Saved2ProjLoRAFn.apply(x, ag.weight, au.weight, bg_b.weight, bu_b.weight, sg, su)
+                        gu = gu + torch.cat((dg, du), dim=-1)
+                        act = fused_packed_silu_mul(gu)
+                        if ld is not None:
+                            bd, ad, bd_b, sd = ld
+                            return F.linear(act, bd.weight) + _M3BF16Saved1ProjLoRAFn.apply(act, ad.weight, bd_b.weight, sd)
+                        return self.down_proj(act)
+                elif _m3_is_plain_frozen_linear(self.gate_proj) and _m3_is_plain_frozen_linear(self.up_proj):
+                    pk = _m3_pack_frozen_weights(self, "_halo_packed_gu", (self.gate_proj, self.up_proj))
+                    if pk is not None:
+                        w_gu, _ = pk
+                        return self.down_proj(fused_packed_silu_mul(F.linear(x, w_gu)))
+            return orig_mlp(self, x)
+
+        fast_mlp._halo_m3_fused = True
+        m3_modeling.Ministral3MLP.forward = fast_mlp
+
+    if not getattr(m3_modeling.Ministral3Attention.forward, "_halo_m3_fused", False):
+        orig_attn = m3_modeling.Ministral3Attention.forward
+
+        @functools.wraps(orig_attn)
+        def fast_attn(self, hidden_states, position_embeddings, attention_mask, position_ids, cache=None, **kwargs):
+            if not (ministral3_fused_enabled() and hidden_states.is_cuda and cache is None):
+                return orig_attn(self, hidden_states, position_embeddings, attention_mask, position_ids, cache=cache, **kwargs)
+
+            input_shape = hidden_states.shape[:-1]
+            hidden_shape = (*input_shape, -1, self.head_dim)
+
+            lq = _m3_extract_vanilla_lora(self.q_proj)
+            lk = _m3_extract_vanilla_lora(self.k_proj)
+            lv = _m3_extract_vanilla_lora(self.v_proj)
+            lo = _m3_extract_vanilla_lora(self.o_proj)
+
+            if lq is not None and lk is not None and lv is not None:
+                bq, aq, bq_b, sq = lq
+                bk, ak, bk_b, sk = lk
+                bv, av, bv_b, sv = lv
+                pk = _m3_pack_frozen_weights(self, "_halo_packed_qkv", (bq, bk, bv))
+                if pk is not None:
+                    w_qkv, (wq, wk, wv) = pk
+                    q_lin, k_lin, v_lin = F.linear(hidden_states, w_qkv).split((wq, wk, wv), dim=-1)
+                    dq, dk, dv = _M3BF16Saved3ProjLoRAFn.apply(
+                        hidden_states, aq.weight, ak.weight, av.weight, bq_b.weight, bk_b.weight, bv_b.weight, sq, sk, sv
+                    )
+                    query_states = (q_lin + dq).view(hidden_shape).transpose(1, 2)
+                    key_states = (k_lin + dk).view(hidden_shape).transpose(1, 2)
+                    value_states = (v_lin + dv).view(hidden_shape).transpose(1, 2)
+                else:
+                    query_states = self.q_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+                    key_states = self.k_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+                    value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+            else:
+                query_states = self.q_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+                key_states = self.k_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+                value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+
+            cos, sin = position_embeddings
+            attn_scale = m3_modeling.get_llama_4_attn_scale(
+                position_ids,
+                self.config.rope_parameters.get("llama_4_scaling_beta"),
+                self.config.rope_parameters.get("original_max_position_embeddings"),
+            )
+            query_states, key_states = fused_ministral3_rope_scale(query_states, key_states, cos, sin, attn_scale)
+
+            attention_interface = m3_modeling.ALL_ATTENTION_FUNCTIONS.get_interface(
+                self.config._attn_implementation, m3_modeling.eager_attention_forward
+            )
+            attn_output, attn_weights = attention_interface(
+                self,
+                query_states,
+                key_states,
+                value_states,
+                attention_mask,
+                dropout=0.0 if not self.training else self.attention_dropout,
+                scaling=self.scaling,
+                sliding_window=getattr(self.config, "sliding_window", None),
+                position_ids=position_ids,
+                **kwargs,
+            )
+            attn_output = attn_output.reshape(*input_shape, -1).contiguous()
+            if lo is not None:
+                bo, ao, bo_b, so = lo
+                attn_output = F.linear(attn_output, bo.weight) + _M3BF16Saved1ProjLoRAFn.apply(attn_output, ao.weight, bo_b.weight, so)
+            else:
+                attn_output = self.o_proj(attn_output)
+            return attn_output, attn_weights
+
+        fast_attn._halo_m3_fused = True
+        m3_modeling.Ministral3Attention.forward = fast_attn
+
+    if not getattr(m3_modeling.Ministral3DecoderLayer.forward, "_halo_m3_fused", False):
+        orig_layer = m3_modeling.Ministral3DecoderLayer.forward
+
+        @functools.wraps(orig_layer)
+        def fast_layer(self, hidden_states, attention_mask=None, position_ids=None, cache=None, use_cache=False, position_embeddings=None, **kwargs):
+            if not (ministral3_fused_enabled() and hidden_states.is_cuda):
+                return orig_layer(self, hidden_states, attention_mask=attention_mask, position_ids=position_ids, cache=cache, use_cache=use_cache, position_embeddings=position_embeddings, **kwargs)
+            residual = hidden_states
+            hidden_states = fused_ministral3_rmsnorm(hidden_states, self.input_layernorm.weight, self.input_layernorm.variance_epsilon)
+            hidden_states, _ = self.self_attn(
+                hidden_states=hidden_states,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                cache=cache,
+                use_cache=use_cache,
+                position_embeddings=position_embeddings,
+                **kwargs,
+            )
+            residual, hidden_states = fused_ministral3_res_add_rmsnorm(
+                hidden_states, residual, self.post_attention_layernorm.weight, self.post_attention_layernorm.variance_epsilon
+            )
+            hidden_states = self.mlp(hidden_states)
+            return residual + hidden_states
+
+        fast_layer._halo_m3_fused = True
+        m3_modeling.Ministral3DecoderLayer.forward = fast_layer
+
+    if is_global_main_process():
+        logger.info("Patched Ministral3/Mistral3 with fused RMSNorm/ResAdd, RoPE+Llama4Scale, packed QKV/SwiGLU LoRA, and chunked frozen-head CE")

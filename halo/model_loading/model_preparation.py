@@ -41,7 +41,7 @@ from halo.models.attention.selection import (
     verify_live_sinks_carried,
 )
 from halo.models.families.inkling2 import apply_inkling2_patches
-from halo.models.families.mistral4 import apply_mistral4_patches
+from halo.models.families.mistral4 import apply_ministral3_patches, apply_mistral4_patches
 from halo.models.families.nemotron_h import apply_nemotron_h_patches
 from halo.models.families.qwen4_exp.forwards import apply_qwen4_exp_patches, verify_qwen4_exp_patched
 from halo.models.families.zaya import apply_zaya_patches
@@ -200,6 +200,8 @@ def apply_family_patches(model_config, attn_implementation: str | None) -> str |
         apply_nemotron_h_patches()
     if model_type_matches(model_config, "mistral4"):
         apply_mistral4_patches()
+    if model_type_matches(model_config, "ministral3") or model_type_matches(model_config, "mistral3"):
+        apply_ministral3_patches()
     # Else the 95 GiB n-gram table is a trainable parameter every wrap, cast, optimizer and save would carry, every
     # sparse layer reads a [T, T] mask, and packed documents leak through the per-layer embedding.
     if model_type_matches(model_config, "qwen4_exp"):

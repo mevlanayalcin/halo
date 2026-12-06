@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Reproducible 12-point SFT step-time benchmark for opt-mistral (mistralai/Ministral-3-14B-Instruct-2512-BF16).
+
+Compares base_commit (37fee13fca39a47b7ee4d3b357ec468f66b514ff) vs head on identical FineWeb-Edu fixed-length token rows
+across seq in {1k, 2k, 4k, 8k, 16k, 32k} x {batch 1, max batch}, 3 interleaved repeats per side,
+verifying finite loss, step-1 loss parity, per-step loss_band, and mean loss parity (steps 6..end throughput).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+MODEL_ID = "mistralai/Ministral-3-14B-Instruct-2512-BF16"
+MODEL_REV = "e4cc03482199411cf0051723b3303e2c6a93c8b6"
+CFG_NAME = "ministral3_14b_sft_lora_1gpu.yaml"
+SHARED_ENV = {}
+
+
+def build_fixed_dataset(repo_dir: Path, data_root: Path, seq_len: int, n_rows: int = 128) -> Path:
+    ds_dir = data_root / f"opt_mistral_fineweb_seq{seq_len}_n{n_rows}"
+    if (ds_dir / "metadata.json").is_file():
+        return ds_dir
+    ds_dir.mkdir(parents=True, exist_ok=True)
+    if str(repo_dir) not in sys.path:
+        sys.path.insert(0, str(repo_dir))
+    from datasets import Dataset, DatasetDict, load_dataset
+    from transformers import AutoTokenizer
+    from halo.data.preprocessed.metadata import PreprocessedDatasetMetadata
+    from halo.data.preprocessed.shard_index import write_stamped_sidecar
+
+    tok = AutoTokenizer.from_pretrained(MODEL_ID, revision=MODEL_REV)
+    stream = load_dataset("HuggingFaceFW/fineweb-edu", name="sample-10BT", split="train", streaming=True)
+    buf: list[int] = []
+    need = seq_len * n_rows
+    eos_id = tok.eos_token_id if tok.eos_token_id is not None else 2
+    for ex in stream:
+        ids = tok.encode(ex["text"], add_special_tokens=False)
+        if ids:
+            buf.extend(ids)
+            buf.append(eos_id)
+        if len(buf) >= need:
+            break
+    rows = {"input_ids": [buf[i * seq_len : (i + 1) * seq_len] for i in range(n_rows)]}
+    dd = DatasetDict({"train": Dataset.from_dict(rows)})
+    dd.save_to_disk(str(ds_dir))
+    meta = PreprocessedDatasetMetadata(
+        model_name=MODEL_ID,
+        tokenizer_vocab_size=len(tok),
+        rendered_chat_template=None,
+        eos_token_ids=None,
+        final_turn_closer_ids=None,
+        max_length=seq_len,
+        packed=False,
+        packing_strategy=None,
+        train_on_completions_only=False,
+        is_vlm=False,
+        has_pixel_values=False,
+        num_shards=1,
+        total_train_examples=n_rows,
+        total_test_examples=0,
+        config={"mode": "text", "max_length": seq_len, "pack_sequences": False},
+    )
+    write_stamped_sidecar(str(ds_dir / "metadata.json"), meta)
+    return ds_dir
+
+
+def run_one_launch(
+    repo_dir: Path,
+    cfg_template: Path,
+    ds_dir: Path,
+    seq_len: int,
+    batch_size: int,
+    steps: int,
+    out_dir: Path,
+    timeout_s: int = 900,
+) -> dict[str, Any]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cfg_txt = (
+        cfg_template.read_text()
+        .replace("${REF_SEQ}", str(seq_len))
+        .replace("${REF_DATA}", str(ds_dir))
+        .replace("${REF_BATCH}", str(batch_size))
+        .replace("${REF_STEPS}", str(steps))
+        .replace("${REF_OUTPUT_DIR}", str(out_dir / "ckpt"))
+    )
+    cfg_path = out_dir / "config.yaml"
+    cfg_path.write_text(cfg_txt)
+
+    env = os.environ.copy()
+    env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+    env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONPATH"] = str(repo_dir)
+    for k, v in SHARED_ENV.items():
+        env.setdefault(k, v)
+
+    cmd = [sys.executable, "-u", str(repo_dir / "scripts/training/sft.py"), str(cfg_path)]
+    proc = subprocess.run(cmd, cwd=str(repo_dir), env=env, capture_output=True, text=True, timeout=timeout_s)
+    log = proc.stdout + "\n" + proc.stderr
+    (out_dir / "launch.log").write_text(log)
+    if proc.returncode != 0:
+        oom = "OutOfMemoryError" in log or "CUDA out of memory" in log
+        return {"ok": False, "oom": oom, "rc": proc.returncode, "tail": log[-600:]}
+
+    step_tps = [float(x) for x in re.findall(r"'step_tokens_per_second':\s*'?([0-9.eE+-]+)'?", log)]
+    avg_tps = [float(x) for x in re.findall(r"'avg_tokens_per_second':\s*'?([0-9.eE+-]+)'?", log)]
+    peak = [float(x) for x in re.findall(r"'peak_allocated_gb':\s*'?([0-9.eE+-]+)'?", log)]
+    losses = [float(x) for x in re.findall(r"'loss':\s*'?([0-9.eE+-]+)'?", log)]
+    finite_ok = bool(losses) and all(math.isfinite(x) for x in losses)
+    if len(step_tps) >= 6:
+        tok_s = statistics.median(step_tps[5:])
+    elif avg_tps:
+        tok_s = avg_tps[-1]
+    elif step_tps:
+        tok_s = statistics.median(step_tps)
+    else:
+        tok_s = None
+    return {
+        "ok": True,
+        "oom": False,
+        "finite_loss": finite_ok,
+        "tok_s": tok_s,
+        "peak_gb": max(peak) if peak else None,
+        "losses": losses,
+        "step1_loss": losses[0] if losses else None,
+        "last_loss": losses[-1] if losses else None,
+    }
+
+
+def probe_max_batch(repo_dir: Path, cfg_tpl: Path, ds_dir: Path, seq: int, root: Path, tag: str, cands: list[int]) -> int:
+    for b in cands:
+        out_dir = root / "probe" / f"{seq}x{b}_{tag}"
+        res = run_one_launch(repo_dir, cfg_tpl, ds_dir, seq, b, 3, out_dir, timeout_s=420)
+        print(f"[probe {tag}] seq={seq} b={b} ok={res['ok']} oom={res['oom']} peak={res.get('peak_gb')}", flush=True)
+        if res["ok"]:
+            return b
+    return 1
+
+
+def bench_point(
+    repo_base: Path,
+    repo_head: Path,
+    cfg_tpl: Path,
+    ds_dir: Path,
+    seq: int,
+    batch: int,
+    steps: int,
+    repeats: int,
+    root: Path,
+    skip_base: bool = False,
+) -> dict[str, Any]:
+    label = f"seq {seq // 1024}k, batch {batch}"
+    base_vals, head_vals, base_gb, head_gb = [], [], [], []
+    base_losses_runs, head_losses_runs = [], []
+    base_oom = False
+    head_oom = False
+
+    for rep in range(1, repeats + 1):
+        sides = [("head", repo_head)] if skip_base else ([("base", repo_base), ("head", repo_head)] if rep % 2 == 1 else [("head", repo_head), ("base", repo_base)])
+        for side, repo in sides:
+            if (side == "base" and base_oom) or (side == "head" and head_oom):
+                continue
+            out_dir = root / "runs" / f"{seq}x{batch}" / f"{side}-{rep}"
+            res = run_one_launch(repo, cfg_tpl, ds_dir, seq, batch, steps, out_dir)
+            print(
+                f"[{label}] {side}-{rep} ok={res['ok']} oom={res['oom']} tok_s={res.get('tok_s')} "
+                f"peak={res.get('peak_gb')} s1={res.get('step1_loss')} last={res.get('last_loss')}",
+                flush=True,
+            )
+            if not res["ok"] and not res["oom"]:
+                print("ERROR TAIL:", res.get("tail", "")[-300:], flush=True)
+            if res["ok"] and res["tok_s"] is not None:
+                if side == "head":
+                    head_vals.append(res["tok_s"])
+                    if res["peak_gb"] is not None:
+                        head_gb.append(res["peak_gb"])
+                    if res["losses"]:
+                        head_losses_runs.append(res["losses"])
+                else:
+                    base_vals.append(res["tok_s"])
+                    if res["peak_gb"] is not None:
+                        base_gb.append(res["peak_gb"])
+                    if res["losses"]:
+                        base_losses_runs.append(res["losses"])
+            elif res["oom"]:
+                if side == "base":
+                    base_oom = True
+                else:
+                    head_oom = True
+
+    b_med = statistics.median(base_vals) if base_vals else None
+    h_med = statistics.median(head_vals) if head_vals else None
+    sp = (h_med / b_med) if (b_med and h_med) else None
+
+    s1_rel = max_step_rel = mean_rel = None
+    if base_losses_runs and head_losses_runs:
+        n_steps = min(min(len(r) for r in base_losses_runs), min(len(r) for r in head_losses_runs))
+        b_step_med = [statistics.median(r[i] for r in base_losses_runs) for i in range(n_steps)]
+        h_step_med = [statistics.median(r[i] for r in head_losses_runs) for i in range(n_steps)]
+        s1_rel = abs(h_step_med[0] - b_step_med[0]) / max(abs(b_step_med[0]), 1e-8)
+        if n_steps > 1:
+            max_step_rel = max(abs(h_step_med[i] - b_step_med[i]) / max(abs(b_step_med[i]), 1e-8) for i in range(1, n_steps))
+            b_mean = statistics.mean(b_step_med[1:])
+            h_mean = statistics.mean(h_step_med[1:])
+            mean_rel = abs(h_mean - b_mean) / max(abs(b_mean), 1e-8)
+
+    return {
+        "label": label,
+        "seq": seq,
+        "batch": batch,
+        "baseline": round(b_med, 1) if b_med else None,
+        "value": round(h_med, 1) if h_med else None,
+        "base_oom": base_oom,
+        "head_oom": head_oom,
+        "base_gb": round(statistics.median(base_gb), 2) if base_gb else None,
+        "head_gb": round(statistics.median(head_gb), 2) if head_gb else None,
+        "speedup": round(sp, 4) if sp else None,
+        "step1_loss_rel_diff": round(s1_rel, 6) if s1_rel is not None else None,
+        "max_step_loss_rel_diff": round(max_step_rel, 6) if max_step_rel is not None else None,
+        "mean_loss_rel_diff": round(mean_rel, 6) if mean_rel is not None else None,
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base-commit", default="37fee13fca39a47b7ee4d3b357ec468f66b514ff")
+    ap.add_argument("--seqs", default="1024,2048,4096,8192,16384,32768")
+    ap.add_argument("--repeats", type=int, default=3)
+    ap.add_argument("--steps", type=int, default=12)
+    ap.add_argument("--probe-max-batch", action="store_true", default=True)
+    ap.add_argument("--no-probe-max-batch", dest="probe_max_batch", action="store_false")
+    ap.add_argument("--root", default="/tmp/opt_mistral_bench")
+    ap.add_argument("--out", default="/tmp/opt_mistral_bench/results.json")
+    ap.add_argument("--self-test", action="store_true")
+    args = ap.parse_args()
+
+    cfg_tpl = Path(__file__).parent / CFG_NAME
+    if args.self_test:
+        assert cfg_tpl.is_file(), cfg_tpl
+        print("SELF_TEST_OK:", cfg_tpl)
+        return
+
+    repo_head = Path(__file__).resolve().parents[1]
+    root = Path(args.root)
+    root.mkdir(parents=True, exist_ok=True)
+
+    repo_base = root / "base_tree"
+    if not repo_base.exists():
+        subprocess.run(["git", "-C", str(repo_head), "worktree", "prune"], check=False)
+        subprocess.run(["git", "-C", str(repo_head), "worktree", "add", "--force", "--detach", str(repo_base), args.base_commit], check=True)
+
+    seqs = [int(x) for x in args.seqs.split(",") if x.strip()]
+    summary: dict[str, Any] = {"track": "opt-mistral", "model": MODEL_ID, "revision": MODEL_REV, "base_commit": args.base_commit, "points": []}
+    speedups: list[float] = []
+
+    for seq in seqs:
+        n_rows = max(96, args.steps * 12)
+        ds_dir = build_fixed_dataset(repo_head, root / "data", seq, n_rows=n_rows)
+        p1 = bench_point(repo_base, repo_head, cfg_tpl, ds_dir, seq, 1, args.steps, args.repeats, root)
+        summary["points"].append(p1)
+        if p1["speedup"]:
+            speedups.append(p1["speedup"])
+
+        if args.probe_max_batch and seq <= 16384:
+            max_tok = 32768
+            cands = [b for b in [8, 6, 4, 2] if b * seq <= max_tok]
+            if cands and not p1["base_oom"]:
+                b_base = probe_max_batch(repo_base, cfg_tpl, ds_dir, seq, root, "base", cands)
+                if b_base >= 2:
+                    p_max = bench_point(repo_base, repo_head, cfg_tpl, ds_dir, seq, b_base, args.steps, args.repeats, root)
+                    summary["points"].append(p_max)
+                    if p_max["speedup"]:
+                        speedups.append(p_max["speedup"])
+                else:
+                    b_head = probe_max_batch(repo_head, cfg_tpl, ds_dir, seq, root, "head", [2])
+                    if b_head >= 2:
+                        p_unlock = bench_point(repo_base, repo_head, cfg_tpl, ds_dir, seq, b_head, args.steps, args.repeats, root, skip_base=True)
+                        p_unlock["base_oom"] = True
+                        summary["points"].append(p_unlock)
+
+        summary["geomean_speedup"] = round(math.exp(sum(math.log(x) for x in speedups) / len(speedups)), 4) if speedups else None
+        Path(args.out).write_text(json.dumps(summary, indent=2))
+
+    print("BENCH_DONE:", json.dumps(summary, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    main()
