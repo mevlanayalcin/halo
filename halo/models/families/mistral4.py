@@ -262,6 +262,7 @@ def _patch_mistral3_fused_head() -> None:
         num_items_in_batch = kwargs.pop("num_items_in_batch", None)
         return_token_accuracy = kwargs.pop("return_token_accuracy", False)
         kwargs.pop("shift_labels", None)
+        kwargs.pop("return_dict", None)
 
         _maybe_offload_frozen_mistral3_vision(self, pixel_values is None)
         if input_ids is not None:
@@ -544,9 +545,11 @@ def _m3_extract_vanilla_lora(mod):
     name = active[0]
     if name not in mod.lora_A or name not in mod.lora_B:
         return None
-    if getattr(mod, "use_dora", {}).get(name, False):
+    dora_dict = getattr(mod, "use_dora", None)
+    if dora_dict is not None and name in dora_dict and dora_dict[name]:
         return None
-    drop = getattr(mod, "lora_dropout", {}).get(name, None)
+    drop_dict = getattr(mod, "lora_dropout", None)
+    drop = drop_dict[name] if (drop_dict is not None and name in drop_dict) else None
     if drop is not None and not isinstance(drop, torch.nn.Identity) and float(getattr(drop, "p", 0.0)) > 0.0:
         return None
     base = mod.base_layer
