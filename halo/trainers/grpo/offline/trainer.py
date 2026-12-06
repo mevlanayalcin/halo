@@ -460,10 +460,11 @@ class OfflineGRPOTrainer(
 
     def _get_per_token_logps(self, model, input_ids, attention_mask, logits_to_keep):
         if self._scores_full_logits:
+            _pack_b1 = os.environ.get("HALO_OFFLINE_GRPO_PACK_B1", "1").strip().lower() not in ("0", "false", "no", "off")
             if (
                 getattr(self, "_offline_packs_eligible", False)
                 and input_ids.is_cuda
-                and input_ids.size(0) > 1
+                and (input_ids.size(0) > 1 or _pack_b1)
                 and os.environ.get("HALO_OFFLINE_GRPO_PACK", "1").strip().lower() not in ("0", "false", "no", "off")
             ):
                 selected_logps, _ = self._chunked_completion_logps(model, input_ids, attention_mask, logits_to_keep)

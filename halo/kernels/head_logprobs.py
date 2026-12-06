@@ -632,7 +632,8 @@ def _dense_head_logprobs_eligible(
     # Only engage dense path when we have comfortable VRAM headroom for logits + dlogits
     total_b = torch.cuda.get_device_properties(flat_hidden.device).total_memory
     alloc_b = torch.cuda.memory_allocated(flat_hidden.device)
-    if alloc_b + 2 * logits_bytes + int(8.0 * (1024**3)) > total_b:
+    safety_gib = float(os.environ.get("HALO_HEAD_DENSE_SAFETY_GIB", "4.0"))
+    if alloc_b + 2 * logits_bytes + int(safety_gib * (1024**3)) > total_b:
         return False
     return True
 

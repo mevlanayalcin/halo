@@ -138,6 +138,19 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
         cache = {}
         model._halo_sel_gc_cache = cache
 
+    calls = getattr(model, "_halo_qwen3_gc_calls", 0) + 1
+    model._halo_qwen3_gc_calls = calls
+    if calls == 2 and getattr(model, "_halo_qwen3_measured_static", None) is None:
+        # Step 1 optimizer.step() has now allocated the true persistent grad+optimizer buffers.
+        cur_alloc = torch.cuda.memory_allocated(device)
+        base_b = getattr(model, "_halo_qwen3_base_bytes", 0)
+        meta = getattr(model, "_halo_qwen3_gc_meta", None)
+        est = base_b + (meta[6] if meta is not None else 0)
+        if cur_alloc > est + int(2.0 * (1024**3)):
+            model._halo_qwen3_measured_static = cur_alloc
+            cache.clear()
+            model._halo_qwen3_last_k = None
+
     bucket = ((n_tokens + 511) // 512) * 512
     k_unckpt = cache.get(bucket)
     if k_unckpt is None:
@@ -156,21 +169,26 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
                 head_dim = int(getattr(cfg, "head_dim", H // max(1, int(getattr(cfg, "num_attention_heads", 32)))))
                 Dq = int(getattr(cfg, "num_attention_heads", 32)) * head_dim
                 Dkv = int(getattr(cfg, "num_key_value_heads", 8)) * head_dim
-                static_overhead = int(trainable_n * 10) + int(16.0 * (1024**3)) if is_full_ft else int(14.0 * (1024**3))
-                meta = (total_bytes, is_full_ft, H, I, Dq, Dkv, static_overhead)
+                # BF16 full FT with adamw_torch_fused uses ~2B weights + 2B grads + 4B (m,v) = 8B/param
+                # (weights are already in base_model_bytes, so +6B/param for grads + optimizer states).
+                # Step-2 dynamic re-calibration below tightens automatically if FP32 optimizer states exist.
+                static_extra = int(trainable_n * 6) if is_full_ft else int(4.0 * (1024**3))
+                meta = (total_bytes, is_full_ft, H, I, Dq, Dkv, static_extra)
                 model._halo_qwen3_gc_meta = meta
-            total_bytes, is_full_ft, H, I, Dq, Dkv, static_overhead = meta
+            total_bytes, is_full_ft, H, I, Dq, Dkv, static_extra = meta
             base_model_bytes = getattr(model, "_halo_qwen3_base_bytes", None)
             if base_model_bytes is None:
                 base_model_bytes = torch.cuda.memory_allocated(device)
                 model._halo_qwen3_base_bytes = base_model_bytes
-            safety_override = os.environ.get("HALO_QWEN3_GC_SAFETY_GIB")
-            if safety_override is not None and safety_override.strip() != "":
-                avail = max(0, total_bytes - base_model_bytes - int(float(safety_override) * (1024**3)))
+            safety_gib = float(os.environ.get("HALO_QWEN3_GC_SAFETY_GIB", "10.0"))
+            measured_static = getattr(model, "_halo_qwen3_measured_static", None)
+            if measured_static is not None:
+                needed_static = measured_static + int(safety_gib * (1024**3))
             else:
-                needed_static = max(base_model_bytes + int(14.0 * (1024**3)), static_overhead + int(8.0 * (1024**3)))
-                avail = max(0, total_bytes - needed_static)
-            per_layer_bytes = int(1.08 * bucket * 2 * (6 * H + 4 * Dq + 2 * Dkv + 3 * I))
+                needed_static = base_model_bytes + static_extra + int(safety_gib * (1024**3))
+            avail = max(0, total_bytes - needed_static)
+            per_layer_scale = float(os.environ.get("HALO_QWEN3_GC_LAYER_SCALE", "1.0"))
+            per_layer_bytes = int(per_layer_scale * bucket * 2 * (6 * H + 4 * Dq + 2 * Dkv + 3 * I))
             k_unckpt = min(len(layers), avail // max(1, per_layer_bytes))
         cache[bucket] = k_unckpt
         logger.info(
@@ -300,6 +318,137 @@ def apply_qwen3_patches() -> None:
             return self.down_proj(LigerSiLUMulFunction.apply(self.gate_proj(x), self.up_proj(x)))
 
         qwen3_modeling.Qwen3MLP.forward = _qwen3_mlp_forward
+
+    # 3b. Fused Qwen3 QK-Norm + RoPE + zero-copy [B, S, H, D] -> [B, H, S, D] layout
+    from halo.kernels.qwen3_fused import (
+        fused_qwen3_qk_norm_rope,
+        fused_qwen3_res_add_rmsnorm,
+        qwen3_fused_qk_rope_enabled,
+        qwen3_fused_res_norm_enabled,
+    )
+
+    if qwen3_modeling.Qwen3Attention.__module__ == qwen3_modeling.__name__:
+        orig_attn_fwd = qwen3_modeling.Qwen3Attention.forward
+
+        @functools.wraps(orig_attn_fwd)
+        def _qwen3_attn_forward(
+            self,
+            hidden_states: torch.Tensor,
+            position_embeddings: tuple[torch.Tensor, torch.Tensor],
+            attention_mask: torch.Tensor | None,
+            cache=None,
+            **kwargs,
+        ):
+            if not (
+                qwen3_opt_enabled()
+                and qwen3_fused_qk_rope_enabled()
+                and hidden_states.is_cuda
+                and hidden_states.ndim == 3
+                and self.head_dim <= 256
+                and (self.head_dim % 2 == 0)
+                and hasattr(self, "q_norm")
+                and hasattr(self, "k_norm")
+                and hasattr(self.q_norm, "weight")
+                and hasattr(self.k_norm, "weight")
+                and self.q_norm.variance_epsilon == self.k_norm.variance_epsilon
+            ):
+                return orig_attn_fwd(
+                    self,
+                    hidden_states=hidden_states,
+                    position_embeddings=position_embeddings,
+                    attention_mask=attention_mask,
+                    cache=cache,
+                    **kwargs,
+                )
+
+            input_shape = hidden_states.shape[:-1]
+            hidden_shape = (*input_shape, -1, self.head_dim)
+            q_raw = self.q_proj(hidden_states).view(hidden_shape)
+            k_raw = self.k_proj(hidden_states).view(hidden_shape)
+            value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+
+            cos, sin = position_embeddings
+            query_states, key_states = fused_qwen3_qk_norm_rope(
+                q_raw, k_raw, self.q_norm.weight, self.k_norm.weight, cos, sin, self.q_norm.variance_epsilon
+            )
+
+            if cache is not None:
+                key_states, value_states = cache.update(key_states, value_states, self.layer_idx, kwargs=kwargs)
+
+            attention_interface = qwen3_modeling.ALL_ATTENTION_FUNCTIONS.get_interface(
+                self.config._attn_implementation, qwen3_modeling.eager_attention_forward
+            )
+            attn_output, attn_weights = attention_interface(
+                self,
+                query_states,
+                key_states,
+                value_states,
+                attention_mask,
+                dropout=0.0 if not self.training else self.attention_dropout,
+                scaling=self.scaling,
+                sliding_window=self.sliding_window,
+                **kwargs,
+            )
+            attn_output = attn_output.reshape(*input_shape, -1).contiguous()
+            attn_output = self.o_proj(attn_output)
+            return attn_output, attn_weights
+
+        qwen3_modeling.Qwen3Attention.forward = _qwen3_attn_forward
+
+    # 3c. Fused Residual-Add + Post-Attention RMSNorm in Qwen3DecoderLayer.forward
+    if qwen3_modeling.Qwen3DecoderLayer.__module__ == qwen3_modeling.__name__:
+        orig_layer_fwd = qwen3_modeling.Qwen3DecoderLayer.forward
+
+        @functools.wraps(orig_layer_fwd)
+        def _qwen3_decoder_layer_forward(
+            self,
+            hidden_states: torch.Tensor,
+            attention_mask: torch.Tensor | None = None,
+            position_ids: torch.LongTensor | None = None,
+            cache=None,
+            use_cache: bool | None = False,
+            position_embeddings: tuple[torch.Tensor, torch.Tensor] | None = None,
+            **kwargs,
+        ) -> torch.Tensor:
+            if not (
+                qwen3_opt_enabled()
+                and qwen3_fused_res_norm_enabled()
+                and hidden_states.is_cuda
+                and hidden_states.shape[-1] <= 16384
+                and hasattr(self.post_attention_layernorm, "weight")
+            ):
+                return orig_layer_fwd(
+                    self,
+                    hidden_states=hidden_states,
+                    attention_mask=attention_mask,
+                    position_ids=position_ids,
+                    cache=cache,
+                    use_cache=use_cache,
+                    position_embeddings=position_embeddings,
+                    **kwargs,
+                )
+            residual = hidden_states
+            hidden_states = self.input_layernorm(hidden_states)
+            hidden_states, _ = self.self_attn(
+                hidden_states=hidden_states,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                cache=cache,
+                use_cache=use_cache,
+                position_embeddings=position_embeddings,
+                **kwargs,
+            )
+            residual, hidden_states = fused_qwen3_res_add_rmsnorm(
+                residual,
+                hidden_states,
+                self.post_attention_layernorm.weight,
+                self.post_attention_layernorm.variance_epsilon,
+            )
+            hidden_states = self.mlp(hidden_states)
+            hidden_states = residual + hidden_states
+            return hidden_states
+
+        qwen3_modeling.Qwen3DecoderLayer.forward = _qwen3_decoder_layer_forward
 
     # 4. Dynamic VRAM-budgeted selective GC on Qwen3Model.forward
     orig_model_fwd = qwen3_modeling.Qwen3Model.forward
