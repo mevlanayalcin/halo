@@ -1,0 +1,54 @@
+# GPT-OSS-20B LoRA SFT, EP=1 on 1x RTX 6000 PRO (96 GB) or 1x H100 (80 GB).
+# Same pinned BF16 mirror and reset_sinks: true protocol as gpt-oss-20b-sft-par-ep1.yaml.
+model_name_or_path: unsloth/gpt-oss-20b-BF16
+model_revision: cc89b3e7fd423253264883a80a4fa5abc619649f
+moe_balancing: aux_loss
+model_init_kwargs:
+  output_router_logits: true
+  router_aux_loss_coef: 0.001
+reset_sinks: true
+attn_implementation: sdpa
+use_liger_kernel: true
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.0
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+use_grouped_gemm: true
+save_sharded_ep: false
+expert_parallel_size: 1
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+learning_rate: 1.0e-04
+max_length: ${REF_SEQ}
+train_on_completions_only: false
+remove_unused_columns: false
+
+# --- Protocol (matches scripts/benchmarks/reference/) ---
+dataset: ${REF_DATA}
+per_device_train_batch_size: ${REF_BATCH}
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 1
+max_steps: ${REF_STEPS}
+train_sampling_strategy: sequential
+average_tokens_across_devices: true
+optim: adamw_torch_fused
+lr_scheduler_type: constant
+warmup_steps: 0
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 42
+data_seed: 42
+save_strategy: "no"
+eval_strategy: "no"
+output_dir: ${REF_OUTPUT_DIR}
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true
