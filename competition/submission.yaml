@@ -2,69 +2,60 @@ schema: 1
 track: opt-meta
 partner_tracks:
 - modal
-title: 'Native Muse-Glimmer-30B Halo integration v5: 1.6552x geomean speedup (peak 1.874x), packed Triton kernels, QKVG unpin
-  + exact-physics selective GC, and 4x context unlock (32k at 89.97 GiB on 1x RTX 6000 PRO)'
+title: 'Native Muse-Glimmer-30B Halo integration v6b: 1.7079x geomean speedup (peak 1.9393x / 3,002 tok/s), BF16SavedLoRA,
+  4-band ATTN_GC+MLP_LIVE selective GC, packed Triton kernels, and 4x context unlock (32k at 90.28 GiB)'
 description: 'Adds first-class Halo 1.3.0 training support and GPU optimization for meta-models/Muse-Glimmer-30B: (1) text-only
   Liger patching & chunked FLCE with lazy argmax and cached fused-head eligibility fixing upstream VLM wrapper crash (-42.71
   GiB VRAM at 32k on B200; unlocks 8k b2, 16k b1, and 32k b1 on 1x RTX 6000 PRO where base OOMs), (2) 6 fused Triton kernels
-  including zero-copy packed fused_packed_silu_mul (fwd+bwd directly on contiguous [M, 2*I]), QK-Norm+RoPE, CenteredRMSNorm+Residual,
-  AttnGateMulSigmoid, and CenteredRMSNorm, (3) in-place zero-extra-VRAM packed frozen [W_gate; W_up] MLP GEMM and packed [W_q;
-  W_k; W_v; W_gate] + QKVG gate.clone() storage unpin (-0.55*Dq/layer) + rank-space pre-scaled fused LoRA across both QKV
-  and o_proj, (4) text-only frozen vision-tower CPU offload + exact-physics VRAM-budgeted dynamic selective gradient checkpointing
-  calibrated for QKVG unpin (safety=3.4 GiB, zero hardcoded GPU sizes, zero per-step CUDA syncs), and (5) sequence packing,
-  segment markers, and Ulysses context-parallel registration.'
+  including zero-copy packed fused_packed_silu_mul (fwd+bwd on contiguous [M, 2*I]), QK-Norm+RoPE, CenteredRMSNorm+Residual
+  with frozen-weight grid=(N,) SM saturation, and AttnGateMulSigmoid, (3) in-place zero-extra-VRAM packed frozen [W_gate;
+  W_up] MLP GEMM and packed [W_q; W_k; W_v; W_gate] + QKVG gate.clone() storage unpin + zero-FP32-copy BF16SavedLoRA across
+  QKV and o_proj, (4) text-only frozen vision-tower CPU offload + SM120-calibrated 4-band ATTN_GC+MLP_LIVE dynamic selective
+  gradient checkpointing (keeps 82.5% of layer GEMM FLOPs live with safety=3.6 GiB, attngc_scale=1.06, zero hardcoded GPU
+  sizes, zero per-step CUDA syncs), and (5) sequence packing, segment markers, and Ulysses context-parallel registration.'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python competition/bench_opt_meta.py --seqs 4096,8192 --repeats 3
   config: competition/muse_glimmer_30b_sft_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 82
+  minutes: 95
 result:
   metric: SFT throughput geometric mean across paired (seq, batch) points
   unit: tok/s/GPU
   repeats: 3
   seed: 42
-  baseline: 1597.6
-  value: 2644.4
-  conditions: "Interleaved 3-repeat LoRA SFT sweep on meta-models/Muse-Glimmer-30B (FineWeb-Edu sample-10BT) comparing base\
-    \ commit 37fee13f (--use_liger_kernel=false fallback because upstream Liger crashes on MuseGlimmer VLM wrapper) vs opt-meta\
-    \ v5 head 6067787a on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker). Geometric mean across all 7 paired points (1k-8k):\
-    \ 1597.6 -> 2644.4 tok/s/GPU (1.6552x, +65.52%, peak 1.8740x at seq 4k, batch 1). Step-1 loss relative diff 0.00e+00 on\
-    \ 5/7 points (max 4.21e-04); final loss relative diff 0.00e+00 on 2/7 points (max 1.02e-03). Unlocked all 3 base-OOM points\
-    \ with lower VRAM than v4: seq 8k b2 (2216.0 tok/s, 89.14 GiB), seq 16k b1 (2086.0 tok/s, 88.95 GiB), and seq 32k b1 (1800.0\
-    \ tok/s, 89.97 GiB \u2014 4x context unlock)."
+  baseline: 1585.7
+  value: 2708.2
+  conditions: 'Interleaved 3-repeat LoRA SFT sweep on meta-models/Muse-Glimmer-30B (FineWeb-Edu sample-10BT) comparing base
+    commit 37fee13f (--use_liger_kernel=false fallback because upstream Liger crashes on MuseGlimmer VLM wrapper) vs opt-meta
+    v6b head 604c11e1 on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker). Geometric mean across all 7 paired points (1k-8k):
+    1585.7 -> 2708.2 tok/s/GPU (1.7079x, +70.79%, peak 1.9393x / 3,002.0 tok/s at seq 4k, batch 1). Step-1 loss relative diff
+    0.00e+00 on 5/7 points (max 4.21e-04); final loss relative diff 0.00e+00 on 3/7 points (max 1.81e-03). Unlocked all 3
+    base-OOM points with zero OOM: seq 8k b2 (2242.5 tok/s, 88.98 GiB), seq 16k b1 (2102.0 tok/s, 88.78 GiB), and seq 32k
+    b1 (1790.0 tok/s, 90.28 GiB -- 4x context unlock).'
   points:
   - label: seq 1k, batch 1
-    baseline: 1665.0
-    value: 2562.0
+    baseline: 1627.0
+    value: 2518.0
   - label: seq 1k, batch 8
-    baseline: 1593.0
-    value: 2608.0
+    baseline: 1586.0
+    value: 2737.0
   - label: seq 2k, batch 1
-    baseline: 1737.0
-    value: 2968.0
+    baseline: 1724.0
+    value: 2936.0
   - label: seq 2k, batch 4
-    baseline: 1577.0
-    value: 2571.0
+    baseline: 1571.0
+    value: 2685.0
   - label: seq 4k, batch 1
-    baseline: 1556.0
-    value: 2916.0
+    baseline: 1548.0
+    value: 3002.0
   - label: seq 4k, batch 2
-    baseline: 1553.0
-    value: 2511.0
+    baseline: 1546.0
+    value: 2616.0
   - label: seq 8k, batch 1
-    baseline: 1513.0
-    value: 2422.0
-  - label: seq 8k, batch 2
-    baseline: null
-    value: 2216.0
-  - label: seq 16k, batch 1
-    baseline: null
-    value: 2086.0
-  - label: seq 32k, batch 1
-    baseline: null
-    value: 1800.0
+    baseline: 1507.0
+    value: 2504.0
 optimization:
   category: sft-step-time
   dataset: HuggingFaceFW/fineweb-edu
