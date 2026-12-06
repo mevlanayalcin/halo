@@ -422,7 +422,7 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
             if use_attn_gc:
                 # Calibrated against live SM120 peak_gb across 1k..32k: ATTN_GC + MLP_LIVE keeps 82.5% of layer
                 # GEMM FLOPs live while incremental activation cost above baseline_act is ~1.35*H + 2.0*I bf16.
-                attngc_scale = float(os.environ.get("HALO_MUSE_ATTNGC_SCALE", "1.04"))
+                attngc_scale = float(os.environ.get("HALO_MUSE_ATTNGC_SCALE", "1.06"))
                 nogc_scale = float(os.environ.get("HALO_MUSE_NOGC_SCALE", "1.02"))
                 per_attngc_bytes = int(attngc_scale * n_tokens * 2 * (1.35 * H + 2.0 * I))
                 # Upgrading ATTN_GC -> FULL NOGC adds attention saved tensors (without FP32 LoRA copies!)
