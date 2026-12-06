@@ -24,7 +24,7 @@ gradient_accumulation_steps: 1
 max_steps: ${REF_STEPS}
 train_sampling_strategy: sequential
 average_tokens_across_devices: true
-optim: adamw_bf16
+optim: adamw_torch_fused
 lr_scheduler_type: constant
 warmup_steps: 0
 weight_decay: 0.0
