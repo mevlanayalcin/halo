@@ -770,11 +770,13 @@ class _FusedCenteredRMSNormResPreFn(torch.autograd.Function):
             dout2d = dmid2d
 
         N = x2d.shape[0]
-        sm_count = torch.cuda.get_device_properties(x2d.device).multi_processor_count
-        num_progs = min(N, max(sm_count * 2, 64))
-
         compute_dw1 = bool(ctx.needs_input_grad[2])
         compute_dw2 = bool(has_second and ctx.needs_input_grad[4])
+        if not compute_dw1 and not compute_dw2:
+            num_progs = N
+        else:
+            sm_count = torch.cuda.get_device_properties(x2d.device).multi_processor_count
+            num_progs = min(N, max(sm_count * 2, 64))
 
         dx2d = torch.empty_like(x2d)
         dres2d = torch.empty_like(x2d) if has_second else dmid2d
@@ -937,8 +939,11 @@ class _FusedCenteredRMSNormFn(torch.autograd.Function):
         dy2d = dy.reshape(-1, H).contiguous()
         N = x2d.shape[0]
         compute_dw = bool(ctx.needs_input_grad[1])
-        sm_count = torch.cuda.get_device_properties(x2d.device).multi_processor_count
-        num_progs = min(N, max(sm_count * 2, 64))
+        if not compute_dw:
+            num_progs = N
+        else:
+            sm_count = torch.cuda.get_device_properties(x2d.device).multi_processor_count
+            num_progs = min(N, max(sm_count * 2, 64))
         dx2d = torch.empty_like(x2d)
         dw_part = torch.empty((num_progs, H), device=x2d.device, dtype=torch.float32) if compute_dw else r
         _centered_rmsnorm_bwd_kernel[(num_progs,)](
