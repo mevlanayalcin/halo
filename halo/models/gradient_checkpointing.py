@@ -305,7 +305,8 @@ def apply_distributed_selective_gc(
         base_alloc = torch.cuda.memory_allocated(device)
         p_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
         opt_reserve = (p_train * 10) if (p_train > 200_000_000 and base_alloc < p_train * 8) else 0
-        default_s_gib = min(float(safety_gib), (total_bytes / (1024**3)) * 0.14)
+        is_frozen_lora = (p_train <= 200_000_000)
+        default_s_gib = min(float(safety_gib), 7.0 if is_frozen_lora else (total_bytes / (1024**3)) * 0.14)
         s_gib = float(os.environ.get("HALO_SELECTIVE_GC_SAFETY_GIB", str(default_s_gib)))
         _av = max(0, int(total_bytes - base_alloc - opt_reserve - int(s_gib * (1024**3))))
         if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
@@ -349,8 +350,20 @@ def apply_distributed_selective_gc(
             head_dim = int(getattr(text_cfg, "head_dim", 128))
             Dq = int(getattr(text_cfg, "num_attention_heads", 32)) * head_dim
             Dkv = int(getattr(text_cfg, "num_key_value_heads", 8)) * head_dim
-            ff_term = max(3 * I, 4 * top_k * moe_i)
-            per_layer = int(1.35 * n_tokens * 2 * (8 * H + 4 * Dq + 2 * Dkv + ff_term))
+            pattern = getattr(text_cfg, "hybrid_override_pattern", None)
+            if isinstance(pattern, str) and len(pattern) == len(layers):
+                n_m = pattern.count("M")
+                n_e = pattern.count("E")
+                n_a = pattern.count("*")
+                avg_layer_floats = (
+                    n_m * (10 * H)
+                    + n_e * (4 * H + 3 * top_k * moe_i + 2 * I)
+                    + n_a * (4 * H + 4 * Dq + 2 * Dkv)
+                ) / max(1, len(layers))
+                per_layer = int(1.25 * n_tokens * 2 * avg_layer_floats)
+            else:
+                ff_term = max(3 * I, 4 * top_k * moe_i)
+                per_layer = int(1.35 * n_tokens * 2 * (8 * H + 4 * Dq + 2 * Dkv + ff_term))
             k_unckpt = min(len(layers), avail // max(1, per_layer))
         cache[n_tokens] = k_unckpt
         logger.info("selective GC: tokens=%d -> uncheckpointing tail %d/%d layers", n_tokens, k_unckpt, len(layers))
