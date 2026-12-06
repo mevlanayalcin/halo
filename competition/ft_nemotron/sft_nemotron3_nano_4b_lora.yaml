@@ -1,11 +1,11 @@
-# SystemsForge-Nemotron3-Nano-4B v4: Pure-Attention Halo 1.3.0 Stage-2 On-Policy RFT
+# SystemsForge-Nemotron3-Nano-4B v7-Pure: Pure-Attention Halo 1.3.0 LoRA SFT (65 disjoint families)
 model_name_or_path: nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
 model_revision: dfaf35de3e30f1867dd8dbc38a7fc9fb52d3914f
 trust_remote_code: false
 moe_balancing: none
 use_peft: true
-lora_r: 24
-lora_alpha: 48
+lora_r: 32
+lora_alpha: 64
 lora_dropout: 0.05
 lora_target_modules:
 - q_proj
@@ -28,8 +28,8 @@ gradient_accumulation_steps: 4
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
-num_train_epochs: 4.0
-learning_rate: 0.00012
+num_train_epochs: 5.0
+learning_rate: 0.0001
 lr_scheduler_type: cosine
 warmup_steps: 15
 weight_decay: 0.02
