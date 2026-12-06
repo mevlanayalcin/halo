@@ -65,9 +65,9 @@ agents:
   model: Gemini 4 Neon
 notes: 'Verified 12/12 official CPU-16 reference rows on EuroHPC Vega (data-processing 23.81x-100.39x at 42.8k-73.8k rows/s;
   tokenization 62.81x-320.22x at 73.0M-187.7M tok/s; bit-exact content_sha256 and batch_digests ok on all 12 rows) PLUS official
-  3-repeat GPU qwen3-4b-offline-grpo-1gpu on 1x NVIDIA RTX 6000 PRO (AWS SageMaker ml.g7e.2xlarge): 1.818x (+81.8%) geomean
-  (seq 6k b1: 4.71 -> 6.75 samples/s/GPU = 1.433x at identical 31.4 GiB; seq 6k b8: 9.50 -> 21.9 samples/s/GPU = 2.307x at 46.0 GiB; 2/2
-  outside noise, all 4/4 checks finite_loss/batch_digests/step1_loss/loss_mean ok).'
+  3-repeat GPU qwen3-4b-offline-grpo-1gpu on 1x NVIDIA RTX 6000 PRO (AWS SageMaker ml.g7e.12xlarge, head 863202ce): 1.858x
+  (+85.8%) geomean (seq 6k b1: 4.69 -> 7.09 samples/s/GPU = 1.512x at identical 31.4 GiB; seq 6k b8: 9.50 -> 21.7 samples/s/GPU
+  = 2.282x at 46.0 GiB; 2/2 outside noise, all 4/4 checks finite_loss/batch_digests/step1_loss/loss_mean ok).'
 limitations: Fast streaming path applies to local raw-text Parquet datasets without custom tokenizer overrides or multimodal
   image columns; chat/VLM and override paths fall back cleanly to standard Halo preparation.
 extra:

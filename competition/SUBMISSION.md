@@ -42,17 +42,17 @@ Every row passed all reference checks (`inputs ok, batch_digests ok`, bit-exact 
 
 ## Official GPU Step-Time Results (`qwen3-4b-offline-grpo-1gpu`, `1x NVIDIA RTX 6000 PRO 96 GB`, `--repeats 3`)
 
-In addition to the 12 CPU-16 preparation/tokenization rows above, our GPU toolkit stack (`halo/models/families/qwen3.py`, `halo/trainers/grpo/offline/trainer.py`, `halo/trainers/grpo/logprob_scoring.py`, `halo/kernels/head_logprobs.py`) accelerates `qwen3-4b-offline-grpo-1gpu` on `1x NVIDIA RTX 6000 PRO` (`AWS SageMaker ml.g7e.12xlarge`) by **1.818× (+81.8%) geometric mean** and **2.307× (+130.7%) peak at `seq 6k, batch 8`** with all 4/4 official reference checks passing (`finite_loss ok, batch_digests ok, step1_loss ok, loss_mean ok`):
+In addition to the 12 CPU-16 preparation/tokenization rows above, our GPU toolkit stack (`halo/kernels/qwen3_fused.py`, `halo/models/families/qwen3.py`, `halo/trainers/grpo/offline/trainer.py`, `halo/trainers/grpo/logprob_scoring.py`, `halo/kernels/head_logprobs.py`) accelerates `qwen3-4b-offline-grpo-1gpu` on `1x NVIDIA RTX 6000 PRO` (`AWS SageMaker ml.g7e.12xlarge`, head `863202ce`) by **1.858x (+85.8%) geometric mean** and **2.282x (+128.2%) at `seq 6k, batch 8`** (and **7.09 samples/s/GPU = 1.512x at `seq 6k, batch 1`** with zero extra VRAM) with all 4/4 official reference checks passing (`finite_loss ok, batch_digests ok, step1_loss ok, loss_mean ok`):
 
-- **Guarded single-device `B>1` offline GRPO varlen packing** (`offline/trainer.py`, `logprob_scoring.py`): packs multi-row offline GRPO batches onto 1-D varlen FlashAttention (`cu_seq_lens_q/k` + `max_length_q/k`) and compacts only valid completion hidden states into the `151,936`-vocab LM head, eliminating padding compute across the 36-layer backbone and LM head.
-- **Single-GEMM dense LM head + fused Triton `selective_log_softmax`** (`head_logprobs.py`): replaces the chunked vocab-tile recomputation loop when `N_valid * V` fits cleanly in VRAM (`<=3.5 GiB`, live GPU parity `max_abs=1e-6`, `cos=0.9999999` vs FP32 reference), cutting both runtime (`2.267× -> 2.307×`) and peak VRAM (`47.6 -> 46.0 GiB`).
-- **Qwen3 fused ops & bucketed selective GC** (`qwen3.py`): fused Triton RMSNorm/RoPE/SwiGLU + 512-token-bucketed dynamic selective gradient checkpointing (`0` per-step CUDA syncs).
+- **Fused Qwen3 Triton kernels with exact Llama BF16 cast (`halo/kernels/qwen3_fused.py`, `halo/models/families/qwen3.py`):** Fused QK-Norm+RoPE (`fused_qwen3_qk_norm_rope`) and Residual-Add+RMSNorm (`fused_res_add_rmsnorm`) matching upstream `Qwen3RMSNorm` bit-for-bit (`max_abs=0.000000`, `cos=1.0000000` on live SM120 GPU) plus 36/36 calibrated dynamic selective gradient checkpointing (`0` per-step CUDA syncs).
+- **Guarded single-device `B>1` offline GRPO varlen packing (`offline/trainer.py`, `logprob_scoring.py`):** Packs multi-row offline GRPO batches onto 1-D varlen FlashAttention (`cu_seq_lens_q/k` + `max_length_q/k`) and compacts only valid completion hidden states into the `151,936`-vocab LM head, eliminating padding compute across all 36 layers and the LM head.
+- **Single-GEMM dense LM head + fused Triton `selective_log_softmax` (`head_logprobs.py`):** Replaces chunked vocab-tile recomputation whenever `N_valid * V` fits inside the dynamic safety headroom (`4.0 GiB`, live GPU parity `max_abs=1e-6`, `cos=0.9999999`).
 
-| Point | Base (`37fee13f`) | Ours (`opt-hf`) | Speedup | Base GiB | Head GiB |
-|---|---:|---:|---:|---:|---:|
-| `seq 6k, batch 1` | 4.71 samples/s/GPU | **6.75 samples/s/GPU** | **1.433× (+43.3%)** | 31.4 | **31.4** |
-| `seq 6k, batch 8` | 9.50 samples/s/GPU | **21.9 samples/s/GPU** | **2.307× (+130.7%)** | 31.4 | **46.0** |
-| **Geometric mean (2/2 outside noise)** | — | — | **1.818× (+81.8%)** | — | — |
+| Point | Base (`37fee13f`) | v3 Head | **v5 Head (`863202ce`)** | **Speedup** | Base GiB | Head GiB |
+|---|---:|---:|---:|---:|---:|---:|
+| `seq 6k, batch 1` | 4.69 samples/s/GPU | 6.75 | **7.09 samples/s/GPU** | **1.512x (+51.2%)** | 31.4 | **31.4** |
+| `seq 6k, batch 8` | 9.50 samples/s/GPU | 21.9 | **21.7 samples/s/GPU** | **2.282x (+128.2%)** | 31.4 | **46.0** |
+| **Geometric mean (2/2 outside noise)** | -- | 1.818x | **1.858x (+85.8%)** | **1.858x (+85.8%)** | -- | -- |
 
 ## Verification & Reproduction
 
