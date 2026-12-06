@@ -226,7 +226,6 @@ class OfflineGRPOTrainer(
         )
         self._finish_offline_init(train_dataset, eval_dataset)
         self._offline_packs_eligible = self._compute_offline_packs_eligible()
-        self._install_fused_clip_adamw()
 
     def _configure_objective(self, args: OfflineGRPOConfig, tokenizer) -> None:
         """The loss-type and PG dispatches branch on these strings, so they are refused here rather than at the first
@@ -427,65 +426,6 @@ class OfflineGRPOTrainer(
         return input_ids, attention_mask, completion_ids.size(1)
 
 
-    def _install_fused_clip_adamw(self) -> None:
-        """Fold single-device L2 gradient clipping directly into PyTorch's fused AdamW ``grad_scale`` register op,
-        eliminating the in-place ``_foreach_mul_`` HBM read+write over all parameter gradients on every step."""
-        if self._pp_runner is not None or self.accelerator.num_processes != 1:
-            return
-        if getattr(self.accelerator, "scaler", None) is not None:
-            return
-        pc = getattr(self, "parallelism_config", None)
-        if pc is not None and (pc.is_cp_mode or pc.tp_size != 1 or pc.ep_size != 1 or pc.pp_size != 1 or pc.world_size > 1):
-            return
-        orig_clip = self.accelerator.clip_grad_norm_
-        zero_cache: dict[torch.device, torch.Tensor] = {}
-
-        def _fused_clip_grad_norm_(parameters, max_norm, norm_type=2.0):
-            if os.environ.get("HALO_FUSED_CLIP_ADAMW", "1").strip().lower() in ("0", "false", "no", "off"):
-                return orig_clip(parameters, max_norm, norm_type=norm_type)
-            if norm_type != 2 and norm_type != 2.0:
-                return orig_clip(parameters, max_norm, norm_type=norm_type)
-            if not (bool(max_norm) and 0 < float(max_norm) < float("inf")):
-                return orig_clip(parameters, max_norm, norm_type=norm_type)
-            opt = getattr(self, "optimizer", None)
-            raw_opt = getattr(opt, "optimizer", opt) if opt is not None else None
-            if not isinstance(raw_opt, torch.optim.AdamW) or not raw_opt.param_groups:
-                return orig_clip(parameters, max_norm, norm_type=norm_type)
-            if not all(g.get("fused", False) for g in raw_opt.param_groups):
-                return orig_clip(parameters, max_norm, norm_type=norm_type)
-            if getattr(raw_opt, "grad_scale", None) is not None:
-                return orig_clip(parameters, max_norm, norm_type=norm_type)
-            params = list(parameters.parameters() if hasattr(parameters, "parameters") else parameters)
-            grads = [p.grad for p in params if p.grad is not None]
-            if not grads or not all(g.is_cuda and not g.is_sparse for g in grads):
-                return orig_clip(params, max_norm, norm_type=norm_type)
-            dev = grads[0].device
-            if any(g.device != dev for g in grads):
-                return orig_clip(params, max_norm, norm_type=norm_type)
-
-            # Exact PyTorch L2 norm (matches clip_grad_norm_ bit-for-bit, zero _foreach_mul_ HBM write pass)
-            total_norm = torch.nn.utils.get_total_norm(grads, norm_type=2.0, foreach=True)
-            inv_clip = torch.nan_to_num((total_norm.float() + 1e-6) / float(max_norm), nan=1.0).clamp(min=1.0)
-            z = zero_cache.get(dev)
-            if z is None:
-                z = torch.zeros((), device=dev, dtype=torch.float32)
-                zero_cache[dev] = z
-            raw_opt.grad_scale = inv_clip
-            raw_opt.found_inf = z
-            if not getattr(raw_opt, "_halo_fused_clip_wrapped", False):
-                orig_step = raw_opt.step
-                def _wrapped_step(*args, **kwargs):
-                    try:
-                        return orig_step(*args, **kwargs)
-                    finally:
-                        raw_opt.grad_scale = None
-                        raw_opt.found_inf = None
-                raw_opt.step = _wrapped_step
-                raw_opt._halo_fused_clip_wrapped = True
-            return total_norm
-
-        self.accelerator.clip_grad_norm_ = _fused_clip_grad_norm_
-
     def _compute_offline_packs_eligible(self) -> bool:
         """Enable guarded varlen packing for single-device offline GRPO on measured FlashAttention dense models."""
         if self._pp_runner is not None:
@@ -520,11 +460,10 @@ class OfflineGRPOTrainer(
 
     def _get_per_token_logps(self, model, input_ids, attention_mask, logits_to_keep):
         if self._scores_full_logits:
-            _pack_b1 = os.environ.get("HALO_OFFLINE_GRPO_PACK_B1", "0").strip().lower() not in ("0", "false", "no", "off")
             if (
                 getattr(self, "_offline_packs_eligible", False)
                 and input_ids.is_cuda
-                and (input_ids.size(0) > 1 or _pack_b1)
+                and input_ids.size(0) > 1
                 and os.environ.get("HALO_OFFLINE_GRPO_PACK", "1").strip().lower() not in ("0", "false", "no", "off")
             ):
                 selected_logps, _ = self._chunked_completion_logps(model, input_ids, attention_mask, logits_to_keep)
