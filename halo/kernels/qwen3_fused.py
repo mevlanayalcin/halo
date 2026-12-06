@@ -653,3 +653,174 @@ def fused_qwen3_res_add_rmsnorm(
     eps: float,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     return _FusedQwen3ResAddRMSNormFn.apply(residual, sub_out, weight, eps)
+
+
+def qwen3_packed_fullft_gu_enabled() -> bool:
+    return _HAS_TRITON and _env_flag("HALO_QWEN3_PACKED_FULLFT_GU", True)
+
+
+def qwen3_packed_fullft_qkv_enabled() -> bool:
+    return _HAS_TRITON and _env_flag("HALO_QWEN3_PACKED_FULLFT_QKV", True)
+
+
+if _HAS_TRITON:
+
+    @triton.jit
+    def _qwen3_packed_silu_mul_fwd_kernel(
+        gu_ptr,
+        out_ptr,
+        stride_gu,
+        stride_out,
+        I,
+        BLOCK_I: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        col_blk = tl.program_id(1)
+        row64 = tl.cast(row, tl.int64)
+        offs = col_blk * BLOCK_I + tl.arange(0, BLOCK_I)
+        mask = offs < I
+        g = tl.load(gu_ptr + row64 * stride_gu + offs, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(gu_ptr + row64 * stride_gu + I + offs, mask=mask, other=0.0).to(tl.float32)
+        sig = tl.sigmoid(g)
+        out = (g * sig) * u
+        tl.store(out_ptr + row64 * stride_out + offs, out.to(out_ptr.dtype.element_ty), mask=mask)
+
+    @triton.jit
+    def _qwen3_packed_silu_mul_bwd_kernel(
+        dout_ptr,
+        gu_ptr,
+        dgu_ptr,
+        stride_do,
+        stride_gu,
+        stride_dgu,
+        I,
+        BLOCK_I: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        col_blk = tl.program_id(1)
+        row64 = tl.cast(row, tl.int64)
+        offs = col_blk * BLOCK_I + tl.arange(0, BLOCK_I)
+        mask = offs < I
+        do = tl.load(dout_ptr + row64 * stride_do + offs, mask=mask, other=0.0).to(tl.float32)
+        g = tl.load(gu_ptr + row64 * stride_gu + offs, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(gu_ptr + row64 * stride_gu + I + offs, mask=mask, other=0.0).to(tl.float32)
+        sig = tl.sigmoid(g)
+        silu_g = g * sig
+        du = do * silu_g
+        dg = do * u * (sig + silu_g * (1.0 - sig))
+        tl.store(dgu_ptr + row64 * stride_dgu + offs, dg.to(dgu_ptr.dtype.element_ty), mask=mask)
+        tl.store(dgu_ptr + row64 * stride_dgu + I + offs, du.to(dgu_ptr.dtype.element_ty), mask=mask)
+
+
+class _PackedFullFTGateUpSwiGLUFn(torch.autograd.Function):
+    """Single-autograd packed [W_gate; W_up] + SwiGLU for full fine-tune.
+    ``w_gu`` shares backing storage with contiguous slices ``w_gate = w_gu[:I]`` and ``w_up = w_gu[I:]``,
+    so in-place optimizer updates to ``w_gate``/``w_up`` update ``w_gu`` with zero copies."""
+
+    @staticmethod
+    def forward(
+        ctx: Any,
+        x: torch.Tensor,
+        w_gate: torch.Tensor,
+        w_up: torch.Tensor,
+        w_gu: torch.Tensor,
+    ) -> torch.Tensor:
+        orig_shape = x.shape
+        H = orig_shape[-1]
+        I = w_gate.shape[0]
+        x2d = x.reshape(-1, H)
+        if not x2d.is_contiguous():
+            x2d = x2d.contiguous()
+        M = x2d.shape[0]
+        gu = torch.mm(x2d, w_gu.t())
+        out = torch.empty((M, I), device=x.device, dtype=x.dtype)
+        block_i = 1024
+        grid = (M, triton.cdiv(I, block_i))
+        _qwen3_packed_silu_mul_fwd_kernel[grid](
+            gu, out, gu.stride(0), out.stride(0), I, BLOCK_I=block_i, num_warps=4
+        )
+        ctx.save_for_backward(x2d, gu, w_gu)
+        ctx.orig_shape = orig_shape
+        ctx.I = I
+        return out.view(*orig_shape[:-1], I)
+
+    @staticmethod
+    def backward(ctx: Any, dout: torch.Tensor):
+        x2d, gu, w_gu = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        I = ctx.I
+        M = x2d.shape[0]
+        do2d = dout.reshape(M, I)
+        if not do2d.is_contiguous():
+            do2d = do2d.contiguous()
+        dgu = torch.empty_like(gu)
+        block_i = 1024
+        grid = (M, triton.cdiv(I, block_i))
+        _qwen3_packed_silu_mul_bwd_kernel[grid](
+            do2d, gu, dgu, do2d.stride(0), gu.stride(0), dgu.stride(0), I, BLOCK_I=block_i, num_warps=4
+        )
+        dx = torch.mm(dgu, w_gu).view(orig_shape) if ctx.needs_input_grad[0] else None
+        if ctx.needs_input_grad[1] or ctx.needs_input_grad[2]:
+            dw_gu = torch.mm(dgu.t(), x2d)
+            dw_g = dw_gu[:I] if ctx.needs_input_grad[1] else None
+            dw_u = dw_gu[I:] if ctx.needs_input_grad[2] else None
+        else:
+            dw_g = dw_u = None
+        return dx, dw_g, dw_u, None
+
+
+class _PackedFullFTQKVFn(torch.autograd.Function):
+    """Single-autograd packed [W_q; W_k; W_v] projection for full fine-tune.
+    ``w_qkv`` shares backing storage with contiguous slices ``w_q``, ``w_k``, ``w_v``."""
+
+    @staticmethod
+    def forward(
+        ctx: Any,
+        x: torch.Tensor,
+        w_q: torch.Tensor,
+        w_k: torch.Tensor,
+        w_v: torch.Tensor,
+        w_qkv: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        orig_shape = x.shape
+        H = orig_shape[-1]
+        dq, dk, dv = w_q.shape[0], w_k.shape[0], w_v.shape[0]
+        x2d = x.reshape(-1, H)
+        if not x2d.is_contiguous():
+            x2d = x2d.contiguous()
+        qkv = torch.mm(x2d, w_qkv.t())
+        q_out, k_out, v_out = qkv.split((dq, dk, dv), dim=-1)
+        prefix = orig_shape[:-1]
+        ctx.save_for_backward(x2d, w_qkv)
+        ctx.orig_shape = orig_shape
+        ctx.dims = (dq, dk, dv)
+        return q_out.view(*prefix, dq), k_out.view(*prefix, dk), v_out.view(*prefix, dv)
+
+    @staticmethod
+    def backward(ctx: Any, gq: torch.Tensor, gk: torch.Tensor, gv: torch.Tensor):
+        x2d, w_qkv = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        dq, dk, dv = ctx.dims
+        M = x2d.shape[0]
+        gqkv = torch.cat((gq.reshape(M, dq), gk.reshape(M, dk), gv.reshape(M, dv)), dim=-1)
+        dx = torch.mm(gqkv, w_qkv).view(orig_shape) if ctx.needs_input_grad[0] else None
+        if ctx.needs_input_grad[1] or ctx.needs_input_grad[2] or ctx.needs_input_grad[3]:
+            dw_qkv = torch.mm(gqkv.t(), x2d)
+            dw_q = dw_qkv[:dq] if ctx.needs_input_grad[1] else None
+            dw_k = dw_qkv[dq : dq + dk] if ctx.needs_input_grad[2] else None
+            dw_v = dw_qkv[dq + dk :] if ctx.needs_input_grad[3] else None
+        else:
+            dw_q = dw_k = dw_v = None
+        return dx, dw_q, dw_k, dw_v, None
+
+
+def fused_packed_fullft_gate_up_swiglu(
+    x: torch.Tensor, w_gate: torch.Tensor, w_up: torch.Tensor, w_gu: torch.Tensor
+) -> torch.Tensor:
+    return _PackedFullFTGateUpSwiGLUFn.apply(x, w_gate, w_up, w_gu)
+
+
+def fused_packed_fullft_qkv(
+    x: torch.Tensor, w_q: torch.Tensor, w_k: torch.Tensor, w_v: torch.Tensor, w_qkv: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    return _PackedFullFTQKVFn.apply(x, w_q, w_k, w_v, w_qkv)

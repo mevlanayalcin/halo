@@ -82,6 +82,78 @@ def _extract_vanilla_lora(mod: nn.Module) -> tuple[nn.Linear, nn.Linear, nn.Line
     return base, la, lb, float(sc_m[act])
 
 
+def _is_plain_trainable_bf16_linear(mod: nn.Module | None) -> bool:
+    if type(mod) is not nn.Linear or mod.bias is not None:
+        return False
+    w = mod.weight
+    if not (w.is_cuda and w.dtype == torch.bfloat16 and w.requires_grad):
+        return False
+    # Exclude DTensor / FSDP2 / TP sharded weights so distributed sharding is never disturbed.
+    if type(w) is not nn.Parameter or type(w.data) is not torch.Tensor:
+        return False
+    return True
+
+
+def _get_or_pack_fullft_gu(mlp: nn.Module) -> torch.Tensor | None:
+    gp = getattr(mlp, "gate_proj", None)
+    up = getattr(mlp, "up_proj", None)
+    if not (_is_plain_trainable_bf16_linear(gp) and _is_plain_trainable_bf16_linear(up)):
+        return None
+    if gp.weight.shape != up.weight.shape or gp.weight.device != up.weight.device:
+        return None
+    I, H = gp.weight.shape
+    cached = getattr(mlp, "_halo_packed_fullft_gu", None)
+    if (
+        cached is not None
+        and cached.device == gp.weight.device
+        and cached.dtype == gp.weight.dtype
+        and cached.data_ptr() == gp.weight.data_ptr()
+        and up.weight.data_ptr() == cached.data_ptr() + I * H * cached.element_size()
+    ):
+        return cached
+    with torch.no_grad():
+        w_gu = torch.cat((gp.weight.data, up.weight.data), dim=0).contiguous()
+        gp.weight.data = w_gu[:I]
+        up.weight.data = w_gu[I:]
+        mlp._halo_packed_fullft_gu = w_gu
+        return w_gu
+
+
+def _get_or_pack_fullft_qkv(attn: nn.Module) -> torch.Tensor | None:
+    qp = getattr(attn, "q_proj", None)
+    kp = getattr(attn, "k_proj", None)
+    vp = getattr(attn, "v_proj", None)
+    if not (
+        _is_plain_trainable_bf16_linear(qp)
+        and _is_plain_trainable_bf16_linear(kp)
+        and _is_plain_trainable_bf16_linear(vp)
+    ):
+        return None
+    if qp.weight.shape[1] != kp.weight.shape[1] or qp.weight.shape[1] != vp.weight.shape[1]:
+        return None
+    dq, H = qp.weight.shape
+    dk = kp.weight.shape[0]
+    dv = vp.weight.shape[0]
+    cached = getattr(attn, "_halo_packed_fullft_qkv", None)
+    es = qp.weight.element_size()
+    if (
+        cached is not None
+        and cached.device == qp.weight.device
+        and cached.dtype == qp.weight.dtype
+        and cached.data_ptr() == qp.weight.data_ptr()
+        and kp.weight.data_ptr() == cached.data_ptr() + dq * H * es
+        and vp.weight.data_ptr() == cached.data_ptr() + (dq + dk) * H * es
+    ):
+        return cached
+    with torch.no_grad():
+        w_qkv = torch.cat((qp.weight.data, kp.weight.data, vp.weight.data), dim=0).contiguous()
+        qp.weight.data = w_qkv[:dq]
+        kp.weight.data = w_qkv[dq : dq + dk]
+        vp.weight.data = w_qkv[dq + dk :]
+        attn._halo_packed_fullft_qkv = w_qkv
+        return w_qkv
+
+
 def _get_or_pack_lora_gu(mlp: nn.Module):
     if not _env_flag("HALO_QWEN3_PACK_LORA_MLP", True):
         return None
@@ -321,10 +393,14 @@ def apply_qwen3_patches() -> None:
 
     # 3b. Fused Qwen3 QK-Norm + RoPE + zero-copy [B, S, H, D] -> [B, H, S, D] layout
     from halo.kernels.qwen3_fused import (
+        fused_packed_fullft_gate_up_swiglu,
+        fused_packed_fullft_qkv,
         fused_qwen3_qk_norm_rope,
         fused_qwen3_res_add_rmsnorm,
         qwen3_fused_qk_rope_enabled,
         qwen3_fused_res_norm_enabled,
+        qwen3_packed_fullft_gu_enabled,
+        qwen3_packed_fullft_qkv_enabled,
     )
 
     if qwen3_modeling.Qwen3Attention.__module__ == qwen3_modeling.__name__:
@@ -363,9 +439,18 @@ def apply_qwen3_patches() -> None:
 
             input_shape = hidden_states.shape[:-1]
             hidden_shape = (*input_shape, -1, self.head_dim)
-            q_raw = self.q_proj(hidden_states).view(hidden_shape)
-            k_raw = self.k_proj(hidden_states).view(hidden_shape)
-            value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+            w_qkv = _get_or_pack_fullft_qkv(self) if qwen3_packed_fullft_qkv_enabled() else None
+            if w_qkv is not None:
+                q_lin, k_lin, v_lin = fused_packed_fullft_qkv(
+                    hidden_states, self.q_proj.weight, self.k_proj.weight, self.v_proj.weight, w_qkv
+                )
+                q_raw = q_lin.view(hidden_shape)
+                k_raw = k_lin.view(hidden_shape)
+                value_states = v_lin.view(hidden_shape).transpose(1, 2)
+            else:
+                q_raw = self.q_proj(hidden_states).view(hidden_shape)
+                k_raw = self.k_proj(hidden_states).view(hidden_shape)
+                value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
 
             cos, sin = position_embeddings
             query_states, key_states = fused_qwen3_qk_norm_rope(
@@ -448,7 +533,25 @@ def apply_qwen3_patches() -> None:
                 self.post_attention_layernorm.weight,
                 self.post_attention_layernorm.variance_epsilon,
             )
-            hidden_states = self.mlp(hidden_states)
+            w_gu = (
+                _get_or_pack_fullft_gu(self.mlp)
+                if (
+                    qwen3_packed_fullft_gu_enabled()
+                    and (
+                        type(self.mlp).__name__ == "LigerSwiGLUMLP"
+                        or getattr(getattr(self.mlp, "config", None), "hidden_act", "silu") == "silu"
+                    )
+                )
+                else None
+            )
+            if w_gu is not None:
+                hidden_states = self.mlp.down_proj(
+                    fused_packed_fullft_gate_up_swiglu(
+                        hidden_states, self.mlp.gate_proj.weight, self.mlp.up_proj.weight, w_gu
+                    )
+                )
+            else:
+                hidden_states = self.mlp(hidden_states)
             next_norm = getattr(self, "_halo_next_norm", None)
             if next_norm is not None:
                 mid, normed = fused_qwen3_res_add_rmsnorm(
