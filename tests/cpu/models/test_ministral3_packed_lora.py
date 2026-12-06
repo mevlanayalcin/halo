@@ -1,0 +1,126 @@
+import torch
+import torch.nn.functional as F
+
+from halo.models.families.mistral4 import (
+    _M3Packed1ProjLinearLoRAFn,
+    _M3Packed2ProjLinearLoRAFn,
+    _M3Packed3ProjLinearLoRAFn,
+    _cached_llama4_attn_scale,
+)
+
+
+def test_packed_2proj_linear_lora_parity():
+    torch.manual_seed(0)
+    B, S, H, I, r = 2, 7, 32, 48, 8
+    for dt_x, dt_w, tol in [
+        (torch.float64, torch.float64, 1e-10),
+        (torch.float32, torch.float32, 1e-4),
+        (torch.bfloat16, torch.float32, 5e-2),
+    ]:
+        for req_x in (True, False):
+            x = torch.randn(B, S, H, dtype=dt_x, requires_grad=req_x)
+            wg = torch.randn(I, H, dtype=dt_x)
+            wu = torch.randn(I, H, dtype=dt_x)
+            w_pk = torch.cat((wg, wu), dim=0).contiguous()
+            wa1 = torch.randn(r, H, dtype=dt_w, requires_grad=True)
+            wa2 = torch.randn(r, H, dtype=dt_w, requires_grad=True)
+            wb1 = torch.randn(I, r, dtype=dt_w, requires_grad=True)
+            wb2 = torch.randn(I, r, dtype=dt_w, requires_grad=True)
+            s1, s2 = 2.0, 1.5
+
+            y_opt = _M3Packed2ProjLinearLoRAFn.apply(x, w_pk, (I, I), wa1, wa2, wb1, wb2, s1, s2)
+            (y_opt.float() ** 2).sum().backward()
+            g_opt = (x.grad.clone() if req_x else None, wa1.grad.clone(), wa2.grad.clone(), wb1.grad.clone(), wb2.grad.clone())
+
+            xr = x.detach().clone().requires_grad_(req_x)
+            wa1r = wa1.detach().clone().requires_grad_(True)
+            wa2r = wa2.detach().clone().requires_grad_(True)
+            wb1r = wb1.detach().clone().requires_grad_(True)
+            wb2r = wb2.detach().clone().requires_grad_(True)
+            gr = F.linear(xr, wg) + F.linear(F.linear(xr, wa1r.to(dt_x)) * s1, wb1r.to(dt_x))
+            ur = F.linear(xr, wu) + F.linear(F.linear(xr, wa2r.to(dt_x)) * s2, wb2r.to(dt_x))
+            y_ref = torch.cat((gr, ur), dim=-1)
+            (y_ref.float() ** 2).sum().backward()
+            g_ref = (xr.grad, wa1r.grad, wa2r.grad, wb1r.grad, wb2r.grad)
+
+            yd = (y_opt.float() - y_ref.float()).abs().max().item()
+            yrel = yd / (y_ref.float().abs().max().item() + 1e-8)
+            assert yd <= tol or yrel <= tol
+            for go, gr_t in zip(g_opt, g_ref):
+                if go is None:
+                    assert gr_t is None
+                else:
+                    d = (go.float() - gr_t.float()).abs().max().item()
+                    rel = d / (gr_t.float().abs().max().item() + 1e-8)
+                    assert d <= tol or rel <= tol
+
+
+def test_packed_3proj_qkv_strided_views_and_1proj_parity():
+    torch.manual_seed(1)
+    B, S, H, r = 2, 5, 32, 8
+    wq, wk, wv = 32, 16, 16
+    x = torch.randn(B, S, H, dtype=torch.float64, requires_grad=True)
+    w_q = torch.randn(wq, H, dtype=torch.float64)
+    w_k = torch.randn(wk, H, dtype=torch.float64)
+    w_v = torch.randn(wv, H, dtype=torch.float64)
+    w_pk = torch.cat((w_q, w_k, w_v), dim=0).contiguous()
+    wa1 = torch.randn(r, H, dtype=torch.float64, requires_grad=True)
+    wa2 = torch.randn(r, H, dtype=torch.float64, requires_grad=True)
+    wa3 = torch.randn(r, H, dtype=torch.float64, requires_grad=True)
+    wb1 = torch.randn(wq, r, dtype=torch.float64, requires_grad=True)
+    wb2 = torch.randn(wk, r, dtype=torch.float64, requires_grad=True)
+    wb3 = torch.randn(wv, r, dtype=torch.float64, requires_grad=True)
+    q, k, v = _M3Packed3ProjLinearLoRAFn.apply(x, w_pk, (wq, wk, wv), wa1, wa2, wa3, wb1, wb2, wb3, 2.0, 1.5, 0.5)
+    qv = q.view(B, S, 4, 8).transpose(1, 2)
+    kv = k.view(B, S, 2, 8).transpose(1, 2)
+    vv = v.view(B, S, 2, 8).transpose(1, 2)
+    assert qv.stride(-1) == 1 and kv.stride(-1) == 1 and vv.stride(-1) == 1
+    ((qv ** 2).sum() + 0.7 * (kv ** 2).sum() + 1.3 * (vv ** 2).sum()).backward()
+
+    xr = x.detach().clone().requires_grad_(True)
+    wa1r, wa2r, wa3r = [t.detach().clone().requires_grad_(True) for t in (wa1, wa2, wa3)]
+    wb1r, wb2r, wb3r = [t.detach().clone().requires_grad_(True) for t in (wb1, wb2, wb3)]
+    qr = (F.linear(xr, w_q) + F.linear(F.linear(xr, wa1r) * 2.0, wb1r)).view(B, S, 4, 8).transpose(1, 2)
+    kr = (F.linear(xr, w_k) + F.linear(F.linear(xr, wa2r) * 1.5, wb2r)).view(B, S, 2, 8).transpose(1, 2)
+    vr = (F.linear(xr, w_v) + F.linear(F.linear(xr, wa3r) * 0.5, wb3r)).view(B, S, 2, 8).transpose(1, 2)
+    ((qr ** 2).sum() + 0.7 * (kr ** 2).sum() + 1.3 * (vr ** 2).sum()).backward()
+    assert (qv - qr).abs().max().item() < 1e-10
+    assert (x.grad - xr.grad).abs().max().item() < 1e-10
+    assert (wa1.grad - wa1r.grad).abs().max().item() < 1e-10
+    assert (wb3.grad - wb3r.grad).abs().max().item() < 1e-10
+
+    # 1-proj
+    x1 = torch.randn(B, S, H, dtype=torch.float64, requires_grad=True)
+    w1 = torch.randn(H, H, dtype=torch.float64)
+    wa = torch.randn(r, H, dtype=torch.float64, requires_grad=True)
+    wb = torch.randn(H, r, dtype=torch.float64, requires_grad=True)
+    y1 = _M3Packed1ProjLinearLoRAFn.apply(x1, w1, wa, wb, 2.0)
+    (y1 ** 2).sum().backward()
+    x1r = x1.detach().clone().requires_grad_(True)
+    war = wa.detach().clone().requires_grad_(True)
+    wbr = wb.detach().clone().requires_grad_(True)
+    y1r = F.linear(x1r, w1) + F.linear(F.linear(x1r, war) * 2.0, wbr)
+    (y1r ** 2).sum().backward()
+    assert (y1 - y1r).abs().max().item() < 1e-10
+    assert (x1.grad - x1r.grad).abs().max().item() < 1e-10
+    assert (wa.grad - war.grad).abs().max().item() < 1e-10
+    assert (wb.grad - wbr.grad).abs().max().item() < 1e-10
+
+
+def test_cached_llama4_attn_scale():
+    calls = 0
+
+    class _FakeMod:
+        @staticmethod
+        def get_llama_4_attn_scale(position_ids, beta, orig_max):
+            nonlocal calls
+            calls += 1
+            return position_ids.float() * beta + float(orig_max)
+
+    pos = torch.arange(16).unsqueeze(0)
+    v1 = _cached_llama4_attn_scale(_FakeMod, pos, 0.1, 16384)
+    v2 = _cached_llama4_attn_scale(_FakeMod, pos, 0.1, 16384)
+    assert calls == 1 and v1 is v2
+    pos.add_(1)
+    v3 = _cached_llama4_attn_scale(_FakeMod, pos, 0.1, 16384)
+    assert calls == 2 and not torch.equal(v1, v3)

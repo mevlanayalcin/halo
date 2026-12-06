@@ -253,6 +253,8 @@ def _rope_llama4_kernel(
     QO_ptr, KO_ptr,
     q_sb, q_sh, q_ss,
     k_sb, k_sh, k_ss,
+    qo_sb, qo_sh, qo_ss,
+    ko_sb, ko_sh, ko_ss,
     c_sb, c_ss,
     sc_sb, sc_ss,
     Hq, Hk, S,
@@ -275,6 +277,7 @@ def _rope_llama4_kernel(
 
     for h in range(Hq):
         qb = b * q_sb + h * q_sh + s * q_ss
+        qob = b * qo_sb + h * qo_sh + s * qo_ss
         x0 = tl.load(Q_ptr + qb + offs).to(tl.float32)
         x1 = tl.load(Q_ptr + qb + HALF_D + offs).to(tl.float32)
         if not BACKWARD:
@@ -285,11 +288,12 @@ def _rope_llama4_kernel(
             x1s = x1 * qscale
             y0 = x0s * c0 + x1s * s1
             y1 = x1s * c1 - x0s * s0
-        tl.store(QO_ptr + qb + offs, y0)
-        tl.store(QO_ptr + qb + HALF_D + offs, y1)
+        tl.store(QO_ptr + qob + offs, y0)
+        tl.store(QO_ptr + qob + HALF_D + offs, y1)
 
     for h in range(Hk):
         kb = b * k_sb + h * k_sh + s * k_ss
+        kob = b * ko_sb + h * ko_sh + s * ko_ss
         x0 = tl.load(K_ptr + kb + offs).to(tl.float32)
         x1 = tl.load(K_ptr + kb + HALF_D + offs).to(tl.float32)
         if not BACKWARD:
@@ -298,8 +302,8 @@ def _rope_llama4_kernel(
         else:
             y0 = x0 * c0 + x1 * s1
             y1 = x1 * c1 - x0 * s0
-        tl.store(KO_ptr + kb + offs, y0)
-        tl.store(KO_ptr + kb + HALF_D + offs, y1)
+        tl.store(KO_ptr + kob + offs, y0)
+        tl.store(KO_ptr + kob + HALF_D + offs, y1)
 
 
 class _FusedRopeLlama4Fn(torch.autograd.Function):
@@ -308,15 +312,18 @@ class _FusedRopeLlama4Fn(torch.autograd.Function):
         B, Hq, S, D = q.shape
         Hk = k.shape[1]
         half_d = D // 2
-        q_c = q.contiguous()
-        k_c = k.contiguous()
-        cos_c = cos.contiguous()
-        sin_c = sin.contiguous()
-        qo = torch.empty_like(q_c)
-        ko = torch.empty_like(k_c)
+        # Read transposed [B, H, S, D] views directly without .contiguous() copy when head-dim stride == 1.
+        q_in = q if q.stride(-1) == 1 else q.contiguous()
+        k_in = k if k.stride(-1) == 1 else k.contiguous()
+        cos_c = cos if cos.stride(-1) == 1 else cos.contiguous()
+        sin_c = sin if sin.stride(-1) == 1 else sin.contiguous()
+        qo = torch.empty((B, Hq, S, D), device=q.device, dtype=q.dtype)
+        ko = torch.empty((B, Hk, S, D), device=k.device, dtype=k.dtype)
         has_scale = scale is not None
         if has_scale:
-            sc2 = scale.reshape(-1, S).contiguous()
+            sc2 = scale.reshape(-1, S)
+            if not sc2.is_contiguous():
+                sc2 = sc2.contiguous()
             sc_sb = 0 if sc2.shape[0] == 1 else sc2.stride(0)
             sc_ss = sc2.stride(1)
         else:
@@ -325,9 +332,11 @@ class _FusedRopeLlama4Fn(torch.autograd.Function):
             sc_ss = 0
         c_sb = 0 if cos_c.shape[0] == 1 else cos_c.stride(0)
         _rope_llama4_kernel[(B * S,)](
-            q_c, k_c, cos_c, sin_c, sc2, qo, ko,
-            q_c.stride(0), q_c.stride(1), q_c.stride(2),
-            k_c.stride(0), k_c.stride(1), k_c.stride(2),
+            q_in, k_in, cos_c, sin_c, sc2, qo, ko,
+            q_in.stride(0), q_in.stride(1), q_in.stride(2),
+            k_in.stride(0), k_in.stride(1), k_in.stride(2),
+            qo.stride(0), qo.stride(1), qo.stride(2),
+            ko.stride(0), ko.stride(1), ko.stride(2),
             c_sb, cos_c.stride(1),
             sc_sb, sc_ss,
             Hq, Hk, S,
@@ -335,6 +344,8 @@ class _FusedRopeLlama4Fn(torch.autograd.Function):
             num_warps=4,
         )
         ctx.has_scale = has_scale
+        ctx.q_bshd = (q.stride(1) == D and q.stride(2) >= Hq * D)
+        ctx.k_bshd = (k.stride(1) == D and k.stride(2) >= Hk * D)
         ctx.save_for_backward(cos_c, sin_c, sc2 if has_scale else cos_c)
         return qo, ko
 
@@ -344,17 +355,28 @@ class _FusedRopeLlama4Fn(torch.autograd.Function):
         B, Hq, S, D = dq.shape
         Hk = dk.shape[1]
         half_d = D // 2
-        dq_c = dq.contiguous()
-        dk_c = dk.contiguous()
-        dqo = torch.empty_like(dq_c)
-        dko = torch.empty_like(dk_c)
+        dq_in = dq if dq.stride(-1) == 1 else dq.contiguous()
+        dk_in = dk if dk.stride(-1) == 1 else dk.contiguous()
+        # Emit dqo/dko in [B, S, H, D] layout when inputs came from .transpose(1, 2) so downstream .transpose(1, 2).reshape is zero-copy.
+        dqo = (
+            torch.empty((B, S, Hq, D), device=dq.device, dtype=dq.dtype).transpose(1, 2)
+            if ctx.q_bshd
+            else torch.empty((B, Hq, S, D), device=dq.device, dtype=dq.dtype)
+        )
+        dko = (
+            torch.empty((B, S, Hk, D), device=dk.device, dtype=dk.dtype).transpose(1, 2)
+            if ctx.k_bshd
+            else torch.empty((B, Hk, S, D), device=dk.device, dtype=dk.dtype)
+        )
         c_sb = 0 if cos_c.shape[0] == 1 else cos_c.stride(0)
         sc_sb = 0 if (not ctx.has_scale or sc2.shape[0] == 1) else sc2.stride(0)
         sc_ss = sc2.stride(1) if ctx.has_scale else 0
         _rope_llama4_kernel[(B * S,)](
-            dq_c, dk_c, cos_c, sin_c, sc2, dqo, dko,
-            dq_c.stride(0), dq_c.stride(1), dq_c.stride(2),
-            dk_c.stride(0), dk_c.stride(1), dk_c.stride(2),
+            dq_in, dk_in, cos_c, sin_c, sc2, dqo, dko,
+            dq_in.stride(0), dq_in.stride(1), dq_in.stride(2),
+            dk_in.stride(0), dk_in.stride(1), dk_in.stride(2),
+            dqo.stride(0), dqo.stride(1), dqo.stride(2),
+            dko.stride(0), dko.stride(1), dko.stride(2),
             c_sb, cos_c.stride(1),
             sc_sb, sc_ss,
             Hq, Hk, S,
