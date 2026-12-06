@@ -410,11 +410,12 @@ def apply_qwen3_patches() -> None:
             position_embeddings: tuple[torch.Tensor, torch.Tensor] | None = None,
             **kwargs,
         ) -> torch.Tensor:
+            _hs0 = hidden_states[0] if isinstance(hidden_states, tuple) else hidden_states
             if not (
                 qwen3_opt_enabled()
                 and qwen3_fused_res_norm_enabled()
-                and hidden_states.is_cuda
-                and hidden_states.shape[-1] <= 16384
+                and _hs0.is_cuda
+                and _hs0.shape[-1] <= 16384
                 and hasattr(self.post_attention_layernorm, "weight")
             ):
                 return orig_layer_fwd(
@@ -427,8 +428,11 @@ def apply_qwen3_patches() -> None:
                     position_embeddings=position_embeddings,
                     **kwargs,
                 )
-            residual = hidden_states
-            hidden_states = self.input_layernorm(hidden_states)
+            if isinstance(hidden_states, tuple):
+                residual, hidden_states = hidden_states
+            else:
+                residual = hidden_states
+                hidden_states = self.input_layernorm(hidden_states)
             hidden_states, _ = self.self_attn(
                 hidden_states=hidden_states,
                 attention_mask=attention_mask,
@@ -445,6 +449,17 @@ def apply_qwen3_patches() -> None:
                 self.post_attention_layernorm.variance_epsilon,
             )
             hidden_states = self.mlp(hidden_states)
+            next_norm = getattr(self, "_halo_next_norm", None)
+            if next_norm is not None:
+                mid, normed = fused_qwen3_res_add_rmsnorm(
+                    residual,
+                    hidden_states,
+                    next_norm.weight,
+                    next_norm.variance_epsilon,
+                )
+                if getattr(self, "_halo_next_norm_is_final", False):
+                    return normed
+                return (mid, normed)
             hidden_states = residual + hidden_states
             return hidden_states
 
@@ -455,6 +470,10 @@ def apply_qwen3_patches() -> None:
 
     @functools.wraps(orig_model_fwd)
     def _qwen3_model_forward(self, *args, **kwargs):
+        cross_armed = False
+        layers = getattr(self, "layers", None)
+        final_norm = getattr(self, "norm", None)
+        orig_norm_fwd = None
         if qwen3_opt_enabled():
             inp = args[0] if args else kwargs.get("input_ids")
             emb = kwargs.get("inputs_embeds")
@@ -462,7 +481,44 @@ def apply_qwen3_patches() -> None:
                 _apply_dynamic_selective_gc(self, int(inp.numel()), inp.device)
             elif isinstance(emb, torch.Tensor):
                 _apply_dynamic_selective_gc(self, int(emb.shape[0] * emb.shape[1]), emb.device)
-        return orig_model_fwd(self, *args, **kwargs)
+            if (
+                _env_flag("HALO_QWEN3_CROSS_LAYER_FUSE", True)
+                and qwen3_fused_res_norm_enabled()
+                and layers
+                and len(layers) >= 2
+                and final_norm is not None
+                and hasattr(final_norm, "weight")
+                and not kwargs.get("use_cache", False)
+                and not kwargs.get("output_hidden_states", False)
+                and not kwargs.get("output_attentions", False)
+                and not getattr(self, "_forward_hooks", None)
+                and all(
+                    not getattr(l, "gradient_checkpointing", False)
+                    and not getattr(l, "_forward_hooks", None)
+                    and hasattr(l.input_layernorm, "weight")
+                    and hasattr(l.post_attention_layernorm, "weight")
+                    for l in layers
+                )
+            ):
+                dev = final_norm.weight.device
+                if dev.type == "cuda" and final_norm.weight.shape[-1] <= 16384:
+                    for i in range(len(layers) - 1):
+                        layers[i]._halo_next_norm = layers[i + 1].input_layernorm
+                        layers[i]._halo_next_norm_is_final = False
+                    layers[-1]._halo_next_norm = final_norm
+                    layers[-1]._halo_next_norm_is_final = True
+                    orig_norm_fwd = final_norm.forward
+                    final_norm.forward = lambda x: x
+                    cross_armed = True
+        try:
+            return orig_model_fwd(self, *args, **kwargs)
+        finally:
+            if cross_armed and layers is not None:
+                for l in layers:
+                    l._halo_next_norm = None
+                    l._halo_next_norm_is_final = False
+                if orig_norm_fwd is not None:
+                    final_norm.forward = orig_norm_fwd
 
     qwen3_modeling.Qwen3Model.forward = _qwen3_model_forward
 

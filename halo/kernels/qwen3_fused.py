@@ -2,10 +2,10 @@
 
 1. ``fused_qwen3_qk_norm_rope``: fuses Qwen3 per-head RMSNorm (with learnable ``q_norm.weight`` and
    ``k_norm.weight``) + NeoX half-split RoPE + zero-copy ``[B, S, H, D] -> [B, H, S, D]`` layout
-   into a single forward and single backward Triton kernel with deterministic grid-reduced ``dq_w``/``dk_w``.
+   into a single forward and single backward Triton kernel with constexpr stride-1 vectorization,
+   token-outer cos/sin reuse across all Q+K heads, and deterministic grid-reduced ``dq_w``/``dk_w``.
 2. ``fused_qwen3_res_add_rmsnorm``: fuses ``mid = residual + sub_out`` and ``norm = rmsnorm(mid, w, eps)``
-   into a single forward and single backward Triton kernel with shared ``d_residual = d_sub_out`` and
-   deterministic grid-reduced ``dw``.
+   into a single forward and single backward Triton kernel with shared ``d_residual = d_sub_out``.
 """
 
 from __future__ import annotations
@@ -20,15 +20,17 @@ try:
     import triton.language as tl
 
     _HAS_TRITON = True
-except Exception:
+except Exception:  # pragma: no cover
+    triton = None
+    tl = None
     _HAS_TRITON = False
 
 
-def _env_flag(name: str, default: bool = True) -> bool:
-    raw = os.environ.get(name)
-    if raw is None:
+def _env_flag(name: str, default: bool) -> bool:
+    v = os.environ.get(name)
+    if v is None:
         return default
-    return raw.strip().lower() not in ("0", "false", "no", "off")
+    return v.strip().lower() not in ("0", "false", "no", "off")
 
 
 def qwen3_fused_qk_rope_enabled() -> bool:
@@ -55,35 +57,29 @@ if _HAS_TRITON:
         sqi_b,
         sqi_s,
         sqi_h,
-        sqi_d,
         ski_b,
         ski_s,
         ski_h,
-        ski_d,
         scos_b,
         scos_s,
-        scos_d,
         ssin_b,
         ssin_s,
-        ssin_d,
         sqo_b,
         sqo_h,
         sqo_s,
-        sqo_d,
         sko_b,
         sko_h,
         sko_s,
-        sko_d,
         S,
-        Hq,
-        Hkv,
+        Hq: tl.constexpr,
+        Hkv: tl.constexpr,
         D: tl.constexpr,
         HALF_D: tl.constexpr,
         BLOCK_HALF: tl.constexpr,
         eps,
     ):
+        # One CTA per token: loads cos/sin ONCE and sweeps all Hq + Hkv heads with constexpr stride-1 vectorization.
         pid_bs = tl.program_id(0)
-        pid_h = tl.program_id(1)
         b = pid_bs // S
         s = pid_bs - b * S
 
@@ -91,48 +87,58 @@ if _HAS_TRITON:
         offs1 = offs0 + HALF_D
         mask = offs0 < HALF_D
 
-        is_q = pid_h < Hq
-        h = tl.where(is_q, pid_h, pid_h - Hq)
+        c_base = cos_ptr + tl.cast(b, tl.int64) * scos_b + tl.cast(s, tl.int64) * scos_s
+        s_base = sin_ptr + tl.cast(b, tl.int64) * ssin_b + tl.cast(s, tl.int64) * ssin_s
+        c0 = tl.load(c_base + offs0, mask=mask, other=1.0).to(tl.float32)
+        c1 = tl.load(c_base + offs1, mask=mask, other=1.0).to(tl.float32)
+        s0 = tl.load(s_base + offs0, mask=mask, other=0.0).to(tl.float32)
+        s1 = tl.load(s_base + offs1, mask=mask, other=0.0).to(tl.float32)
 
-        if is_q:
-            base_in = q_in_ptr + b * sqi_b + s * sqi_s + h * sqi_h
-            x0 = tl.load(base_in + offs0 * sqi_d, mask=mask, other=0.0).to(tl.float32)
-            x1 = tl.load(base_in + offs1 * sqi_d, mask=mask, other=0.0).to(tl.float32)
-            w0 = tl.load(qw_ptr + offs0, mask=mask, other=0.0).to(tl.float32)
-            w1 = tl.load(qw_ptr + offs1, mask=mask, other=0.0).to(tl.float32)
-        else:
-            base_in = k_in_ptr + b * ski_b + s * ski_s + h * ski_h
-            x0 = tl.load(base_in + offs0 * ski_d, mask=mask, other=0.0).to(tl.float32)
-            x1 = tl.load(base_in + offs1 * ski_d, mask=mask, other=0.0).to(tl.float32)
-            w0 = tl.load(kw_ptr + offs0, mask=mask, other=0.0).to(tl.float32)
-            w1 = tl.load(kw_ptr + offs1, mask=mask, other=0.0).to(tl.float32)
+        qw0 = tl.load(qw_ptr + offs0, mask=mask, other=0.0).to(tl.float32)
+        qw1 = tl.load(qw_ptr + offs1, mask=mask, other=0.0).to(tl.float32)
 
-        ss = tl.sum(x0 * x0 + x1 * x1, axis=0)
-        rstd = tl.math.rsqrt(ss / D + eps)
-        tl.store(rstd_ptr + pid_bs * (Hq + Hkv) + pid_h, rstd)
+        H_tot: tl.constexpr = Hq + Hkv
+        rstd_tok = rstd_ptr + tl.cast(pid_bs, tl.int64) * H_tot
+        qi_tok = q_in_ptr + tl.cast(b, tl.int64) * sqi_b + tl.cast(s, tl.int64) * sqi_s
+        qo_tok = q_out_ptr + tl.cast(b, tl.int64) * sqo_b + tl.cast(s, tl.int64) * sqo_s
 
-        # Exact Qwen3RMSNorm Llama casting: (x * rstd).to(input_dtype) * weight
-        y0 = (x0 * rstd).to(q_in_ptr.dtype.element_ty).to(tl.float32) * w0
-        y1 = (x1 * rstd).to(q_in_ptr.dtype.element_ty).to(tl.float32) * w1
+        for h in range(Hq):
+            base_in = qi_tok + tl.cast(h, tl.int64) * sqi_h
+            x0 = tl.load(base_in + offs0, mask=mask, other=0.0).to(tl.float32)
+            x1 = tl.load(base_in + offs1, mask=mask, other=0.0).to(tl.float32)
 
-        c_base = cos_ptr + b * scos_b + s * scos_s
-        s_base = sin_ptr + b * ssin_b + s * ssin_s
-        c0 = tl.load(c_base + offs0 * scos_d, mask=mask, other=1.0).to(tl.float32)
-        c1 = tl.load(c_base + offs1 * scos_d, mask=mask, other=1.0).to(tl.float32)
-        s0 = tl.load(s_base + offs0 * ssin_d, mask=mask, other=0.0).to(tl.float32)
-        s1 = tl.load(s_base + offs1 * ssin_d, mask=mask, other=0.0).to(tl.float32)
+            ss = tl.sum(x0 * x0 + x1 * x1, axis=0)
+            rstd = tl.math.rsqrt(ss / D + eps)
+            tl.store(rstd_tok + h, rstd)
 
-        out0 = y0 * c0 - y1 * s0
-        out1 = y1 * c1 + y0 * s1
+            # Exact Qwen3RMSNorm Llama casting: (x * rstd).to(input_dtype) * weight
+            y0 = (x0 * rstd).to(q_in_ptr.dtype.element_ty).to(tl.float32) * qw0
+            y1 = (x1 * rstd).to(q_in_ptr.dtype.element_ty).to(tl.float32) * qw1
 
-        if is_q:
-            base_out = q_out_ptr + b * sqo_b + h * sqo_h + s * sqo_s
-            tl.store(base_out + offs0 * sqo_d, out0, mask=mask)
-            tl.store(base_out + offs1 * sqo_d, out1, mask=mask)
-        else:
-            base_out = k_out_ptr + b * sko_b + h * sko_h + s * sko_s
-            tl.store(base_out + offs0 * sko_d, out0, mask=mask)
-            tl.store(base_out + offs1 * sko_d, out1, mask=mask)
+            base_out = qo_tok + tl.cast(h, tl.int64) * sqo_h
+            tl.store(base_out + offs0, y0 * c0 - y1 * s0, mask=mask)
+            tl.store(base_out + offs1, y1 * c1 + y0 * s1, mask=mask)
+
+        kw0 = tl.load(kw_ptr + offs0, mask=mask, other=0.0).to(tl.float32)
+        kw1 = tl.load(kw_ptr + offs1, mask=mask, other=0.0).to(tl.float32)
+        ki_tok = k_in_ptr + tl.cast(b, tl.int64) * ski_b + tl.cast(s, tl.int64) * ski_s
+        ko_tok = k_out_ptr + tl.cast(b, tl.int64) * sko_b + tl.cast(s, tl.int64) * sko_s
+
+        for h in range(Hkv):
+            base_in = ki_tok + tl.cast(h, tl.int64) * ski_h
+            x0 = tl.load(base_in + offs0, mask=mask, other=0.0).to(tl.float32)
+            x1 = tl.load(base_in + offs1, mask=mask, other=0.0).to(tl.float32)
+
+            ss = tl.sum(x0 * x0 + x1 * x1, axis=0)
+            rstd = tl.math.rsqrt(ss / D + eps)
+            tl.store(rstd_tok + Hq + h, rstd)
+
+            y0 = (x0 * rstd).to(k_in_ptr.dtype.element_ty).to(tl.float32) * kw0
+            y1 = (x1 * rstd).to(k_in_ptr.dtype.element_ty).to(tl.float32) * kw1
+
+            base_out = ko_tok + tl.cast(h, tl.int64) * sko_h
+            tl.store(base_out + offs0, y0 * c0 - y1 * s0, mask=mask)
+            tl.store(base_out + offs1, y1 * c1 + y0 * s1, mask=mask)
 
     @triton.jit
     def _qwen3_qk_norm_rope_bwd_kernel(
@@ -152,38 +158,30 @@ if _HAS_TRITON:
         sdqo_b,
         sdqo_h,
         sdqo_s,
-        sdqo_d,
         sdko_b,
         sdko_h,
         sdko_s,
-        sdko_d,
         sqi_b,
         sqi_s,
         sqi_h,
-        sqi_d,
         ski_b,
         ski_s,
         ski_h,
-        ski_d,
         scos_b,
         scos_s,
-        scos_d,
         ssin_b,
         ssin_s,
-        ssin_d,
         sdqi_b,
         sdqi_s,
         sdqi_h,
-        sdqi_d,
         sdki_b,
         sdki_s,
         sdki_h,
-        sdki_d,
         N_BS,
         S,
-        Hq,
-        Hkv,
         NUM_PROGS,
+        Hq: tl.constexpr,
+        Hkv: tl.constexpr,
         D: tl.constexpr,
         HALF_D: tl.constexpr,
         BLOCK_HALF: tl.constexpr,
@@ -205,33 +203,37 @@ if _HAS_TRITON:
         acc_dkw0 = tl.zeros((BLOCK_HALF,), dtype=tl.float32)
         acc_dkw1 = tl.zeros((BLOCK_HALF,), dtype=tl.float32)
 
-        H_tot = Hq + Hkv
-        total_items = N_BS * H_tot
-        for idx in range(pid, total_items, NUM_PROGS):
-            pid_bs = idx // H_tot
-            pid_h = idx - pid_bs * H_tot
+        H_tot: tl.constexpr = Hq + Hkv
+
+        # Token-outer loop: load cos/sin ONCE per token (40x fewer loads) + unbranched Q/K sweeps + constexpr stride-1.
+        for pid_bs in range(pid, N_BS, NUM_PROGS):
             b = pid_bs // S
             s = pid_bs - b * S
-            is_q = pid_h < Hq
-            h = tl.where(is_q, pid_h, pid_h - Hq)
+            b64 = tl.cast(b, tl.int64)
+            s64 = tl.cast(s, tl.int64)
 
-            rstd = tl.load(rstd_ptr + pid_bs * H_tot + pid_h)
-            c_base = cos_ptr + b * scos_b + s * scos_s
-            s_base = sin_ptr + b * ssin_b + s * ssin_s
-            c0 = tl.load(c_base + offs0 * scos_d, mask=mask, other=1.0).to(tl.float32)
-            c1 = tl.load(c_base + offs1 * scos_d, mask=mask, other=1.0).to(tl.float32)
-            s0 = tl.load(s_base + offs0 * ssin_d, mask=mask, other=0.0).to(tl.float32)
-            s1 = tl.load(s_base + offs1 * ssin_d, mask=mask, other=0.0).to(tl.float32)
+            c_base = cos_ptr + b64 * scos_b + s64 * scos_s
+            s_base = sin_ptr + b64 * ssin_b + s64 * ssin_s
+            c0 = tl.load(c_base + offs0, mask=mask, other=1.0).to(tl.float32)
+            c1 = tl.load(c_base + offs1, mask=mask, other=1.0).to(tl.float32)
+            s0 = tl.load(s_base + offs0, mask=mask, other=0.0).to(tl.float32)
+            s1 = tl.load(s_base + offs1, mask=mask, other=0.0).to(tl.float32)
 
-            if is_q:
-                bo = dq_out_ptr + b * sdqo_b + h * sdqo_h + s * sdqo_s
-                do0 = tl.load(bo + offs0 * sdqo_d, mask=mask, other=0.0).to(tl.float32)
-                do1 = tl.load(bo + offs1 * sdqo_d, mask=mask, other=0.0).to(tl.float32)
-                bi = q_in_ptr + b * sqi_b + s * sqi_s + h * sqi_h
-                x0 = tl.load(bi + offs0 * sqi_d, mask=mask, other=0.0).to(tl.float32)
-                x1 = tl.load(bi + offs1 * sqi_d, mask=mask, other=0.0).to(tl.float32)
+            rstd_tok = rstd_ptr + tl.cast(pid_bs, tl.int64) * H_tot
+            dqo_tok = dq_out_ptr + b64 * sdqo_b + s64 * sdqo_s
+            qi_tok = q_in_ptr + b64 * sqi_b + s64 * sqi_s
+            dqi_tok = dq_in_ptr + b64 * sdqi_b + s64 * sdqi_s
 
-                # Inverse RoPE jacobian: dy0 = do0*c0 + do1*s1, dy1 = do1*c1 - do0*s0
+            for h in range(Hq):
+                h64 = tl.cast(h, tl.int64)
+                rstd = tl.load(rstd_tok + h)
+                bo = dqo_tok + h64 * sdqo_h
+                do0 = tl.load(bo + offs0, mask=mask, other=0.0).to(tl.float32)
+                do1 = tl.load(bo + offs1, mask=mask, other=0.0).to(tl.float32)
+                bi = qi_tok + h64 * sqi_h
+                x0 = tl.load(bi + offs0, mask=mask, other=0.0).to(tl.float32)
+                x1 = tl.load(bi + offs1, mask=mask, other=0.0).to(tl.float32)
+
                 dy0 = do0 * c0 + do1 * s1
                 dy1 = do1 * c1 - do0 * s0
 
@@ -244,19 +246,23 @@ if _HAS_TRITON:
                 m0 = dy0 * qw0
                 m1 = dy1 * qw1
                 dot = tl.sum(m0 * xn0 + m1 * xn1, axis=0) / D
-                dx0 = rstd * (m0 - xn0 * dot)
-                dx1 = rstd * (m1 - xn1 * dot)
+                bdi = dqi_tok + h64 * sdqi_h
+                tl.store(bdi + offs0, rstd * (m0 - xn0 * dot), mask=mask)
+                tl.store(bdi + offs1, rstd * (m1 - xn1 * dot), mask=mask)
 
-                bdi = dq_in_ptr + b * sdqi_b + s * sdqi_s + h * sdqi_h
-                tl.store(bdi + offs0 * sdqi_d, dx0, mask=mask)
-                tl.store(bdi + offs1 * sdqi_d, dx1, mask=mask)
-            else:
-                bo = dk_out_ptr + b * sdko_b + h * sdko_h + s * sdko_s
-                do0 = tl.load(bo + offs0 * sdko_d, mask=mask, other=0.0).to(tl.float32)
-                do1 = tl.load(bo + offs1 * sdko_d, mask=mask, other=0.0).to(tl.float32)
-                bi = k_in_ptr + b * ski_b + s * ski_s + h * ski_h
-                x0 = tl.load(bi + offs0 * ski_d, mask=mask, other=0.0).to(tl.float32)
-                x1 = tl.load(bi + offs1 * ski_d, mask=mask, other=0.0).to(tl.float32)
+            dko_tok = dk_out_ptr + b64 * sdko_b + s64 * sdko_s
+            ki_tok = k_in_ptr + b64 * ski_b + s64 * ski_s
+            dki_tok = dk_in_ptr + b64 * sdki_b + s64 * sdki_s
+
+            for h in range(Hkv):
+                h64 = tl.cast(h, tl.int64)
+                rstd = tl.load(rstd_tok + Hq + h)
+                bo = dko_tok + h64 * sdko_h
+                do0 = tl.load(bo + offs0, mask=mask, other=0.0).to(tl.float32)
+                do1 = tl.load(bo + offs1, mask=mask, other=0.0).to(tl.float32)
+                bi = ki_tok + h64 * ski_h
+                x0 = tl.load(bi + offs0, mask=mask, other=0.0).to(tl.float32)
+                x1 = tl.load(bi + offs1, mask=mask, other=0.0).to(tl.float32)
 
                 dy0 = do0 * c0 + do1 * s1
                 dy1 = do1 * c1 - do0 * s0
@@ -270,19 +276,16 @@ if _HAS_TRITON:
                 m0 = dy0 * kw0
                 m1 = dy1 * kw1
                 dot = tl.sum(m0 * xn0 + m1 * xn1, axis=0) / D
-                dx0 = rstd * (m0 - xn0 * dot)
-                dx1 = rstd * (m1 - xn1 * dot)
-
-                bdi = dk_in_ptr + b * sdki_b + s * sdki_s + h * sdki_h
-                tl.store(bdi + offs0 * sdki_d, dx0, mask=mask)
-                tl.store(bdi + offs1 * sdki_d, dx1, mask=mask)
+                bdi = dki_tok + h64 * sdki_h
+                tl.store(bdi + offs0, rstd * (m0 - xn0 * dot), mask=mask)
+                tl.store(bdi + offs1, rstd * (m1 - xn1 * dot), mask=mask)
 
         if COMPUTE_DQW:
-            tl.store(dqw_part_ptr + pid * D + offs0, acc_dqw0, mask=mask)
-            tl.store(dqw_part_ptr + pid * D + offs1, acc_dqw1, mask=mask)
+            tl.store(dqw_part_ptr + tl.cast(pid, tl.int64) * D + offs0, acc_dqw0, mask=mask)
+            tl.store(dqw_part_ptr + tl.cast(pid, tl.int64) * D + offs1, acc_dqw1, mask=mask)
         if COMPUTE_DKW:
-            tl.store(dkw_part_ptr + pid * D + offs0, acc_dkw0, mask=mask)
-            tl.store(dkw_part_ptr + pid * D + offs1, acc_dkw1, mask=mask)
+            tl.store(dkw_part_ptr + tl.cast(pid, tl.int64) * D + offs0, acc_dkw0, mask=mask)
+            tl.store(dkw_part_ptr + tl.cast(pid, tl.int64) * D + offs1, acc_dkw1, mask=mask)
 
     @triton.jit
     def _qwen3_res_add_rmsnorm_fwd_kernel(
@@ -301,23 +304,24 @@ if _HAS_TRITON:
         BLOCK_H: tl.constexpr,
     ):
         row = tl.program_id(0)
+        row64 = tl.cast(row, tl.int64)
         offs = tl.arange(0, BLOCK_H)
         mask = offs < H
 
-        r = tl.load(res_ptr + row * s_res + offs, mask=mask, other=0.0)
-        u = tl.load(sub_ptr + row * s_sub + offs, mask=mask, other=0.0)
+        r = tl.load(res_ptr + row64 * s_res + offs, mask=mask, other=0.0)
+        u = tl.load(sub_ptr + row64 * s_sub + offs, mask=mask, other=0.0)
         mid = r + u
-        tl.store(mid_ptr + row * s_mid + offs, mid, mask=mask)
+        tl.store(mid_ptr + row64 * s_mid + offs, mid, mask=mask)
 
         mf = mid.to(tl.float32)
         ss = tl.sum(mf * mf, axis=0)
         rstd = tl.math.rsqrt(ss / H + eps)
-        tl.store(rstd_ptr + row, rstd)
+        tl.store(rstd_ptr + row64, rstd)
 
         w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
         # Exact Qwen3RMSNorm Llama casting: (mid * rstd).to(input_dtype) * weight
         out = (mf * rstd).to(res_ptr.dtype.element_ty).to(tl.float32) * w
-        tl.store(out_ptr + row * s_out + offs, out, mask=mask)
+        tl.store(out_ptr + row64 * s_out + offs, out, mask=mask)
 
     @triton.jit
     def _qwen3_res_add_rmsnorm_bwd_kernel(
@@ -328,14 +332,15 @@ if _HAS_TRITON:
         rstd_ptr,
         dx_ptr,
         dw_part_ptr,
-        s_dmid,
-        s_dout,
-        s_mid,
+        s_dm,
+        s_do,
+        s_m,
         s_dx,
         N,
         H,
         NUM_PROGS,
         BLOCK_H: tl.constexpr,
+        HAS_DMID: tl.constexpr,
         COMPUTE_DW: tl.constexpr,
     ):
         pid = tl.program_id(0)
@@ -346,23 +351,25 @@ if _HAS_TRITON:
         acc_dw = tl.zeros((BLOCK_H,), dtype=tl.float32)
 
         for row in range(pid, N, NUM_PROGS):
-            dmid = tl.load(dmid_ptr + row * s_dmid + offs, mask=mask, other=0.0).to(tl.float32)
-            dout = tl.load(dout_ptr + row * s_dout + offs, mask=mask, other=0.0).to(tl.float32)
-            mid = tl.load(mid_ptr + row * s_mid + offs, mask=mask, other=0.0).to(tl.float32)
-            rstd = tl.load(rstd_ptr + row)
+            row64 = tl.cast(row, tl.int64)
+            do = tl.load(dout_ptr + row64 * s_do + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(mid_ptr + row64 * s_m + offs, mask=mask, other=0.0).to(tl.float32)
+            rstd = tl.load(rstd_ptr + row64)
 
-            mn = mid * rstd
+            xn = m * rstd
             if COMPUTE_DW:
-                acc_dw += dout * mn
+                acc_dw += do * xn
 
-            m = dout * w
-            dot = tl.sum(m * mn, axis=0) / H
-            dx_norm = rstd * (m - mn * dot)
-            dx_tot = dmid + dx_norm
-            tl.store(dx_ptr + row * s_dx + offs, dx_tot, mask=mask)
+            mw = do * w
+            dot = tl.sum(mw * xn, axis=0) / H
+            dx = rstd * (mw - xn * dot)
+            if HAS_DMID:
+                dm = tl.load(dmid_ptr + row64 * s_dm + offs, mask=mask, other=0.0).to(tl.float32)
+                dx = dx + dm
+            tl.store(dx_ptr + row64 * s_dx + offs, dx, mask=mask)
 
         if COMPUTE_DW:
-            tl.store(dw_part_ptr + pid * H + offs, acc_dw, mask=mask)
+            tl.store(dw_part_ptr + tl.cast(pid, tl.int64) * H + offs, acc_dw, mask=mask)
 
 
 class _FusedQwen3QKNormRopeFn(torch.autograd.Function):
@@ -377,25 +384,33 @@ class _FusedQwen3QKNormRopeFn(torch.autograd.Function):
         sin: torch.Tensor,
         eps: float,
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        if q_in.stride(-1) != 1:
+            q_in = q_in.contiguous()
+        if k_in.stride(-1) != 1:
+            k_in = k_in.contiguous()
+        if cos.stride(-1) != 1:
+            cos = cos.contiguous()
+        if sin.stride(-1) != 1:
+            sin = sin.contiguous()
+
         B, S, Hq, D = q_in.shape
         Hkv = k_in.shape[2]
         half_d = D // 2
         block_half = triton.next_power_of_2(half_d)
+        num_warps = 2 if block_half <= 64 else 4
 
-        # Zero-copy [B, S, H, D] allocation returned as [B, H, S, D] view for zero-copy FlashAttention transpose!
-        q_out = torch.empty((B, S, Hq, D), device=q_in.device, dtype=q_in.dtype).transpose(1, 2)
-        k_out = torch.empty((B, S, Hkv, D), device=k_in.device, dtype=k_in.dtype).transpose(1, 2)
+        q_out = torch.empty((B, Hq, S, D), device=q_in.device, dtype=q_in.dtype)
+        k_out = torch.empty((B, Hkv, S, D), device=k_in.device, dtype=k_in.dtype)
         rstd = torch.empty((B * S, Hq + Hkv), device=q_in.device, dtype=torch.float32)
 
         if cos.ndim == 2:
-            scos = (0, cos.stride(0), cos.stride(1))
-            ssin = (0, sin.stride(0), sin.stride(1))
+            scos = (0, cos.stride(0))
+            ssin = (0, sin.stride(0))
         else:
-            scos = (0 if cos.shape[0] == 1 else cos.stride(0), cos.stride(1), cos.stride(2))
-            ssin = (0 if sin.shape[0] == 1 else sin.stride(0), sin.stride(1), sin.stride(2))
+            scos = (0 if cos.shape[0] == 1 else cos.stride(0), cos.stride(1))
+            ssin = (0 if sin.shape[0] == 1 else sin.stride(0), sin.stride(1))
 
-        grid = (B * S, Hq + Hkv)
-        _qwen3_qk_norm_rope_fwd_kernel[grid](
+        _qwen3_qk_norm_rope_fwd_kernel[(B * S,)](
             q_in,
             k_in,
             q_w,
@@ -405,20 +420,30 @@ class _FusedQwen3QKNormRopeFn(torch.autograd.Function):
             q_out,
             k_out,
             rstd,
-            *q_in.stride(),
-            *k_in.stride(),
-            *scos,
-            *ssin,
-            *q_out.stride(),
-            *k_out.stride(),
+            q_in.stride(0),
+            q_in.stride(1),
+            q_in.stride(2),
+            k_in.stride(0),
+            k_in.stride(1),
+            k_in.stride(2),
+            scos[0],
+            scos[1],
+            ssin[0],
+            ssin[1],
+            q_out.stride(0),
+            q_out.stride(1),
+            q_out.stride(2),
+            k_out.stride(0),
+            k_out.stride(1),
+            k_out.stride(2),
             S,
-            Hq,
-            Hkv,
+            Hq=Hq,
+            Hkv=Hkv,
             D=D,
             HALF_D=half_d,
             BLOCK_HALF=block_half,
             eps=eps,
-            num_warps=4,
+            num_warps=num_warps,
         )
         ctx.save_for_backward(q_in, k_in, q_w, k_w, cos, sin, rstd)
         return q_out, k_out
@@ -426,24 +451,30 @@ class _FusedQwen3QKNormRopeFn(torch.autograd.Function):
     @staticmethod
     def backward(ctx: Any, dq_out: torch.Tensor, dk_out: torch.Tensor):
         q_in, k_in, q_w, k_w, cos, sin, rstd = ctx.saved_tensors
+        if dq_out.stride(-1) != 1:
+            dq_out = dq_out.contiguous()
+        if dk_out.stride(-1) != 1:
+            dk_out = dk_out.contiguous()
+
         B, S, Hq, D = q_in.shape
         Hkv = k_in.shape[2]
         half_d = D // 2
         block_half = triton.next_power_of_2(half_d)
+        num_warps = 2 if block_half <= 64 else 4
 
         dq_in = torch.empty_like(q_in)
         dk_in = torch.empty_like(k_in)
 
         if cos.ndim == 2:
-            scos = (0, cos.stride(0), cos.stride(1))
-            ssin = (0, sin.stride(0), sin.stride(1))
+            scos = (0, cos.stride(0))
+            ssin = (0, sin.stride(0))
         else:
-            scos = (0 if cos.shape[0] == 1 else cos.stride(0), cos.stride(1), cos.stride(2))
-            ssin = (0 if sin.shape[0] == 1 else sin.stride(0), sin.stride(1), sin.stride(2))
+            scos = (0 if cos.shape[0] == 1 else cos.stride(0), cos.stride(1))
+            ssin = (0 if sin.shape[0] == 1 else sin.stride(0), sin.stride(1))
 
         sm_count = torch.cuda.get_device_properties(q_in.device).multi_processor_count
-        total_items = B * S * (Hq + Hkv)
-        num_progs = min(total_items, max(sm_count * 4, 128))
+        n_bs = B * S
+        num_progs = min(n_bs, max(sm_count * 4, 128))
 
         compute_dqw = bool(ctx.needs_input_grad[2])
         compute_dkw = bool(ctx.needs_input_grad[3])
@@ -464,25 +495,39 @@ class _FusedQwen3QKNormRopeFn(torch.autograd.Function):
             dk_in,
             dqw_part,
             dkw_part,
-            *dq_out.stride(),
-            *dk_out.stride(),
-            *q_in.stride(),
-            *k_in.stride(),
-            *scos,
-            *ssin,
-            *dq_in.stride(),
-            *dk_in.stride(),
-            B * S,
+            dq_out.stride(0),
+            dq_out.stride(1),
+            dq_out.stride(2),
+            dk_out.stride(0),
+            dk_out.stride(1),
+            dk_out.stride(2),
+            q_in.stride(0),
+            q_in.stride(1),
+            q_in.stride(2),
+            k_in.stride(0),
+            k_in.stride(1),
+            k_in.stride(2),
+            scos[0],
+            scos[1],
+            ssin[0],
+            ssin[1],
+            dq_in.stride(0),
+            dq_in.stride(1),
+            dq_in.stride(2),
+            dk_in.stride(0),
+            dk_in.stride(1),
+            dk_in.stride(2),
+            n_bs,
             S,
-            Hq,
-            Hkv,
             num_progs,
+            Hq=Hq,
+            Hkv=Hkv,
             D=D,
             HALF_D=half_d,
             BLOCK_HALF=block_half,
             COMPUTE_DQW=compute_dqw,
             COMPUTE_DKW=compute_dkw,
-            num_warps=4,
+            num_warps=num_warps,
         )
         dq_w = dqw_part.sum(dim=0).to(q_w.dtype) if compute_dqw else None
         dk_w = dkw_part.sum(dim=0).to(k_w.dtype) if compute_dkw else None
@@ -528,48 +573,65 @@ class _FusedQwen3ResAddRMSNormFn(torch.autograd.Function):
         )
         ctx.save_for_backward(mid2d, weight, rstd)
         ctx.orig_shape = orig_shape
-        ctx.block_h = block_h
-        ctx.num_warps = num_warps
         return mid2d.view(orig_shape), out2d.view(orig_shape)
 
     @staticmethod
-    def backward(ctx: Any, dmid: torch.Tensor, dout: torch.Tensor):
+    def backward(ctx: Any, d_mid: torch.Tensor | None, d_out: torch.Tensor | None):
         mid2d, weight, rstd = ctx.saved_tensors
         orig_shape = ctx.orig_shape
-        H = orig_shape[-1]
-        N = mid2d.shape[0]
-        dmid2d = dmid.reshape(-1, H).contiguous()
-        dout2d = dout.reshape(-1, H).contiguous()
+        N, H = mid2d.shape
+        block_h = triton.next_power_of_2(H)
+        num_warps = 8 if block_h >= 4096 else 4
+
+        if d_out is None:
+            if d_mid is None:
+                return None, None, None, None
+            dm = d_mid.contiguous()
+            return (
+                dm if ctx.needs_input_grad[0] else None,
+                dm if ctx.needs_input_grad[1] else None,
+                None,
+                None,
+            )
+
+        do2d = d_out.reshape(-1, H).contiguous()
+        has_dmid = d_mid is not None
+        dm2d = d_mid.reshape(-1, H).contiguous() if has_dmid else do2d
+        dx2d = torch.empty_like(mid2d)
 
         sm_count = torch.cuda.get_device_properties(mid2d.device).multi_processor_count
-        num_progs = min(N, max(sm_count * 2, 64))
+        num_progs = min(N, max(sm_count * 4, 128))
         compute_dw = bool(ctx.needs_input_grad[2])
-
-        dx2d = torch.empty_like(mid2d)
         dw_part = torch.empty((num_progs, H), device=mid2d.device, dtype=torch.float32) if compute_dw else rstd
 
         _qwen3_res_add_rmsnorm_bwd_kernel[(num_progs,)](
-            dmid2d,
-            dout2d,
+            dm2d,
+            do2d,
             mid2d,
             weight,
             rstd,
             dx2d,
             dw_part,
-            dmid2d.stride(0),
-            dout2d.stride(0),
+            dm2d.stride(0),
+            do2d.stride(0),
             mid2d.stride(0),
             dx2d.stride(0),
             N,
             H,
             num_progs,
-            BLOCK_H=ctx.block_h,
+            BLOCK_H=block_h,
+            HAS_DMID=has_dmid,
             COMPUTE_DW=compute_dw,
-            num_warps=ctx.num_warps,
+            num_warps=num_warps,
         )
-        dw = dw_part.sum(dim=0).to(weight.dtype) if compute_dw else None
         dx = dx2d.view(orig_shape)
-        return dx, dx, dw, None
+        dw = dw_part.sum(dim=0).to(weight.dtype) if compute_dw else None
+        return (
+            dx if ctx.needs_input_grad[0] else None,
+            dx if ctx.needs_input_grad[1] else None,
+            dw,
+            None,
+        )
 
 
 def fused_qwen3_qk_norm_rope(
@@ -581,8 +643,7 @@ def fused_qwen3_qk_norm_rope(
     sin: torch.Tensor,
     eps: float,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Fused Qwen3 QK-RMSNorm + NeoX RoPE returning zero-copy ``[B, H, S, D]`` views."""
-    return _FusedQwen3QKNormRopeFn.apply(q_in, k_in, q_w, k_w, cos, sin, float(eps))
+    return _FusedQwen3QKNormRopeFn.apply(q_in, k_in, q_w, k_w, cos, sin, eps)
 
 
 def fused_qwen3_res_add_rmsnorm(
@@ -591,5 +652,4 @@ def fused_qwen3_res_add_rmsnorm(
     weight: torch.Tensor,
     eps: float,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Fused ``mid = residual + sub_out`` and ``norm = rmsnorm(mid, weight, eps)``."""
-    return _FusedQwen3ResAddRMSNormFn.apply(residual, sub_out, weight, float(eps))
+    return _FusedQwen3ResAddRMSNormFn.apply(residual, sub_out, weight, eps)
