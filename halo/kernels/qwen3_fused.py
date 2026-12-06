@@ -111,8 +111,9 @@ if _HAS_TRITON:
         rstd = tl.math.rsqrt(ss / D + eps)
         tl.store(rstd_ptr + pid_bs * (Hq + Hkv) + pid_h, rstd)
 
-        y0 = (x0 * rstd) * w0
-        y1 = (x1 * rstd) * w1
+        # Exact Qwen3RMSNorm Llama casting: (x * rstd).to(input_dtype) * weight
+        y0 = (x0 * rstd).to(q_in_ptr.dtype.element_ty).to(tl.float32) * w0
+        y1 = (x1 * rstd).to(q_in_ptr.dtype.element_ty).to(tl.float32) * w1
 
         c_base = cos_ptr + b * scos_b + s * scos_s
         s_base = sin_ptr + b * ssin_b + s * ssin_s
@@ -314,7 +315,8 @@ if _HAS_TRITON:
         tl.store(rstd_ptr + row, rstd)
 
         w = tl.load(w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
-        out = (mf * rstd) * w
+        # Exact Qwen3RMSNorm Llama casting: (mid * rstd).to(input_dtype) * weight
+        out = (mf * rstd).to(res_ptr.dtype.element_ty).to(tl.float32) * w
         tl.store(out_ptr + row * s_out + offs, out, mask=mask)
 
     @triton.jit
