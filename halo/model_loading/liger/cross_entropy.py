@@ -266,7 +266,9 @@ def fused_head_ce_sum(
         accum_dtype=torch.float32,
         return_predicted_tokens=return_predicted_tokens,
     )
-    return result.loss, result.predicted_tokens
+    if hasattr(result, "loss"):
+        return result.loss, result.predicted_tokens
+    return result, None
 
 
 def fused_head_loss(model: nn.Module) -> Callable[[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]]:
