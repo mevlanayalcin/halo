@@ -107,7 +107,9 @@ def run_one_launch(
     (out_dir / "launch.log").write_text(log)
     if proc.returncode != 0:
         oom = "OutOfMemoryError" in log or "CUDA out of memory" in log
-        return {"ok": False, "oom": oom, "rc": proc.returncode, "tail": log[-600:]}
+        tb_idx = log.rfind("Traceback (most recent call last):")
+        err_snip = log[tb_idx:tb_idx + 2400] if tb_idx >= 0 else log[-2400:]
+        return {"ok": False, "oom": oom, "rc": proc.returncode, "tail": err_snip}
 
     step_tps = [float(x) for x in re.findall(r"'step_tokens_per_second':\s*'?([0-9.eE+-]+)'?", log)]
     avg_tps = [float(x) for x in re.findall(r"'avg_tokens_per_second':\s*'?([0-9.eE+-]+)'?", log)]
@@ -175,7 +177,7 @@ def bench_point(
                 flush=True,
             )
             if not res["ok"] and not res["oom"]:
-                print("ERROR TAIL:", res.get("tail", "")[-300:], flush=True)
+                print("ERROR TAIL:\n" + res.get("tail", "")[-2000:], flush=True)
             if res["ok"] and res["tok_s"] is not None:
                 if side == "head":
                     head_vals.append(res["tok_s"])
