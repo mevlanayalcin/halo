@@ -1,0 +1,51 @@
+# QuantCore-GPTOSS-20B v4: Stage-2 Unmodified Halo 1.3.0 Offline GRPO RLVR (live frozen sinks)
+model_name_or_path: checkpoints/quantcore-gptoss-20b-s1-rft-merged
+trust_remote_code: false
+attn_implementation: flex_attention
+reset_sinks: false
+moe_balancing: none
+dataset:
+- competition/ft_gpt_oss/data/offline_grpo_rollouts.jsonl
+remove_unused_columns: false
+advantage_method: z_norm
+loss_type: grpo
+kl_beta: 0.04
+initial_min_log_prob: -0.5
+min_log_prob: -3.0
+drop_degenerate_groups: true
+use_chunked_grpo_logprobs: true
+max_prompt_length: 1536
+max_completion_length: 1400
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 2.0
+learning_rate: 1.5e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+weight_decay: 0.01
+max_grad_norm: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+optim: adamw_torch_fused
+bf16: true
+seed: 42
+data_seed: 42
+save_strategy: epoch
+save_total_limit: 1
+save_only_model: true
+eval_strategy: 'no'
+output_dir: checkpoints/quantcore-gptoss-20b-v4-grpo-delta
+logging_steps: 5
+report_to: none
+dataloader_num_workers: 2

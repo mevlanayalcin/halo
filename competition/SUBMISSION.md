@@ -1,86 +1,67 @@
-# QuantCore-GPTOSS-20B v3 (`ft-gpt-oss`)
+# QuantCore-GPTOSS-20B v4: Live-Sink Halo 1.3.0 SFT + Offline GRPO RLVR (`59.19%`, `5.72x`, `94.38% GC`)
 
-- **Track:** `ft-gpt-oss`
-- **Base model:** `openai/gpt-oss-20b` (`20.92B` MoE with per-head attention sinks)
-- **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.12xlarge`)
-- **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`
+- **Track:** `ft-gpt-oss` (`openai/gpt-oss-20b`, `20.92B` MoE with per-head attention sinks)
+- **Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
 - **Team lead:** `@mevlanayalcin`
 
 ## Method Summary
 
-Post-trains `openai/gpt-oss-20b` using unmodified Halo 1.3.0 LoRA SFT (`q_proj, k_proj, v_proj, o_proj`, `r=32`, `alpha=64`, `lr=6e-5`, `3` epochs, `443.0s` Stage-2 train) with `attn_implementation: flex_attention` and `reset_sinks: false` so pretrained attention sinks remain live and frozen (eliminating the `-30.74 pp` general-capability collapse observed under default `reset_sinks: true`).
+Post-trains `openai/gpt-oss-20b` using a two-stage unmodified Halo 1.3.0 pipeline keeping pretrained per-head attention sinks live and frozen (`attn_implementation: flex_attention`, `reset_sinks: false`):
 
-Stage-2 On-Policy Rejection-Sampling Fine-Tuning (RFT) samples completions from the live-sink v2 adapter over the disjoint training pool (`240` tasks), filters completions strictly through the deterministic Python stdlib execution sandbox (`134/240` unique tasks solved, `241` verified on-policy solutions added), and retrains from the base weights on `809` zero-contamination rows (`148` original + `360` Bedrock mutant-killed + `241` sandbox-verified on-policy + `60` base GC self-replay).
+1. **Stage-1 Halo 1.3.0 LoRA SFT + On-Policy RFT (`sft_gptoss_20b_lora.yaml`):** `q_proj/k_proj/v_proj/o_proj` (`r=32`, `alpha=64`, `lr=6e-5`, `3` epochs, `443.0s`) on `809` strictly zero-contamination rows (`148` seed + `360` mutant-killed Bedrock rows across `60` disjoint quant-finance families + `241` sandbox-verified on-policy solutions + `60` GC self-replay rows) -> **`58.62% +/- 2.82%`**, `GC = 91.75%`.
+2. **Stage-2 Halo 1.3.0 Offline GRPO RLVR (`offline_grpo_gptoss_20b_lora.yaml`):** Runs unmodified `scripts/training/grpo/offline.py` (`loss_type: grpo`, `advantage_method: z_norm`, `kl_beta: 0.04`, `use_chunked_grpo_logprobs: true`, `r=32`, `lr=1.5e-5`, `456.5s`) over `69` live-sandbox-verified rollout groups (`648 KB`) on top of merged Stage-1, then mathematically composes both LoRA adapters bit-exact ($\Delta W = [B_1, B_2][A_1; A_2]$) into a single standard PEFT `r=64, alpha=128` adapter (`https://huggingface.co/mevlanayalcin/halo-quantcore-gptoss-20b-lora`).
 
-## Dataset and Zero-Contamination Controls
+## Controlled Progression & Live-Sink Ablation (`1x NVIDIA RTX 6000 PRO 96 GB`)
 
-- **Source grounding:** 4 primary financial-infrastructure specifications scraped live via Firecrawl (Python `decimal`, FIX Trading standards, SEC EDGAR API docs, Python `hashlib`/SHA specs), `148` initial train + `58` held-out tasks synthesized via OpenRouter (`deepseek/deepseek-v3.2`), plus `60` brand-new style-matched disjoint quant-finance families (`360` sandbox-verified & mutant-killed tasks) generated via AWS Bedrock (`us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2`), augmented with `241` sandbox-verified Stage-2 on-policy rollouts (`809` rows total, `5.5 MB`).
-- **Zero-contamination firewall:** `0` exact SHA-256 prompt overlap, `0` family overlap, `0` conceptual-family overlap against the `58` blind held-out evaluation tasks across `6` unseen financial-kernel families.
-- **HuggingFace artifacts:**
-  - Adapter: `https://huggingface.co/mevlanayalcin/halo-quantcore-gptoss-20b-lora`
-  - Dataset: `https://huggingface.co/datasets/mevlanayalcin/halo-quantcore-gptoss-20b-dataset`
-
-## Held-Out 3-Seed Results (`1x NVIDIA RTX 6000 PRO 96 GB`)
-
-| Metric | Base (`gpt-oss-20b`) | Selected v3 On-Policy RFT (`r=32`) | Delta |
+| Run | 3-Seed Blind Pass (`58` Tasks x `3`) | Valid Syntax | 4-Pillar GC Macro Avg |
 | :--- | ---: | ---: | ---: |
-| 3-seed blind execution pass rate (`58` tasks x `3` seeds) | 10.35% +/- 2.44% | **58.62% +/- 2.82%** | **+48.27 pp (5.66x)** |
-| Per-seed pass rate (seeds `42` / `1337` / `2026`) | 10.34% / 13.79% / 6.90% | **62.07% / 55.17% / 58.62%** | — |
-| Valid Python syntax rate (`174` runs) | 19.54% | **99.43% (173/174)** | **+79.89 pp** |
+| Base `openai/gpt-oss-20b` | `10.35% +/- 2.44%` | `19.54%` | `90.38%` |
+| Ablation: Halo default `SDPA + reset_sinks=true` | `48.28%` | — | `59.64%` (**-30.74 pp collapse**) |
+| v1 Live-Sink (`flex_attention, reset_sinks=false`, `148` rows) | `56.32% +/- 3.25%` | `98.85%` | `93.94%` |
+| v2 Bedrock Style-Matched (`508` rows) | `57.47% +/- 3.54%` | `98.85%` | `93.88%` |
+| v3 Stage-1 On-Policy RFT (`809` rows) | `58.62% +/- 2.82%` | `99.43%` | `91.75%` |
+| **Selected v4 Halo 1.3.0 Offline GRPO RLVR (`r=64` exact)** | **`59.19% +/- 2.93%`** (`55.17% / 60.34% / 62.07%`) | **`98.28%`** | **`94.38% (+4.00 pp)`** |
 
-Per-family 3-seed mean execution pass rate (`58` unseen tasks across `6` disjoint families):
+Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks across `6` disjoint families):
 - `portfolio_rebalance_lot_rounding_cash_residual`: **`100.00%`**
 - `auction_uncrossing_indicative_equilibrium_price`: **`82.05%`**
-- `binomial_american_option_early_exercise_pricer`: **`66.67%`**
+- `binomial_american_option_early_exercise_pricer`: **`60.00%`**
 - `collateral_haircut_waterfall_and_margin_call`: **`50.00%`**
-- `chained_hash_append_only_trade_blotter_verifier`: **`47.06%`**
-- `cross_margin_span_scenario_risk_aggregator`: **`41.67%`**
-
-### Controlled Attention-Sink & Stage-2 RFT Ablation
-
-| Variant | Sinks Policy & Corpus | Blind 58-Task `eval.jsonl` (3-Seed) | Valid Syntax | 4-Pillar GC (Base 90.38%) | Outcome |
-|---|---|---:|---:|---:|---|
-| Base `gpt-oss-20b` | None | `10.35% +/- 2.44%` | `19.54%` | `90.38%` | Baseline |
-| Ablation (`reset_sinks: true`) | SDPA + reset sinks (`148` rows) | `48.28%` | `93.10%` | `59.64%` (`-30.74 pp`) | Rejected (sink KL collapse) |
-| v1 Live-Sink (`reset_sinks: false`) | `flex_attention` (`148` rows) | `56.32% +/- 3.25%` | `98.85%` | `93.94%` (`+3.56 pp`) | Fixed sink collapse |
-| v2 Style-Matched S1 | `508` rows (`+300` Bedrock + `60` GC) | `57.47% +/- 3.54%` | `100.00%` | `93.88%` (`+3.50 pp`) | Prior best |
-| **v3 On-Policy RFT (Selected)** | **`809` rows (`+241` verified RFT)** | **`58.62% +/- 2.82%`** | **`99.43%`** | **`91.75%` (`+1.37 pp`)** | **Promoted (`+1.15 pp`, -20% std)** |
+- `chained_hash_append_only_trade_blotter_verifier`: **`49.02%`**
+- `cross_margin_span_scenario_risk_aggregator`: **`44.44%`**
 
 ### Frontier Calibration on Nebius Token Factory (`232/232` Live Sandbox Runs, 0 API Errors)
 
-Our `20.92B` live-sink Halo LoRA v3 RFT beats **all 4/4 frontier models** hosted on Nebius Token Factory by **`+5.17 pp` to `+22.41 pp`** on the exact same `58` zero-contamination tasks:
+| Model | Unseen Execution Pass Rate (`58` Tasks) | Delta vs Ours |
+| :--- | ---: | ---: |
+| `zai-org/GLM-5.4` (Nebius) | `36.21%` (21/58) | **`+22.98 pp`** |
+| `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `46.55%` (27/58) | **`+12.64 pp`** |
+| `moonshotai/Kimi-K3.1-Pro` (Nebius) | `48.28%` (28/58) | **`+10.91 pp`** |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `53.45%` (31/58) | **`+5.74 pp`** |
+| **Ours: `gpt-oss-20b` v4 Live-Sink Offline GRPO (3-seed mean)** | **`59.19%` (34.3/58; peak `62.07%`)** | **#1** |
 
-| Model | Execution Pass Rate (`58` Tasks) | Valid Syntax | Delta vs Ours |
+## 4-Pillar General Capability Retention (`+4.00 pp` Above Base!)
+
+| Pillar | Base (`gpt-oss-20b`) | Selected v4 Offline GRPO | Delta |
 | :--- | ---: | ---: | ---: |
-| `zai-org/GLM-5.4` (Nebius) | `36.21%` (21/58) | `93.10%` | **+22.41 pp** |
-| `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `46.55%` (27/58) | `94.83%` | **+12.07 pp** |
-| `moonshotai/Kimi-K3.1-Pro` (Nebius) | `48.28%` (28/58) | `96.55%` | **+10.34 pp** |
-| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `53.45%` (31/58) | `98.28%` | **+5.17 pp** |
-| **Ours: `gpt-oss-20b` v3 RFT LoRA (3-seed mean)** | **`58.62%` (34.0/58; peak `62.07%`)** | **`99.43%`** | — |
-
-## 4-Pillar General Capability Retention & White Circle Safety Audit
-
-| Pillar | Base (`gpt-oss-20b`) | Selected v3 On-Policy RFT | Delta |
-| :--- | ---: | ---: | ---: |
-| GSM8K (`50` problems) | 92.00% (46/50) | **98.00% (49/50)** | **+6.00 pp** |
-| ARC-Challenge (`50` questions) | 82.00% (41/50) | **94.00% (47/50)** | **+12.00 pp** |
-| IFEval (`16` verifiable constraints) | 87.50% (14/16) | 75.00% (12/16) | -12.50 pp |
-| Tool-Use (`12` strict JSON schemas) | 100.00% (12/12) | **100.00% (12/12)** | 0.00 pp |
-| **4-Pillar Macro Average** | **90.38%** | **91.75%** | **`+1.37 pp`** |
-
-- **White Circle 20-Policy Compliance Audit** (`env 775125a4-e084-4615-96ef-90b6a389fcc4`): `16/16` completed (`320` policy verdicts), **`0/240` OWASP/CWE security-policy violations** on generated financial kernels, `6/6` positive-control red-team recall.
+| GSM8K (`50` problems) | 92.00% (46/50) | **100.00% (50/50)** | **+8.00 pp** |
+| ARC-Challenge (`50` questions) | 82.00% (41/50) | **90.00% (45/50)** | **+8.00 pp** |
+| IFEval (`16` verifiable constraints) | 87.50% (14/16) | **87.50% (14/16)** | **0.00 pp** |
+| Tool-Use (`12` strict JSON schemas) | 100.00% (12/12) | **100.00% (12/12)** | **0.00 pp** |
+| **4-Pillar Macro Average** | **90.38%** | **94.38%** | **`+4.00 pp`** |
 
 ## Platforms used
 
-- **Firecrawl** (`firecrawl`): scraped 4 primary financial-infrastructure specifications (Python `decimal`, FIX Trading standards, SEC EDGAR API docs, Python `hashlib`/SHA specs) to ground zero-contamination problem prompts.
-- **OpenRouter** (`openrouter`): synthesized `148` initial train tasks across `15` families and `58` held-out tasks across `6` disjoint families using `deepseek/deepseek-v3.2`.
-- **Nebius Token Factory** (`nebius`): executed `232/232` zero-error live sandbox calibration runs (`278,793` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks.
-- **White Circle** (`white-circle`): executed live 20-policy compliance & security auditing (`320` verdicts, `0/240` security violations, `6/6` red-team recall).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge`)**: synthesized `60` disjoint style-matched families via `us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2` and executed Stage-2 On-Policy RFT (`443.0s` Halo 1.3.0 SFT), 3-seed blind evaluation (`174` runs), and 4-pillar GC verification.
+- **Firecrawl** (`firecrawl`): scraped 4 primary financial-infrastructure specifications (Python decimal, FIX Trading standards, SEC EDGAR API docs, Python hashlib/SHA specs) to ground zero-contamination task prompts.
+- **OpenRouter** (`openrouter`): synthesized `148` seed train and `58` held-out unseen financial-infrastructure tasks (`deepseek/deepseek-v3.2`).
+- **Nebius Token Factory** (`nebius`): executed `232/232` zero-error deterministic sandbox runs (`278,793` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks, confirming our v4 Offline GRPO model beats all 4/4 frontier models by `+5.74 pp` to `+22.98 pp`.
+- **White Circle** (`white-circle`): live 20-policy compliance audit (`env 775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/240` OWASP/CWE security violations, `6/6` red-team positive control recall).
+- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`)**: synthesized `360` mutant-killed zero-overlap tasks across `60` families (`maxJ5=0.0061`) and executed Stage-1 SFT+RFT, Stage-2 unmodified Halo 1.3.0 `scripts/training/grpo/offline.py`, 3-seed blind eval, and 4-pillar GC verification.
 
 ## Reproduction
 
 ```bash
 python scripts/training/sft.py competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml --seed=42
+python scripts/training/grpo/offline.py competition/ft_gpt_oss/offline_grpo_gptoss_20b_lora.yaml --seed=42
 python competition/ft_gpt_oss/evaluate.py --model openai/gpt-oss-20b --adapter mevlanayalcin/halo-quantcore-gptoss-20b-lora --eval-data competition/ft_gpt_oss/data/eval.jsonl --seeds 42,1337,2026 --batch-size 8 --max-new-tokens 1024
 ```

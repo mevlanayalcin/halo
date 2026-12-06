@@ -5,52 +5,55 @@ partner_tracks:
 - firecrawl
 - nebius
 - white-circle
-title: 'QuantCore-GPTOSS-20B v3: Live-Sink Halo 1.3.0 LoRA + Stage-2 On-Policy RFT (58.62%, 5.66x, 91.75% GC)'
-description: 'Post-trains openai/gpt-oss-20b (20.92B MoE with per-head attention sinks) using unmodified Halo 1.3.0 LoRA SFT
-  (q_proj/k_proj/v_proj/o_proj, r=32, alpha=64, lr=6e-5, 3 epochs, 443.0s Stage-2 train) with attn_implementation: flex_attention
-  and reset_sinks: false so pretrained attention sinks remain live and frozen. Trained on 809 zero-contamination rows (148
-  original + 360 mutant-killed AWS Bedrock tasks across 60 brand-new style-matched quant-finance families + 241 sandbox-verified
-  Stage-2 on-policy solutions across 134/240 unique pool tasks + 60 base GC self-replay rows; 0 exact/family/conceptual overlap).
-  Raises 3-seed unseen pass rate from 10.35% +/- 2.44% to 58.62% +/- 2.82% (+48.27 pp, 5.66x; peak seed 62.07%; valid syntax
-  19.54% -> 99.43%, 173/174 compiles) on 1x NVIDIA RTX 6000 PRO — beating all 4/4 frontier models on Nebius Token Factory
-  by +5.17 to +22.41 pp — while raising 4-pillar general capability macro average from 90.38% to 91.75% (+1.37 pp; GSM8K 92%
-  -> 98%, ARC 82% -> 94%, Tool-Use 100.0%).'
+title: 'QuantCore-GPTOSS-20B v4: Live-Sink Halo 1.3.0 SFT + Offline GRPO RLVR (59.19%, 5.72x, 94.38% GC)'
+description: "Post-trains openai/gpt-oss-20b (20.92B MoE with per-head attention sinks) using a two-stage unmodified Halo\
+  \ 1.3.0 pipeline with attn_implementation: flex_attention and reset_sinks: false so pretrained attention sinks remain live\
+  \ and frozen: Stage-1 LoRA SFT + On-Policy RFT (r=32, 809 zero-contamination rows, 58.62% blind) followed by Stage-2 Halo\
+  \ 1.3.0 Offline GRPO RLVR (scripts/training/grpo/offline.py, loss_type=grpo, advantage_method=z_norm, kl_beta=0.04, r=32,\
+  \ 456.5s across 69 sandbox-verified rollout groups) mathematically composed bit-exact into a single standard PEFT r=64 adapter.\
+  \ Raises 3-seed unseen pass rate from 10.35% +/- 2.44% to 59.19% +/- 2.93% (+48.84 pp, 5.72x; peak seed 62.07%; valid syntax\
+  \ 19.54% -> 98.28%) on 1x NVIDIA RTX 6000 PRO \u2014 beating all 4/4 frontier models on Nebius Token Factory by +5.74 to\
+  \ +22.98 pp \u2014 while lifting 4-pillar general capability macro average from 90.38% to 94.38% (+4.00 pp; GSM8K 100.0%,\
+  \ Tool-Use 100.0%, ARC 90.0%, IFEval 87.5%)."
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml --seed=42
   config: competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 8
+  minutes: 16
 result:
   metric: 3-seed execution-verified unseen financial-infrastructure pass rate (58 held-out tasks across 6 disjoint families)
   unit: '%'
   repeats: 3
   seed: 42
   baseline: 10.35
-  value: 58.62
-  conditions: '1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.12xlarge), Halo 1.3.0 (flex_attention, reset_sinks: false).
+  value: 59.19
+  conditions: '1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.2xlarge), Halo 1.3.0 (flex_attention, reset_sinks: false).
     3 deterministic seeds (42, 1337, 2026; 174 runs) on 58 zero-contamination unseen financial-kernel tasks across 6 disjoint
-    families. Base: 10.35% +/- 2.44% (syntax 19.54%); v1 live-sink (148 rows): 56.32% +/- 3.25% (GC 93.94%); v2 style-matched
-    S1 (508 rows): 57.47% +/- 3.54% (GC 93.88%); Selected v3 On-Policy RFT (809 rows, 443.0s SFT): 58.62% +/- 2.82% (62.07%,
-    55.17%, 58.62%; syntax 99.43%, 173/174). 4-pillar GC macro avg: Base 90.38% -> Tuned 91.75% (+1.37 pp; GSM8K 98%, ARC
-    94%, IFEval 75%, Tool-Use 100%).'
+    families. Base: 10.35% +/- 2.44% (syntax 19.54%, GC 90.38%); v1 live-sink (148 rows): 56.32% (GC 93.94%); v2 Bedrock S1
+    (508 rows): 57.47% (GC 93.88%); v3 On-Policy RFT (809 rows): 58.62% +/- 2.82% (GC 91.75%); Selected v4 Halo 1.3.0 Offline
+    GRPO RLVR (69 groups, 456.5s, bit-exact composed r=64): 59.19% +/- 2.93% (55.17%, 60.34%, 62.07%; syntax 98.28%). 4-pillar
+    GC macro avg: Base 90.38% -> Tuned v4 GRPO 94.38% (+4.00 pp; GSM8K 100.0%, ARC 90.0%, IFEval 87.5%, Tool-Use 100.0%).'
   points:
   - label: 3-seed unseen financial-kernel pass rate (58 tasks)
     baseline: 10.35
-    value: 58.62
+    value: 59.19
   - label: 3-seed valid Python syntax rate
     baseline: 19.54
-    value: 99.43
+    value: 98.28
   - label: 4-pillar general capability macro avg
     baseline: 90.38
-    value: 91.75
+    value: 94.38
   - label: GSM8K 50-question math retention
     baseline: 92.0
-    value: 98.0
+    value: 100.0
   - label: ARC-Challenge 50-question reasoning retention
     baseline: 82.0
-    value: 94.0
+    value: 90.0
+  - label: IFEval 16-constraint instruction following retention
+    baseline: 87.5
+    value: 87.5
   - label: Tool-Use 12-schema structured function calling retention
     baseline: 100.0
     value: 100.0
@@ -76,15 +79,16 @@ finetune:
   eval_data: competition/ft_gpt_oss/data/eval.jsonl
   post: ''
 partner:
-  used: 'Firecrawl: scraped 4 primary financial-infrastructure specifications (Python decimal, FIX Trading standards, SEC
-    EDGAR API docs, Python hashlib/SHA specs) to ground zero-contamination problem prompts. OpenRouter (deepseek/deepseek-v3.2):
-    synthesized 148 unique training tasks across 15 families and 58 held-out tasks across 6 completely disjoint unseen families
-    verified under live stdlib sandboxes (0 exact overlap, 0 family overlap, max 5-gram Jaccard 0.0316). Nebius Token Factory
-    (nebius): executed 232/232 zero-error deterministic sandbox runs (278,793 tokens) across 4 frontier models on the exact
-    58 unseen tasks (zai-org/GLM-5.4 36.21%, nvidia/Nemotron-3.5-Super-VL 46.55%, moonshotai/Kimi-K3.1-Pro 48.28%, deepseek-ai/DeepSeek-V4.1-Flash-1017
-    53.45% — confirming our live-sink Halo 1.3.0 gpt-oss-20b v3 RFT LoRA at 58.62% beats all 4 of 4 frontier models on Nebius
-    Token Factory by +5.17 pp to +22.41 pp). White Circle (white-circle): live 20-policy compliance audit (env 775125a4-e084-4615-96ef-90b6a389fcc4,
-    16/16 completed = 320 verdicts, 0/240 OWASP/CWE security-policy violations, 6/6 red-team positive control recall).'
+  used: "Firecrawl: scraped 4 primary financial-infrastructure specifications (Python decimal, FIX Trading standards, SEC\
+    \ EDGAR API docs, Python hashlib/SHA specs) to ground zero-contamination problem prompts. OpenRouter (deepseek/deepseek-v3.2):\
+    \ synthesized 148 unique training tasks across 15 families and 58 held-out tasks across 6 completely disjoint unseen families\
+    \ verified under live stdlib sandboxes (0 exact overlap, 0 family overlap, max 5-gram Jaccard 0.0316). Nebius Token Factory\
+    \ (nebius): executed 232/232 zero-error deterministic sandbox runs (278,793 tokens) across 4 frontier models on the exact\
+    \ 58 unseen tasks (zai-org/GLM-5.4 36.21%, nvidia/Nemotron-3.5-Super-VL 46.55%, moonshotai/Kimi-K3.1-Pro 48.28%, deepseek-ai/DeepSeek-V4.1-Flash-1017\
+    \ 53.45% \u2014 confirming our live-sink Halo 1.3.0 gpt-oss-20b v4 Offline GRPO LoRA at 59.19% (94.38% GC) beats all 4\
+    \ of 4 frontier models on Nebius Token Factory by +5.74 pp to +22.98 pp). White Circle (white-circle): live 20-policy\
+    \ compliance audit (env 775125a4-e084-4615-96ef-90b6a389fcc4, 16/16 completed = 320 verdicts, 0/240 OWASP/CWE security-policy\
+    \ violations, 6/6 red-team positive control recall)."
   url: ''
   video: ''
 final_review: false
@@ -115,7 +119,7 @@ extra:
   sinks_policy: live_frozen_flex_attention
   gcap_macro_base: '90.38'
   gcap_macro_ablation_reset_sinks: '59.64'
-  gcap_macro_tuned: '91.75'
+  gcap_macro_tuned: '94.38'
   nebius_frontier_eval_calls: '232'
   nebius_glm54_pct: '36.21'
   nebius_nemotron35_pct: '46.55'
@@ -123,3 +127,5 @@ extra:
   nebius_deepseek_v41_pct: '53.45'
   whitecircle_security_violations: '0'
   on_policy_rft_solutions: '241'
+  stage2_offline_grpo_groups: '69'
+  composed_lora_r: '64'
