@@ -3,7 +3,7 @@
 - **Track:** `ft-meta`
 - **Base model:** `meta-models/Muse-Glimmer-30B` (`1297fd7dfeac4598948a5d15886968435c81c2b7`)
 - **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.8xlarge`)
-- **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`
+- **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`
 - **Team lead:** `@mevlanayalcin`
 
 ## Method Summary
