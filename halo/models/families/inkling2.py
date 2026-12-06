@@ -1033,8 +1033,11 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, h_valid, weight, targets_valid, softcap, ignore_index, chunk_size):
-        from liger_kernel.ops.cross_entropy import liger_cross_entropy_kernel
-        from liger_kernel.ops.utils import MAX_FUSED_SIZE, infer_device_arch, is_hip
+        from liger_kernel.ops import cross_entropy as _lce
+        liger_cross_entropy_kernel = _lce.liger_cross_entropy_kernel
+        MAX_FUSED_SIZE = getattr(_lce, "MAX_FUSED_SIZE", 65536 // 2)
+        infer_device_arch = getattr(_lce, "infer_device_arch", lambda: "blackwell" if torch.cuda.get_device_capability()[0] >= 10 else "hopper")
+        is_hip = getattr(_lce, "is_hip", lambda: False)
         import triton
 
         M, H = h_valid.shape
