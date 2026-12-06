@@ -39,6 +39,17 @@ Every row passed all reference checks (`inputs ok, batch_digests ok`, bit-exact 
 
 *(Note: on shared Vega CPU nodes, the `nemotron-3.5-lightning-*` and `gemma4-26b-a4b-tokenization` base runs saw lower base throughput; absolute head throughput stays 42.8k–73.8k rows/s for full data processing and 73.0M–187.7M tok/s for tokenization.)*
 
+
+## Official GPU Step-Time Results (`qwen3-4b-offline-grpo-1gpu`, `1x NVIDIA RTX 6000 PRO 96 GB`, `--repeats 3`)
+
+In addition to the 12 CPU-16 preparation/tokenization rows above, `halo/models/families/qwen3.py` (`397` lines) accelerates Qwen3-4B training on `1x NVIDIA RTX 6000 PRO` (`AWS SageMaker ml.g7e.2xlarge`) with all 4/4 official reference checks passing (`finite_loss ok, batch_digests ok, step1_loss ok, loss_mean ok`):
+
+| Point | Base (`37fee13f`) | Ours (`opt-hf`) | Speedup | Base GiB | Head GiB |
+|---|---:|---:|---:|---:|---:|
+| `seq 6k, batch 1` | 4.68 samples/s/GPU | **6.72 samples/s/GPU** | **1.437× (+43.7%)** | 31.4 | **31.4** |
+| `seq 6k, batch 8` | 9.50 samples/s/GPU | **11.10 samples/s/GPU** | **1.166× (+16.6%)** | 31.4 | 56.4 |
+| **Geometric mean (2/2 outside noise)** | — | — | **1.294× (+29.4%)** | — | — |
+
 ## Verification & Reproduction
 
 ```bash
