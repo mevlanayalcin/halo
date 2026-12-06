@@ -660,7 +660,7 @@ def qwen3_packed_fullft_gu_enabled() -> bool:
 
 
 def qwen3_packed_fullft_qkv_enabled() -> bool:
-    return _HAS_TRITON and _env_flag("HALO_QWEN3_PACKED_FULLFT_QKV", True)
+    return _HAS_TRITON and _env_flag("HALO_QWEN3_PACKED_FULLFT_QKV", False)
 
 
 if _HAS_TRITON:
