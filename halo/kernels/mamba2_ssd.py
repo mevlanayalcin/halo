@@ -17,23 +17,24 @@ def nemotron_ssd_kernel_enabled() -> bool:
 
 
 def _bmm(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-    """``torch.bmm`` with strict IEEE fp32 on fp32 inputs (PyTorch 2.11 ``fp32_precision`` + legacy ``allow_tf32``);
-    direct Tensor Core cuBLAS on bf16/fp16."""
+    """``torch.bmm`` with strict IEEE fp32 (autocast-immune) on fp32 inputs; direct Tensor Core cuBLAS on bf16/fp16."""
     if a.dtype == torch.float32:
         matmul = torch.backends.cuda.matmul
         prev_prec = getattr(matmul, "fp32_precision", None)
-        if prev_prec is not None and prev_prec != "ieee":
-            matmul.fp32_precision = "ieee"
-            try:
-                return torch.bmm(a, b)
-            finally:
-                matmul.fp32_precision = prev_prec
-        if prev_prec is None and matmul.allow_tf32:
-            matmul.allow_tf32 = False
-            try:
-                return torch.bmm(a, b)
-            finally:
-                matmul.allow_tf32 = True
+        with torch.autocast(device_type=a.device.type, enabled=False):
+            if prev_prec is not None and prev_prec != "ieee":
+                matmul.fp32_precision = "ieee"
+                try:
+                    return torch.bmm(a, b)
+                finally:
+                    matmul.fp32_precision = prev_prec
+            if prev_prec is None and matmul.allow_tf32:
+                matmul.allow_tf32 = False
+                try:
+                    return torch.bmm(a, b)
+                finally:
+                    matmul.allow_tf32 = True
+            return torch.bmm(a, b)
     return torch.bmm(a, b)
 
 
