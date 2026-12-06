@@ -463,9 +463,8 @@ class OfflineGRPOTrainer(
             if any(g.device != dev for g in grads):
                 return orig_clip(params, max_norm, norm_type=norm_type)
 
-            # Compute exact global FP32 L2 norm without any in-place _foreach_mul_ pass over gradients
-            norms = torch._foreach_norm(grads, dtype=torch.float32)
-            total_norm = torch.linalg.vector_norm(torch.stack(norms))
+            # Exact PyTorch L2 norm (matches clip_grad_norm_ bit-for-bit, zero _foreach_mul_ HBM write pass)
+            total_norm = torch.nn.utils.get_total_norm(grads, norm_type=2.0, foreach=True)
             inv_clip = torch.nan_to_num((total_norm.float() + 1e-6) / float(max_norm), nan=1.0).clamp(min=1.0)
             z = zero_cache.get(dev)
             if z is None:
