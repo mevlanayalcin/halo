@@ -26,6 +26,7 @@ from collections.abc import Callable
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import torch.utils.checkpoint
 import transformers.models.muse_glimmer.modeling_muse_glimmer as muse_modeling
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 
@@ -246,10 +247,17 @@ def _maybe_offload_frozen_vision_towers(model: nn.Module, is_text_only: bool) ->
         )
 
 
+def _packed_gu_swiglu_ckpt_fn(x: torch.Tensor, packed_gu: torch.Tensor) -> torch.Tensor:
+    return fused_packed_silu_mul(F.linear(x, packed_gu))
+
+
 def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.device) -> None:
-    """Bypass gradient checkpointing on the tail K text decoder layers that fit safely inside unused GPU VRAM.
-    Uses a one-time analytical budget cached by ``n_tokens`` (zero per-step CUDA syncs in scored steps).
-    Uncheckpointing the tail ``[N-K, N)`` ensures backward frees their activations FIRST before recomputing ``[0, N-K)``."""
+    """Three-band intra-layer selective gradient checkpointing on text decoder layers:
+      - Band 0 ``[0, n_full_gc)``: full-layer checkpointing (minimum VRAM)
+      - Band 1 ``[n_full_gc, L - n_nogc)``: Attention + Norms + down_proj UNCHECKPOINTED,
+        only plain-frozen ``packed_gu_swiglu`` checkpointed (~42% less VRAM, ~65% less replay)
+      - Band 2 ``[L - n_nogc, L)``: fully uncheckpointed (zero replay, freed first in backward)
+    Cached once per ``n_tokens`` with zero per-step CUDA syncs and zero redundant flag rewrites."""
     if not (_env_flag("HALO_MUSE_SELECTIVE_GC", True) and device.type == "cuda"):
         return
     lm = getattr(model, "language_model", None)
@@ -265,25 +273,36 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
         orig_gc = cur
         model._halo_orig_layer_gc = orig_gc
 
-    if not (model.training and torch.is_grad_enabled()):
-        for l, flag in zip(layers, orig_gc):
-            l.gradient_checkpointing = flag
+    is_train = bool(model.training and torch.is_grad_enabled())
+    state_key = (n_tokens, is_train)
+    if getattr(model, "_halo_sel_gc_last_applied", None) == state_key:
         return
 
-    cache: dict[int, int] = getattr(model, "_halo_sel_gc_cache", None)
+    if not is_train:
+        for l, flag in zip(layers, orig_gc):
+            l.gradient_checkpointing = flag
+            mlp = getattr(l, "mlp", None)
+            if mlp is not None:
+                mlp._halo_mlp_gu_ckpt = False
+        model._halo_sel_gc_last_applied = state_key
+        return
+
+    cache: dict[int, tuple[int, int, int]] = getattr(model, "_halo_sel_gc_cache_v5", None)
     if cache is None:
         cache = {}
-        model._halo_sel_gc_cache = cache
+        model._halo_sel_gc_cache_v5 = cache
 
-    k_unckpt = cache.get(n_tokens)
-    if k_unckpt is None:
+    plan = cache.get(n_tokens)
+    if plan is None:
+        L = len(layers)
         override = os.environ.get("HALO_MUSE_UNCKPT_LAYERS")
         if override is not None and override.strip() != "":
-            k_unckpt = max(0, min(len(layers), int(override.strip())))
+            n_nogc = max(0, min(L, int(override.strip())))
+            plan = (L - n_nogc, 0, n_nogc)
         else:
             total_bytes = torch.cuda.get_device_properties(device).total_memory
             base_alloc = torch.cuda.memory_allocated(device)
-            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "4.0"))
+            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "4.2"))
             safety_bytes = int(safety_gib * (1024**3))
             cfg = lm.config
             H = int(getattr(cfg, "hidden_size", 6656))
@@ -291,25 +310,60 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
             head_dim = int(getattr(cfg, "head_dim", H // max(1, int(getattr(cfg, "num_attention_heads", 32)))))
             Dq = int(getattr(cfg, "num_attention_heads", 32)) * head_dim
             Dkv = int(getattr(cfg, "num_key_value_heads", 2)) * head_dim
-            # Exact physical VRAM model (R^2 = 0.99999, <= 0.05 GiB residual across 1k-32k):
-            # (1) L checkpointed layer input boundaries [n_tokens, H] + 6 norm/residual/FLCE workspace buffers
-            baseline_act_bytes = int(n_tokens * 2 * (len(layers) + 6) * H)
-            # (2) Marginal bf16 saved activations per uncheckpointed decoder layer (with 1.02x safety factor)
-            per_full_bytes = int(1.02 * n_tokens * 2 * (4 * H + 4 * Dq + 2 * Dkv + 2.5 * I))
+
+            baseline_act_bytes = int(n_tokens * 2 * (L + 6) * H)
             avail = max(0, total_bytes - base_alloc - baseline_act_bytes - safety_bytes)
-            k_unckpt = min(len(layers), avail // max(1, per_full_bytes))
-        cache[n_tokens] = k_unckpt
+
+            first_mlp = getattr(layers[0], "mlp", None)
+            can_mid = (
+                _env_flag("HALO_MUSE_MID_GC", True)
+                and first_mlp is not None
+                and _is_plain_frozen_linear(getattr(first_mlp, "gate_proj", None))
+                and _is_plain_frozen_linear(getattr(first_mlp, "up_proj", None))
+                and _is_plain_frozen_linear(getattr(first_mlp, "down_proj", None))
+            )
+            if can_mid:
+                per_mid_bytes = int(1.03 * n_tokens * 2 * (4.5 * H + 3.0 * Dq + 1.0 * Dkv))
+                per_nogc_extra = int(1.03 * n_tokens * 2 * (2.5 * I - 0.5 * H))
+                n_mid_plus_nogc = min(L, avail // max(1, per_mid_bytes))
+                rem = max(0, avail - n_mid_plus_nogc * per_mid_bytes)
+                n_nogc = min(n_mid_plus_nogc, rem // max(1, per_nogc_extra))
+                n_mid = n_mid_plus_nogc - n_nogc
+                n_full_gc = L - n_mid_plus_nogc
+                plan = (n_full_gc, n_mid, n_nogc)
+            else:
+                per_full_bytes = int(1.02 * n_tokens * 2 * (4 * H + 3.2 * Dq + 1.2 * Dkv + 2.5 * I))
+                n_nogc = min(L, avail // max(1, per_full_bytes))
+                plan = (L - n_nogc, 0, n_nogc)
+
+        cache[n_tokens] = plan
         logger.info(
-            "opt-meta selective GC v4: tokens=%d -> uncheckpointing tail %d/%d layers",
+            "opt-meta v5 selective GC: n_tokens=%d -> full_gc=%d mid_gu_gc=%d nogc=%d / %d layers (avail=%.2f GiB)",
             n_tokens,
-            k_unckpt,
-            len(layers),
+            plan[0],
+            plan[1],
+            plan[2],
+            L,
+            max(0, torch.cuda.get_device_properties(device).total_memory - torch.cuda.memory_allocated(device)) / (1024**3),
         )
 
-    cutoff = len(layers) - k_unckpt
-    for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc)):
-        if orig_flag:
-            layer.gradient_checkpointing = idx < cutoff
+    n_full_gc, n_mid, n_nogc = plan
+    mid_end = n_full_gc + n_mid
+    for idx, (l, flag) in enumerate(zip(layers, orig_gc)):
+        mlp = getattr(l, "mlp", None)
+        if idx < n_full_gc:
+            l.gradient_checkpointing = flag
+            if mlp is not None:
+                mlp._halo_mlp_gu_ckpt = False
+        elif idx < mid_end:
+            l.gradient_checkpointing = False
+            if mlp is not None:
+                mlp._halo_mlp_gu_ckpt = True
+        else:
+            l.gradient_checkpointing = False
+            if mlp is not None:
+                mlp._halo_mlp_gu_ckpt = False
+    model._halo_sel_gc_last_applied = state_key
 
 
 def _muse_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
@@ -336,6 +390,15 @@ def _muse_text_mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
         return UPSTREAM_MUSE_MLP_FORWARD(self, x)
     packed_gu = _get_or_pack_mlp_weight(self)
     if packed_gu is not None:
+        if getattr(self, "_halo_mlp_gu_ckpt", False) and self.training and torch.is_grad_enabled():
+            z = torch.utils.checkpoint.checkpoint(
+                _packed_gu_swiglu_ckpt_fn,
+                x,
+                packed_gu,
+                use_reentrant=False,
+                preserve_rng_state=False,
+            )
+            return self.down_proj(z)
         return self.down_proj(fused_packed_silu_mul(F.linear(x, packed_gu)))
     return self.down_proj(fused_silu_mul(self.gate_proj(x), self.up_proj(x)))
 
@@ -384,6 +447,7 @@ def _muse_text_attention_forward(
         qkvg = F.linear(hidden_states, w_qkvg)
         q_b, k_b, v_b, gate = qkvg.split((dq, dk, dv, dg), dim=-1)
         if lora_info is not None:
+            gate = gate.clone(memory_format=torch.contiguous_format)
             a_q, b_q, s_q, a_k, b_k, s_k, a_v, b_v, s_v = lora_info
             # Differentiable cat over optimizer-owned A matrices -> 1 fused GEMM for all 3 rank-r adapters.
             x_lora = hidden_states if hidden_states.dtype == a_q.weight.dtype else hidden_states.to(a_q.weight.dtype)
@@ -435,7 +499,17 @@ def _muse_text_attention_forward(
     if gate is None:
         gate = self.gate_proj(hidden_states)
     attn_output = fused_attn_gate_mul_sigmoid(attn_output, gate)
-    attn_output = self.o_proj(attn_output)
+    o_lora = _extract_vanilla_lora(self.o_proj) if attn_output.is_cuda else None
+    if o_lora is not None:
+        o_base, o_a, o_b, o_s = o_lora
+        o_x = attn_output if attn_output.dtype == o_a.weight.dtype else attn_output.to(o_a.weight.dtype)
+        do_l = F.linear(F.linear(o_x, o_a.weight) * o_s, o_b.weight)
+        o_out = F.linear(attn_output, o_base.weight)
+        if do_l.dtype != o_out.dtype:
+            do_l = do_l.to(o_out.dtype)
+        attn_output = o_out + do_l
+    else:
+        attn_output = self.o_proj(attn_output)
     return attn_output, attn_weights
 
 
@@ -567,7 +641,13 @@ def _can_use_fused_muse_head(
     head = getattr(model, "lm_head", None)
     if not isinstance(head, nn.Linear) or type(head).forward is not nn.Linear.forward or not head.weight.is_cuda:
         return False
-    return not any(getattr(m, "base_layer", None) is head for m in model.modules())
+    cached = getattr(model, "_halo_head_unwrapped_cache", None)
+    hid = id(head)
+    if cached is not None and cached[0] == hid:
+        return cached[1]
+    ok = not any(getattr(m, "base_layer", None) is head for m in model.modules())
+    model._halo_head_unwrapped_cache = (hid, ok)
+    return ok
 
 
 @functools.wraps(UPSTREAM_MUSE_CAUSAL_FORWARD)
