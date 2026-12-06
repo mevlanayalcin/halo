@@ -199,7 +199,10 @@ def _block_sparse_attention(
         # A frozen input joins as a detached leaf, so the graph never depends on which projections train.
         query, key, value = (t if t.requires_grad else t.detach().requires_grad_() for t in (query, key, value))
     tuned = (
-        query.dtype in (torch.bfloat16, torch.float16) and query.shape[-1] == _TUNED_HEAD_DIM and is_blackwell_gpu()
+        query.dtype in (torch.bfloat16, torch.float16)
+        and query.shape[-1] == _TUNED_HEAD_DIM
+        and is_blackwell_gpu()
+        and torch.cuda.get_device_properties(query.device).shared_memory_per_block_optin >= 147456
     )
     kernel_options = _SM100_SLIDING_KERNEL_OPTIONS if tuned else None
     rows = zip(_padded_rows(query), _padded_rows(key), _padded_rows(value), block_masks, strict=True)
