@@ -224,6 +224,7 @@ class OfflineGRPOTrainer(
             **dist_kwargs,
         )
         self._finish_offline_init(train_dataset, eval_dataset)
+        self._offline_packs_eligible = self._compute_offline_packs_eligible()
 
     def _configure_objective(self, args: OfflineGRPOConfig, tokenizer) -> None:
         """The loss-type and PG dispatches branch on these strings, so they are refused here rather than at the first
@@ -422,6 +423,34 @@ class OfflineGRPOTrainer(
         input_ids = torch.cat([batch["prompt_input_ids"], completion_ids], dim=1)
         attention_mask = torch.cat([batch["prompt_attention_mask"], batch["completion_attention_mask"]], dim=1)
         return input_ids, attention_mask, completion_ids.size(1)
+
+
+    def _compute_offline_packs_eligible(self) -> bool:
+        """Enable guarded varlen packing for single-device offline GRPO on measured FlashAttention dense models."""
+        if not self._use_chunked_grpo_logprobs:
+            return False
+        if self.parallelism_config.is_cp_mode or self._pp_runner is not None:
+            return False
+        if self.parallelism_config.dp_size != 1 or self.parallelism_config.tp_size != 1 or self.parallelism_config.ep_size != 1:
+            return False
+        unwrapped = self.accelerator.unwrap_model(self.model)
+        cfg = getattr(unwrapped, "config", None)
+        if cfg is None:
+            return False
+        from halo.models.attention.gpt_oss_sinks import has_live_attention_sinks
+        from halo.models.attention.selection import effective_attn_implementation, is_document_isolating_attn_implementation
+        from halo.models.moe.family_specs import attention_reads_row_positions
+        from halo.models.segment_markers import has_dense_packing_leak, packing_isolation_is_measured
+        attn_impl = effective_attn_implementation(cfg)
+        if not is_document_isolating_attn_implementation(attn_impl):
+            return False
+        if not packing_isolation_is_measured(cfg) or has_dense_packing_leak(cfg):
+            return False
+        if attention_reads_row_positions(cfg):
+            return False
+        if has_live_attention_sinks(unwrapped) and attn_impl != "flash_attention_4":
+            return False
+        return True
 
     def _get_per_token_logps(self, model, input_ids, attention_mask, logits_to_keep):
         if self._scores_full_logits:

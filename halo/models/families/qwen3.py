@@ -138,42 +138,55 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
         cache = {}
         model._halo_sel_gc_cache = cache
 
-    k_unckpt = cache.get(n_tokens)
+    bucket = ((n_tokens + 511) // 512) * 512
+    k_unckpt = cache.get(bucket)
     if k_unckpt is None:
         override = os.environ.get("HALO_QWEN3_UNCKPT_LAYERS")
         if override is not None and override.strip() != "":
             k_unckpt = max(0, min(len(layers), int(override.strip())))
         else:
-            total_bytes = torch.cuda.get_device_properties(device).total_memory
-            base_alloc = torch.cuda.memory_allocated(device)
-            trainable_n = sum(p.numel() for p in model.parameters() if p.requires_grad)
-            is_full_ft = trainable_n > 500_000_000
-            # Full FT needs extra headroom for fp32 AdamW states (step 1 initializes them on backward!) + full grads + GRPO logits.
-            default_safety = 34.0 if is_full_ft else 15.0
-            safety_gib = float(os.environ.get("HALO_QWEN3_GC_SAFETY_GIB", str(default_safety)))
-            safety_bytes = int(safety_gib * (1024**3))
-            cfg = model.config
-            H = int(getattr(cfg, "hidden_size", 2560))
-            I = int(getattr(cfg, "intermediate_size", 9728))
-            head_dim = int(getattr(cfg, "head_dim", H // max(1, int(getattr(cfg, "num_attention_heads", 32)))))
-            Dq = int(getattr(cfg, "num_attention_heads", 32)) * head_dim
-            Dkv = int(getattr(cfg, "num_key_value_heads", 8)) * head_dim
-            # Conservative 1.25x saved activation bytes per uncheckpointed layer (bf16).
-            per_layer_bytes = int(1.25 * n_tokens * 2 * (6 * H + 4 * Dq + 2 * Dkv + 3 * I))
-            avail = max(0, total_bytes - base_alloc - safety_bytes)
+            meta = getattr(model, "_halo_qwen3_gc_meta", None)
+            if meta is None:
+                total_bytes = torch.cuda.get_device_properties(device).total_memory
+                trainable_n = sum(p.numel() for p in model.parameters() if p.requires_grad)
+                is_full_ft = trainable_n > 500_000_000
+                cfg = model.config
+                H = int(getattr(cfg, "hidden_size", 2560))
+                I = int(getattr(cfg, "intermediate_size", 9728))
+                head_dim = int(getattr(cfg, "head_dim", H // max(1, int(getattr(cfg, "num_attention_heads", 32)))))
+                Dq = int(getattr(cfg, "num_attention_heads", 32)) * head_dim
+                Dkv = int(getattr(cfg, "num_key_value_heads", 8)) * head_dim
+                static_overhead = int(trainable_n * 10) + int(16.0 * (1024**3)) if is_full_ft else int(14.0 * (1024**3))
+                meta = (total_bytes, is_full_ft, H, I, Dq, Dkv, static_overhead)
+                model._halo_qwen3_gc_meta = meta
+            total_bytes, is_full_ft, H, I, Dq, Dkv, static_overhead = meta
+            base_model_bytes = getattr(model, "_halo_qwen3_base_bytes", None)
+            if base_model_bytes is None:
+                base_model_bytes = torch.cuda.memory_allocated(device)
+                model._halo_qwen3_base_bytes = base_model_bytes
+            safety_override = os.environ.get("HALO_QWEN3_GC_SAFETY_GIB")
+            if safety_override is not None and safety_override.strip() != "":
+                avail = max(0, total_bytes - base_model_bytes - int(float(safety_override) * (1024**3)))
+            else:
+                needed_static = max(base_model_bytes + int(14.0 * (1024**3)), static_overhead + int(8.0 * (1024**3)))
+                avail = max(0, total_bytes - needed_static)
+            per_layer_bytes = int(1.08 * bucket * 2 * (6 * H + 4 * Dq + 2 * Dkv + 3 * I))
             k_unckpt = min(len(layers), avail // max(1, per_layer_bytes))
-        cache[n_tokens] = k_unckpt
+        cache[bucket] = k_unckpt
         logger.info(
-            "opt-hf Qwen3 selective GC: tokens=%d -> uncheckpointing tail %d/%d layers",
+            "opt-hf v2 Qwen3 selective GC: tokens=%d (bucket=%d) -> uncheckpointing tail %d/%d layers",
             n_tokens,
+            bucket,
             k_unckpt,
             len(layers),
         )
 
-    cutoff = len(layers) - k_unckpt
-    for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc)):
-        if orig_flag:
-            layer.gradient_checkpointing = idx < cutoff
+    if getattr(model, "_halo_qwen3_last_k", None) != k_unckpt:
+        cutoff = len(layers) - k_unckpt
+        for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc)):
+            if orig_flag:
+                layer.gradient_checkpointing = idx < cutoff
+        model._halo_qwen3_last_k = k_unckpt
 
 
 def _compact_adaptive_head_ce_sum(

@@ -29,7 +29,9 @@ from halo.models.introspection.module_tree import embedding_module, find_module_
 from halo.models.introspection.unwrapping import base_transformers_model
 from halo.models.moe.balancing import iter_balancing_routers
 from halo.models.moe.family_specs import attention_reads_row_positions
-from halo.models.segment_markers import segment_markers_for
+import os
+from halo.models.attention.selection import is_document_isolating_attn_implementation
+from halo.models.segment_markers import SegmentMarkers, segment_markers_for
 from halo.runtime.collectives import barrier
 from halo.runtime.consensus import rank_consensus
 from halo.runtime.ranks import is_global_main_process
@@ -353,6 +355,18 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
                 unwrapped_model, input_ids, attention_mask, logits_to_keep, compute_entropy, head
             )
             return logps, entropies, None
+        if (
+            getattr(self, "_offline_packs_eligible", False)
+            and self.model.training
+            and self._armed_completion_term is None
+            and input_ids.size(0) > 1
+            and batch_size >= input_ids.size(0)
+            and os.environ.get("HALO_OFFLINE_GRPO_PACK", "1").strip().lower() not in ("0", "false", "no", "off")
+        ):
+            logps, entropies = self._packed_logps(
+                unwrapped_model, input_ids, attention_mask, logits_to_keep, compute_entropy, head
+            )
+            return logps, entropies, None
         dense = rows_forward_densely(unwrapped_model, batch_size)
         spans, completions = self._row_spans_for(attention_mask, logits_to_keep) if dense else ([], [])
         term = self._armed_completion_term
@@ -398,7 +412,14 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
             raise RuntimeError("Packed micro-batches score no completion term for a loss that needs one.")
         spans, n_comps = self._row_spans_for(attention_mask, logits_to_keep)
         widths = [max(n_comp, 1) for n_comp in n_comps]
-        rows = build_packed_rows(input_ids, spans, widths, segment_markers_for(unwrapped_model.config))
+        base_markers = segment_markers_for(unwrapped_model.config)
+        attn_impl = effective_attn_implementation(getattr(unwrapped_model, "config", None))
+        markers = (
+            SegmentMarkers(seq_idx=base_markers.seq_idx, cu_seq_lens=True)
+            if is_document_isolating_attn_implementation(attn_impl)
+            else base_markers
+        )
+        rows = build_packed_rows(input_ids, spans, widths, markers)
         hidden = self._packed_hidden_state(unwrapped_model, rows)
         completion_ids = self._scored_targets(input_ids[:, -logits_to_keep:], slice(None))
         targets = torch.cat([row_ids[:width] for row_ids, width in zip(completion_ids, widths, strict=True)])
@@ -463,10 +484,27 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
         holds them."""
         spans, n_comps = spans if spans is not None else dense_row_spans(attention_mask, logits_to_keep)
         widths = [max(n_comp, 1) for n_comp in n_comps]
-        rows = [
-            self._backbone_hidden_state(unwrapped_model, input_ids[i : i + 1, lo:hi], None, width)[0, -width:]
-            for i, ((lo, hi), width) in enumerate(zip(spans, widths, strict=True))
-        ]
+        attn_impl = effective_attn_implementation(getattr(unwrapped_model, "config", None))
+        use_varlen = is_document_isolating_attn_implementation(attn_impl) and input_ids.is_cuda
+        rows = []
+        backbone = hidden_state_backbone(unwrapped_model)
+        for i, ((lo, hi), width) in enumerate(zip(spans, widths, strict=True)):
+            row_ids = input_ids[i : i + 1, lo:hi]
+            if use_varlen:
+                seq_len = int(hi - lo)
+                cu = torch.tensor([0, seq_len], dtype=torch.int32, device=row_ids.device)
+                hidden = self._backbone_last_hidden_state(
+                    backbone,
+                    input_ids=row_ids,
+                    attention_mask=None,
+                    cu_seq_lens_q=cu,
+                    cu_seq_lens_k=cu,
+                    max_length_q=seq_len,
+                    max_length_k=seq_len,
+                )
+                rows.append(hidden[0, :-1][-width:])
+            else:
+                rows.append(self._backbone_hidden_state(unwrapped_model, row_ids, None, width)[0, -width:])
         return torch.cat(rows), widths
 
     def _dense_completion_hidden_state(self, unwrapped_model, input_ids, attention_mask, logits_to_keep):

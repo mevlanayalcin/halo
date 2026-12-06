@@ -2,6 +2,7 @@
 (sequence × vocab) matmul with online softmax and a recompute backward. A row may carry several targets that share its
 one ``log Z`` (a sampled token and its candidates). A LoRA adapter's delta joins each tile as its low-rank pair."""
 
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -163,7 +164,19 @@ def _autocast_off(device: torch.device):
 
 
 def _online_softmax_tile(
-    hidden_chunk, weight, targets_chunk, bias, inv_t, logit_scale, softcap, compute_entropy, low_rank, factors
+    hidden_chunk,
+    weight,
+    targets_chunk,
+    bias,
+    inv_t,
+    logit_scale,
+    softcap,
+    compute_entropy,
+    low_rank,
+    factors,
+    seq_start: int = 0,
+    raw_cache: dict[tuple[int, int], torch.Tensor] | None = None,
+    cache_rem: list[int] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
     """One sequence tile swept over every vocab tile: ``(target logit, log Z, entropy or None)``."""
     device = hidden_chunk.device
@@ -177,6 +190,11 @@ def _online_softmax_tile(
         vocab_end = min(vocab_start + VOCAB_TILE, weight.shape[0])
         weight_chunk = weight[vocab_start:vocab_end].to(hidden_chunk.dtype)
         raw = _tile_raw(hidden_chunk, weight_chunk, low_rank, factors, vocab_start, vocab_end)
+        if raw_cache is not None and cache_rem is not None:
+            nbytes = raw.numel() * raw.element_size()
+            if nbytes <= cache_rem[0]:
+                raw_cache[(seq_start, vocab_start)] = raw
+                cache_rem[0] -= nbytes
         forward_tile, _ = _tile_functions(raw)
         max_old, sum_exp, sum_exp_z, target_logit = forward_tile(
             raw,
@@ -198,7 +216,17 @@ def _online_softmax_tile(
 
 @torch.no_grad()
 def _logprobs_forward(
-    hidden, weight, targets, bias, temperature, logit_scale, softcap, compute_entropy, low_rank
+    hidden,
+    weight,
+    targets,
+    bias,
+    temperature,
+    logit_scale,
+    softcap,
+    compute_entropy,
+    low_rank,
+    raw_cache: dict[tuple[int, int], torch.Tensor] | None = None,
+    cache_budget_bytes: int = 0,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     n_rows = hidden.shape[0]
     inv_t = 1.0 / temperature
@@ -207,6 +235,7 @@ def _logprobs_forward(
     log_z = torch.empty((n_rows,), device=hidden.device, dtype=torch.float32)
     entropy = torch.zeros((n_rows,), device=hidden.device, dtype=torch.float32)
 
+    cache_rem = [cache_budget_bytes] if (raw_cache is not None and cache_budget_bytes > 0) else None
     for seq_start in range(0, n_rows, SEQ_TILE):
         seq_end = min(seq_start + SEQ_TILE, n_rows)
         target_logit, log_z_chunk, entropy_chunk = _online_softmax_tile(
@@ -220,6 +249,9 @@ def _logprobs_forward(
             compute_entropy,
             low_rank,
             _low_rank_factors(low_rank, seq_start, seq_end),
+            seq_start=seq_start,
+            raw_cache=raw_cache,
+            cache_rem=cache_rem,
         )
         log_z[seq_start:seq_end] = log_z_chunk
         logprobs[seq_start:seq_end] = target_logit - (log_z_chunk if targets.dim() == 1 else log_z_chunk.unsqueeze(-1))
@@ -231,7 +263,18 @@ def _logprobs_forward(
 
 
 def _logprobs_backward(
-    hidden, weight, targets, bias, log_z, grad_logprobs, temperature, logit_scale, softcap, needs_grad, low_rank
+    hidden,
+    weight,
+    targets,
+    bias,
+    log_z,
+    grad_logprobs,
+    temperature,
+    logit_scale,
+    softcap,
+    needs_grad,
+    low_rank,
+    raw_cache: dict[tuple[int, int], torch.Tensor] | None = None,
 ):
     """``(grad_hidden, grad_weight, grad_bias, per delta (grad_inputs, grad_down, grad_up))``, ``None`` where
     ``needs_grad`` is false, so a frozen head builds no ``[V, H]`` buffer and runs no weight-gradient GEMM. Each logits
@@ -274,7 +317,9 @@ def _logprobs_backward(
         for vocab_start in range(0, vocab_size, VOCAB_TILE):
             vocab_end = min(vocab_start + VOCAB_TILE, vocab_size)
             weight_chunk = weight[vocab_start:vocab_end].to(hidden_chunk.dtype)
-            raw = _tile_raw(hidden_chunk, weight_chunk, low_rank, factors, vocab_start, vocab_end)
+            raw = raw_cache.pop((seq_start, vocab_start), None) if raw_cache is not None else None
+            if raw is None:
+                raw = _tile_raw(hidden_chunk, weight_chunk, low_rank, factors, vocab_start, vocab_end)
             _, backward_tile = _tile_functions(raw)
             grad_logits, grad_bias_tile = backward_tile(
                 raw,
@@ -334,13 +379,38 @@ class _HeadLogprobFunction(torch.autograd.Function):
         *low_rank_tensors,
     ):
         low_rank = _low_rank_deltas(scalings, low_rank_tensors)
+        raw_cache = None
+        cache_budget = 0
+        if hidden.is_cuda and (
+            hidden.requires_grad or weight.requires_grad or any(t.requires_grad for t in low_rank_tensors)
+        ):
+            cap_gib = float(os.environ.get("HALO_HEAD_LOGPROBS_CACHE_GIB", "6.0"))
+            if cap_gib > 0.0:
+                total_b = torch.cuda.get_device_properties(hidden.device).total_memory
+                alloc_b = torch.cuda.memory_allocated(hidden.device)
+                headroom_b = int(16.0 * (1024**3))
+                avail_b = max(0, total_b - alloc_b - headroom_b)
+                cache_budget = min(int(cap_gib * (1024**3)), avail_b)
+                if cache_budget > 0:
+                    raw_cache = {}
         with _autocast_off(hidden.device):
             logprobs, log_z, entropy = _logprobs_forward(
-                hidden, weight, targets, bias, temperature, logit_scale, softcap, compute_entropy, low_rank
+                hidden,
+                weight,
+                targets,
+                bias,
+                temperature,
+                logit_scale,
+                softcap,
+                compute_entropy,
+                low_rank,
+                raw_cache=raw_cache,
+                cache_budget_bytes=cache_budget,
             )
         if bias is None:
             bias = hidden.new_empty((0,))
         ctx.save_for_backward(hidden, weight, targets, bias, log_z, *low_rank_tensors)
+        ctx._raw_cache = raw_cache
         ctx.has_bias = bias.numel() > 0
         ctx.temperature = temperature
         ctx.logit_scale = logit_scale
@@ -355,6 +425,8 @@ class _HeadLogprobFunction(torch.autograd.Function):
         bias = bias if ctx.has_bias else None
         needs_hidden, needs_weight, _, needs_bias = ctx.needs_input_grad[:4]
         needs_low_rank = ctx.needs_input_grad[9:]
+        raw_cache = getattr(ctx, "_raw_cache", None)
+        ctx._raw_cache = None
         with _autocast_off(hidden.device):
             grad_hidden, grad_weight, grad_bias, grad_low_rank = _logprobs_backward(
                 hidden,
@@ -373,6 +445,7 @@ class _HeadLogprobFunction(torch.autograd.Function):
                     [needs_low_rank[i : i + 3] for i in range(0, len(needs_low_rank), 3)],
                 ),
                 _low_rank_deltas(ctx.scalings, low_rank_tensors),
+                raw_cache=raw_cache,
             )
         grad_low_rank_tensors = [
             None if grad is None else grad.to(tensor.dtype)
