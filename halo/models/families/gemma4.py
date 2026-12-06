@@ -225,6 +225,127 @@ def _get_liger_ce_sum(softcap: float | None) -> LigerCrossEntropyLoss:
     return ce
 
 
+
+
+class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
+    """Adaptive zero-sync frozen LM-head CE using cuBLAS + in-place liger_cross_entropy_kernel (supports softcap)."""
+
+    @staticmethod
+    def forward(ctx, h_valid, weight, targets_valid, softcap, ignore_index, chunk_size):
+        import triton
+        from liger_kernel.ops import cross_entropy as _lce
+
+        liger_cross_entropy_kernel = _lce.liger_cross_entropy_kernel
+        max_fused_size = getattr(_lce, "MAX_FUSED_SIZE", 65536 // 2)
+        infer_device_arch = getattr(
+            _lce,
+            "infer_device_arch",
+            lambda: "blackwell" if torch.cuda.get_device_capability()[0] >= 10 else "hopper",
+        )
+        is_hip = getattr(_lce, "is_hip", lambda: False)
+
+        M, _H = h_valid.shape
+        V = weight.shape[0]
+        c_max = min(M, max(1, int(chunk_size)))
+        h2 = h_valid.contiguous()
+        t2 = targets_valid.contiguous()
+        logits_buf = torch.empty((c_max, V), device=h2.device, dtype=h2.dtype)
+        loss_1d = torch.zeros((c_max,), device=h2.device, dtype=torch.float32)
+        dh = torch.empty_like(h2)
+        dummy_acc = torch.empty((1,), device=h2.device, dtype=torch.float32)
+        dummy_pred = torch.empty((1,), device=h2.device, dtype=torch.int64)
+
+        block_size = min(max_fused_size, triton.next_power_of_2(V))
+        if is_hip():
+            ce_num_warps = 16
+        else:
+            is_bw = infer_device_arch().startswith("blackwell")
+            ce_num_warps = 8 if (logits_buf.element_size() == 2 and is_bw) else 32
+
+        has_softcap = softcap is not None
+        sc_val = float(softcap) if has_softcap else 0.0
+        total_loss = torch.zeros((), device=h2.device, dtype=torch.float32)
+
+        for s in range(0, M, c_max):
+            e = min(s + c_max, M)
+            c_len = e - s
+            lc = logits_buf[:c_len]
+            tc = t2[s:e]
+            loss_1d[:c_len].zero_()
+            torch.mm(h2[s:e], weight.T, out=lc)
+            liger_cross_entropy_kernel[(c_len,)](
+                X_ptr=lc,
+                X_stride=lc.stride(-2),
+                Y_ptr=tc,
+                Y_stride=tc.stride(-1),
+                weight_ptr=None,
+                loss_ptr=loss_1d,
+                z_loss_ptr=None,
+                loss_stride=1,
+                token_accuracy_ptr=dummy_acc,
+                token_accuracy_stride=0,
+                predicted_tokens_ptr=dummy_pred,
+                predicted_tokens_stride=0,
+                n_cols=V,
+                n_non_ignore=c_len,
+                sum_non_ignore_weight=c_len,
+                ignore_index=ignore_index,
+                weight_sum=0.0,
+                lse_square_scale=0.0,
+                label_smoothing=0.0,
+                reduction="sum",
+                softcap=sc_val,
+                RETURN_Z_LOSS=False,
+                RETURN_TOKEN_ACCURACY=False,
+                RETURN_PREDICTED_TOKENS=False,
+                BLOCK_SIZE=block_size,
+                HAS_WEIGHT=False,
+                HAS_SOFTCAPPING=has_softcap,
+                HAS_GRADIENTS=True,
+                num_warps=ce_num_warps,
+            )
+            total_loss = total_loss + loss_1d[:c_len].sum()
+            torch.mm(lc, weight, out=dh[s:e])
+
+        del logits_buf, loss_1d
+        ctx.save_for_backward(dh)
+        return total_loss
+
+    @staticmethod
+    def backward(ctx, grad_loss):
+        (dh,) = ctx.saved_tensors
+        return dh * grad_loss.to(dh.dtype), None, None, None, None, None
+
+
+def _fast_chunked_frozen_ce_sum(head, transform, kept_hidden, kept_targets, *, frozen_head: bool, return_token_accuracy: bool):
+    if not (
+        frozen_head
+        and not return_token_accuracy
+        and kept_hidden.is_cuda
+        and getattr(head, "bias", None) is None
+        and transform.vocab_size is None
+        and os.environ.get("HALO_FAST_FROZEN_CE", "1").strip().lower() not in ("0", "false", "no", "off")
+    ):
+        return None
+    M = int(kept_hidden.shape[0])
+    V = int(head.weight.shape[0])
+    elem_b = kept_hidden.element_size()
+    dev = kept_hidden.device
+    free_bytes = max(0, torch.cuda.get_device_properties(dev).total_memory - torch.cuda.memory_allocated(dev))
+    if M <= 16384 and M >= 4096 and free_bytes >= int(4.5 * (1024**3)) and 4096 * V * elem_b <= free_bytes // 2:
+        chunk = 4096
+    elif M <= 16384 and M >= 2048 and free_bytes >= int(2.8 * (1024**3)) and 2048 * V * elem_b <= free_bytes // 2:
+        chunk = 2048
+    else:
+        chunk = 1024
+    fused_h = transform.scale_hidden(kept_hidden)
+    if transform.logit_scale is not None:
+        fused_h = fused_h * transform.logit_scale
+    return _ChunkedFrozenHeadCESumFn.apply(
+        fused_h, head.weight.detach(), kept_targets, transform.softcap, LABEL_IGNORE_INDEX, min(M, chunk)
+    )
+
+
 def _compact_adaptive_head_ce_sum(
     head: torch.nn.Linear,
     transform: HeadTransform,
@@ -251,6 +372,11 @@ def _compact_adaptive_head_ce_sum(
 
     kept_hidden = flat_hidden.index_select(0, keep_idx)
     kept_targets = flat_targets.index_select(0, keep_idx)
+    fast_loss = _fast_chunked_frozen_ce_sum(
+        head, transform, kept_hidden, kept_targets, frozen_head=frozen_head, return_token_accuracy=return_token_accuracy
+    )
+    if fast_loss is not None:
+        return fast_loss, None, valid_count
     est_bytes = valid_count * head.out_features * kept_hidden.element_size()
 
     if est_bytes <= _head_dense_max_bytes():
@@ -295,7 +421,7 @@ def _can_use_fused_gemma4_head(model, labels, shift_labels, logits_to_keep) -> b
     head = getattr(model, "lm_head", None)
     if type(head) is not torch.nn.Linear or not head.weight.is_cuda:
         return False
-    return not hasattr(model, "peft_config")
+    return not getattr(head, "active_adapter", None)
 
 
 def _patch_gemma4_fused_head() -> None:
@@ -360,29 +486,58 @@ def _patch_gemma4_fused_head() -> None:
             apply_distributed_selective_gc(self, int(input_ids.numel()), input_ids.device)
         elif inputs_embeds is not None:
             apply_distributed_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
-        outputs = self.model(
-            input_ids=input_ids,
-            pixel_values=pixel_values,
-            pixel_values_videos=pixel_values_videos,
-            input_features=input_features,
-            attention_mask=attention_mask,
-            input_features_mask=input_features_mask,
-            position_ids=position_ids,
-            cache=cache,
-            mm_token_type_ids=mm_token_type_ids,
-            inputs_embeds=inputs_embeds,
-            per_layer_inputs=per_layer_inputs,
-            labels=labels,
-            use_cache=use_cache,
-            image_position_ids=image_position_ids,
-            video_position_ids=video_position_ids,
-            num_frames_per_video=num_frames_per_video,
-            mm_encoder_outputs=mm_encoder_outputs,
-            logits_to_keep=logits_to_keep,
-            return_dict=True,
-            **kwargs,
+        global _GEMMA4_UNPADDED_CAUSAL
+        _prev_unpadded = _GEMMA4_UNPADDED_CAUSAL
+        _text_cfg = getattr(self.config, 'text_config', self.config)
+        _is_plain_sdpa = getattr(_text_cfg, '_attn_implementation', None) == 'sdpa'
+        _pos_ok = position_ids is None or (
+            isinstance(position_ids, torch.Tensor)
+            and position_ids.ndim == 2
+            and position_ids.shape[1] > 1
+            and bool((position_ids[:, 1:] == position_ids[:, :-1] + 1).all())
+            and bool((position_ids[:, 0] == 0).all())
         )
-
+        _mask_ok = (
+            attention_mask is None
+            or (isinstance(attention_mask, torch.Tensor) and attention_mask.ndim == 2 and bool((attention_mask == 1).all()))
+        )
+        _is_unpadded = (
+            _is_plain_sdpa
+            and _gemma4_sdpa_fast_enabled()
+            and _pos_ok
+            and _mask_ok
+            and pixel_values is None
+            and pixel_values_videos is None
+            and input_features is None
+            and cache is None
+        )
+        _attn_mask_arg = {'full_attention': None, 'sliding_attention': None} if (_is_unpadded and _gemma4_has_fa2()) else attention_mask
+        _GEMMA4_UNPADDED_CAUSAL = _is_unpadded
+        try:
+            outputs = self.model(
+                input_ids=input_ids,
+                pixel_values=pixel_values,
+                pixel_values_videos=pixel_values_videos,
+                input_features=input_features,
+                attention_mask=_attn_mask_arg,
+                input_features_mask=input_features_mask,
+                position_ids=position_ids,
+                cache=cache,
+                mm_token_type_ids=mm_token_type_ids,
+                inputs_embeds=inputs_embeds,
+                per_layer_inputs=per_layer_inputs,
+                labels=labels,
+                use_cache=use_cache,
+                image_position_ids=image_position_ids,
+                video_position_ids=video_position_ids,
+                num_frames_per_video=num_frames_per_video,
+                mm_encoder_outputs=mm_encoder_outputs,
+                logits_to_keep=logits_to_keep,
+                return_dict=True,
+                **kwargs,
+            )
+        finally:
+            _GEMMA4_UNPADDED_CAUSAL = _prev_unpadded
         hidden_states = outputs.last_hidden_state
         if shift_labels is None:
             flat_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
@@ -432,6 +587,133 @@ def _patch_gemma4_fused_head() -> None:
     cls.forward = forward
 
 
+
+_GEMMA4_UNPADDED_CAUSAL: bool = False
+
+
+def _gemma4_sdpa_fast_enabled() -> bool:
+    return os.environ.get("HALO_GEMMA4_SDPA_FAST", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _gemma4_has_fa2() -> bool:
+    try:
+        from flash_attn import flash_attn_func  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _patch_gemma4_sdpa_attention() -> None:
+    """When Gemma 4 runs on plain ``sdpa`` (e.g. ``HALO_FLEX_SLIDING=0`` on SM120), route unpadded causal
+    global layers (``head_dim=512``) through our O(N) Triton ``folded_gqa_causal_attention`` kernel and
+    unpadded causal sliding layers (``head_dim=256``) through FlashAttention-2 with ``window_size``."""
+    attn_cls = getattr(gemma4_modeling, "Gemma4TextAttention", None)
+    if attn_cls is None:
+        return
+    orig_attn_fwd = attn_cls.forward
+    if getattr(orig_attn_fwd, "_halo_gemma4_sdpa_fast", False):
+        return
+
+    try:
+        from flash_attn import flash_attn_func as _fa2_func
+    except Exception:
+        _fa2_func = None
+
+    from halo.kernels.gemma4_wide_attention import folded_gqa_causal_attention, wide_attention_kernel_enabled
+
+    @functools.wraps(orig_attn_fwd)
+    def fast_attn_forward(
+        self,
+        hidden_states,
+        position_embeddings,
+        attention_mask,
+        shared_kv_states,
+        cache=None,
+        **kwargs,
+    ):
+        if (
+            not _gemma4_sdpa_fast_enabled()
+            or getattr(self.config, "_attn_implementation", None) != "sdpa"
+            or cache is not None
+            or kwargs.get("output_attentions", False)
+            or (self.training and float(getattr(self, "attention_dropout", 0.0)) > 0.0)
+            or not hidden_states.is_cuda
+        ):
+            return orig_attn_fwd(
+                self, hidden_states, position_embeddings, attention_mask, shared_kv_states, cache=cache, **kwargs
+            )
+
+        use_wide = (
+            not getattr(self, "is_sliding", False)
+            and int(getattr(self, "head_dim", 0)) == 512
+            and wide_attention_kernel_enabled()
+            and (attention_mask is None or _GEMMA4_UNPADDED_CAUSAL)
+        )
+        use_fa2_sliding = (
+            bool(getattr(self, "is_sliding", False))
+            and _fa2_func is not None
+            and getattr(self, "sliding_window", None) is not None
+            and int(getattr(self, "head_dim", 0)) <= 256
+            and _GEMMA4_UNPADDED_CAUSAL
+        )
+        if not (use_wide or use_fa2_sliding):
+            return orig_attn_fwd(
+                self, hidden_states, position_embeddings, attention_mask, shared_kv_states, cache=cache, **kwargs
+            )
+
+        input_shape = hidden_states.shape[:-1]
+        hidden_shape = (*input_shape, -1, self.head_dim)
+        cos, sin = position_embeddings
+        query_states = self.q_proj(hidden_states).view(hidden_shape)
+        query_states = self.q_norm(query_states)
+        query_states = gemma4_modeling.apply_rotary_pos_emb(query_states, cos, sin, unsqueeze_dim=2)
+        query_states = query_states.transpose(1, 2)
+
+        if self.is_kv_shared_layer:
+            key_states, value_states = shared_kv_states[self.layer_type]
+        else:
+            key_states = self.k_proj(hidden_states).view(hidden_shape)
+            value_states = self.v_proj(hidden_states).view(hidden_shape) if self.v_proj is not None else key_states
+            key_states = self.k_norm(key_states)
+            key_states = gemma4_modeling.apply_rotary_pos_emb(key_states, cos, sin, unsqueeze_dim=2)
+            key_states = key_states.transpose(1, 2)
+            value_states = self.v_norm(value_states)
+            value_states = value_states.transpose(1, 2)
+
+        if self.store_full_length_kv:
+            shared_kv_states[self.layer_type] = key_states, value_states
+
+        if use_wide:
+            attn_output = folded_gqa_causal_attention(query_states, key_states, value_states, float(self.scaling))
+        else:
+            q_fa = query_states.transpose(1, 2)
+            k_fa = key_states.transpose(1, 2)
+            v_fa = value_states.transpose(1, 2)
+            if q_fa.dtype not in (torch.bfloat16, torch.float16):
+                q_fa = q_fa.to(torch.bfloat16)
+                k_fa = k_fa.to(torch.bfloat16)
+                v_fa = v_fa.to(torch.bfloat16)
+            w = int(self.sliding_window)
+            attn_output = _fa2_func(
+                q_fa,
+                k_fa,
+                v_fa,
+                dropout_p=0.0,
+                softmax_scale=float(self.scaling),
+                causal=True,
+                window_size=(w - 1, 0),
+            )
+            if attn_output.dtype != hidden_states.dtype:
+                attn_output = attn_output.to(hidden_states.dtype)
+
+        attn_output = attn_output.reshape(*input_shape, -1).contiguous()
+        attn_output = self.o_proj(attn_output)
+        return attn_output, None
+
+    fast_attn_forward._halo_gemma4_sdpa_fast = True
+    attn_cls.forward = fast_attn_forward
+
+
 def apply_gemma4_patches() -> None:
     if getattr(gemma4_modeling.Gemma4TextDecoderLayer.forward, "_halo_gemma4_overlap", False):
         return
@@ -453,5 +735,6 @@ def apply_gemma4_patches() -> None:
     )
     _patch_gemma4_decoder_layer()
     _patch_gemma4_fused_head()
+    _patch_gemma4_sdpa_attention()
     if is_global_main_process():
         logger.info("Patched Gemma4ForConditionalGeneration with ignored-row compacted adaptive head CE (softcap) and decoder layer")
