@@ -22,6 +22,8 @@ from halo.kernels.inkling2_gates import (
     fused_gated_attn_output,
     fused_l2_clip,
     fused_tanh_message_gate_blend,
+    fused_dual_unweighted_rmsnorm_cat_3way,
+    fused_tanh_blend_rmsnorm_packed_3way,
     fused_tanh_message_gate_blend_rmsnorm,
     fused_unweighted_rmsnorm,
     fused_weighted_rmsnorm_cast,
@@ -129,6 +131,115 @@ def _rmsnorm_cast(norm_module: nn.Module, hidden_states: torch.Tensor, out_dtype
     return norm_module(hidden_states).to(out_dtype)
 
 
+
+def _is_plain_frozen_linear(mod: nn.Module | None) -> bool:
+    return (
+        type(mod) is nn.Linear
+        and mod.bias is None
+        and not mod.weight.requires_grad
+        and mod.weight.is_cuda
+    )
+
+
+def _get_or_pack_msg_gate_fm(gate_module: nn.Module):
+    fp = getattr(gate_module, "forget_gate_proj", None)
+    mp = getattr(gate_module, "message_gate_proj", None)
+    if not (_is_plain_frozen_linear(fp) and _is_plain_frozen_linear(mp)):
+        return None
+    if fp.weight.dtype != mp.weight.dtype or fp.weight.device != mp.weight.device or fp.weight.shape[1] != mp.weight.shape[1]:
+        return None
+    fo, mo = fp.weight.shape[0], mp.weight.shape[0]
+    cached = getattr(gate_module, "_halo_packed_fm", None)
+    if cached is not None and cached[0].data_ptr() == fp.weight.data_ptr() and cached[0].dtype == fp.weight.dtype and cached[0].device == fp.weight.device:
+        return cached
+    with torch.no_grad():
+        w_cat = torch.cat([fp.weight.data, mp.weight.data], dim=0).contiguous()
+        fp.weight.data = w_cat[:fo]
+        mp.weight.data = w_cat[fo:]
+        res = (w_cat, fo, mo)
+        gate_module._halo_packed_fm = res
+    return res
+
+
+def _get_or_pack_qkv_msg_gates(layer: nn.Module):
+    if not env_flag("HALO_INKLING2_BATCH_QKV_GATES", True):
+        return None
+    g_q = getattr(layer, "q_message_gate", None)
+    g_k = getattr(layer, "k_message_gate", None)
+    g_v = getattr(layer, "v_message_gate", None)
+    if g_q is None or g_k is None or g_v is None:
+        return None
+    gates = (g_q, g_k, g_v)
+    for g in gates:
+        if not (
+            _is_plain_frozen_linear(getattr(g, "down_proj", None))
+            and _is_plain_frozen_linear(getattr(g, "forget_gate_proj", None))
+            and _is_plain_frozen_linear(getattr(g, "message_gate_proj", None))
+        ):
+            return None
+    d_dt = g_q.down_proj.weight.dtype
+    fm_dt = g_q.forget_gate_proj.weight.dtype
+    dev = g_q.down_proj.weight.device
+    d_sh = g_q.down_proj.weight.shape
+    f_sh = g_q.forget_gate_proj.weight.shape
+    for g in gates:
+        if (
+            g.down_proj.weight.dtype != d_dt or g.down_proj.weight.device != dev or g.down_proj.weight.shape != d_sh
+            or g.forget_gate_proj.weight.dtype != fm_dt or g.forget_gate_proj.weight.device != dev or g.forget_gate_proj.weight.shape != f_sh
+            or g.message_gate_proj.weight.dtype != fm_dt or g.message_gate_proj.weight.device != dev or g.message_gate_proj.weight.shape != f_sh
+        ):
+            return None
+    cached = getattr(layer, "_halo_qkv_msg_bmm", None)
+    if cached is not None and cached[2] == (g_q.down_proj.weight.data_ptr(), g_q.forget_gate_proj.weight.data_ptr(), dev, d_dt, fm_dt):
+        return cached[0], cached[1]
+    with torch.no_grad():
+        # [3, 2H, r] for bmm([3, N, 2H], [3, 2H, r]) -> [3, N, r]
+        w_down_t = torch.stack([g.down_proj.weight.data.t() for g in gates], dim=0).contiguous()
+        # [3, r, 2H] for bmm([3, N, r], [3, r, 2H]) -> [3, N, 2H]
+        w_fm_t = torch.stack(
+            [torch.cat([g.forget_gate_proj.weight.data, g.message_gate_proj.weight.data], dim=0).t() for g in gates],
+            dim=0,
+        ).contiguous()
+        key = (g_q.down_proj.weight.data_ptr(), g_q.forget_gate_proj.weight.data_ptr(), dev, d_dt, fm_dt)
+        layer._halo_qkv_msg_bmm = (w_down_t, w_fm_t, key)
+    return w_down_t, w_fm_t
+
+
+def _qkv_message_gates_and_norms_3way(
+    layer: nn.Module,
+    q_norm: nn.Module, k_norm: nn.Module, v_norm: nn.Module,
+    q_h: torch.Tensor, k_h: torch.Tensor, v_h: torch.Tensor,
+    q_msg: torch.Tensor, k_msg: torch.Tensor, v_msg: torch.Tensor,
+    out_dtype: torch.dtype,
+):
+    if inkling2_fused_gates_enabled() and q_h.is_cuda:
+        pq = _norm_weight_eps(q_norm)
+        pk = _norm_weight_eps(k_norm)
+        pv = _norm_weight_eps(v_norm)
+        bmm_w = _get_or_pack_qkv_msg_gates(layer)
+        if pq is not None and pk is not None and pv is not None and bmm_w is not None:
+            w_down_t, w_fm_t = bmm_w
+            eg_q = float(getattr(layer.q_message_gate.norm, "eps", 1.0e-6))
+            eg_k = float(getattr(layer.k_message_gate.norm, "eps", 1.0e-6))
+            eg_v = float(getattr(layer.v_message_gate.norm, "eps", 1.0e-6))
+            gate_in_3 = fused_dual_unweighted_rmsnorm_cat_3way(
+                q_h, k_h, v_h, q_msg, k_msg, v_msg, eg_q, eg_k, eg_v, w_down_t.dtype
+            )
+            gate_hidden_3 = torch.bmm(gate_in_3, w_down_t)
+            if gate_hidden_3.dtype != w_fm_t.dtype:
+                gate_hidden_3 = gate_hidden_3.to(w_fm_t.dtype)
+            fm_3 = torch.bmm(gate_hidden_3, w_fm_t)
+            return fused_tanh_blend_rmsnorm_packed_3way(
+                q_h, k_h, v_h, q_msg, k_msg, v_msg, fm_3,
+                pq[0], pk[0], pv[0], pq[1], pk[1], pv[1], out_dtype
+            )
+    return (
+        _message_gate_and_norm(layer.q_message_gate, q_norm, q_h, q_msg, out_dtype),
+        _message_gate_and_norm(layer.k_message_gate, k_norm, k_h, k_msg, out_dtype),
+        _message_gate_and_norm(layer.v_message_gate, v_norm, v_h, v_msg, out_dtype),
+    )
+
+
 def _message_gate_and_norm(
     gate_module: nn.Module,
     norm_module: nn.Module,
@@ -144,8 +255,14 @@ def _message_gate_and_norm(
                 hidden_states, message, eps_g, gate_module.down_proj.weight.dtype
             )
             gate_hidden = gate_module.down_proj(gate_in)
-            forget_raw = gate_module.forget_gate_proj(gate_hidden.to(gate_module.forget_gate_proj.weight.dtype))
-            message_raw = gate_module.message_gate_proj(gate_hidden.to(gate_module.message_gate_proj.weight.dtype))
+            pfm = _get_or_pack_msg_gate_fm(gate_module)
+            if pfm is not None:
+                w_cat, fo, mo = pfm
+                gh = gate_hidden if gate_hidden.dtype == w_cat.dtype else gate_hidden.to(w_cat.dtype)
+                forget_raw, message_raw = F.linear(gh, w_cat).split((fo, mo), dim=-1)
+            else:
+                forget_raw = gate_module.forget_gate_proj(gate_hidden.to(gate_module.forget_gate_proj.weight.dtype))
+                message_raw = gate_module.message_gate_proj(gate_hidden.to(gate_module.message_gate_proj.weight.dtype))
             return fused_tanh_message_gate_blend_rmsnorm(
                 hidden_states, message, forget_raw, message_raw, p[0], p[1], out_dtype
             )
@@ -245,9 +362,10 @@ def _fused_decoder_layer_body(
             q_h, k_h, v_h = self.attention_input(block_states, hidden_states)
         if messages is not None:
             q_msg, k_msg, v_msg, mlp_msg = messages.unbind(-2)
-            q_in = _message_gate_and_norm(self.q_message_gate, self.q_input_layernorm, q_h, q_msg, dtype)
-            k_in = _message_gate_and_norm(self.k_message_gate, self.k_input_layernorm, k_h, k_msg, dtype)
-            v_in = _message_gate_and_norm(self.v_message_gate, self.v_input_layernorm, v_h, v_msg, dtype)
+            q_in, k_in, v_in = _qkv_message_gates_and_norms_3way(
+                self, self.q_input_layernorm, self.k_input_layernorm, self.v_input_layernorm,
+                q_h, k_h, v_h, q_msg, k_msg, v_msg, dtype,
+            )
         else:
             mlp_msg = None
             q_in = _rmsnorm_cast(self.q_input_layernorm, q_h, dtype)
@@ -271,9 +389,10 @@ def _fused_decoder_layer_body(
             hidden_states = self.attention_input(block_states, hidden_states)[0]
         if messages is not None:
             q_msg, k_msg, v_msg, mlp_msg = messages.unbind(-2)
-            q_in = _message_gate_and_norm(self.q_message_gate, self.input_layernorm, hidden_states, q_msg, dtype)
-            k_in = _message_gate_and_norm(self.k_message_gate, self.input_layernorm, hidden_states, k_msg, dtype)
-            v_in = _message_gate_and_norm(self.v_message_gate, self.input_layernorm, hidden_states, v_msg, dtype)
+            q_in, k_in, v_in = _qkv_message_gates_and_norms_3way(
+                self, self.input_layernorm, self.input_layernorm, self.input_layernorm,
+                hidden_states, hidden_states, hidden_states, q_msg, k_msg, v_msg, dtype,
+            )
             attn_kw = dict(
                 hidden_states=q_in,
                 key_hidden_states=k_in,
@@ -446,13 +565,18 @@ def _short_convolution_forward(upstream):
 
     @takes_legacy_cache_names
     def forward(self, hidden_states, dynamic_input=None, cache=None, conv_mask=None, cache_offset=0, **kwargs):
-        taps = () if cache is not None else _layer_crossing_taps(self, hidden_states)
         if cache is None and hidden_states.is_cuda:
-            positions = self.document_positions[0] if taps else None
+            doc_pos = getattr(self, "document_positions", None)
+            if doc_pos is not None and doc_pos.dim() == 2 and doc_pos.shape[0] == 1 and hidden_states.shape[0] == 1:
+                positions = doc_pos[0]
+            else:
+                taps = _layer_crossing_taps(self, hidden_states)
+                positions = doc_pos[0] if taps else None
             weight = self.conv1d.weight.squeeze(1)
             fused = fused_static_short_conv(hidden_states, weight, self.conv1d.bias, conv_mask, positions)
             if fused is not None:
                 return fused
+        taps = () if cache is not None else _layer_crossing_taps(self, hidden_states)
         if not taps:
             return upstream(
                 self,
@@ -484,16 +608,21 @@ def _dynamic_short_convolution_forward(upstream):
 
     @takes_legacy_cache_names
     def forward(self, hidden_states, dynamic_input, cache=None, conv_mask=None, cache_offset=0, **kwargs):
-        taps = () if cache is not None else _layer_crossing_taps(self, hidden_states)
         if cache is None and hidden_states.is_cuda:
+            doc_pos = getattr(self, "document_positions", None)
+            if doc_pos is not None and doc_pos.dim() == 2 and doc_pos.shape[0] == 1 and hidden_states.shape[0] == 1:
+                positions = doc_pos[0]
+            else:
+                taps = _layer_crossing_taps(self, hidden_states)
+                positions = doc_pos[0] if taps else None
             batch_size, seq_len, _ = hidden_states.shape
             dynamic_weights = self.weight_proj(dynamic_input).view(
                 batch_size, seq_len, self.num_heads, self.conv_kernel_size
             )
-            positions = self.document_positions[0] if taps else None
             fused = fused_dynamic_short_conv(hidden_states, dynamic_weights, self.static_weight, conv_mask, positions)
             if fused is not None:
                 return fused
+        taps = () if cache is not None else _layer_crossing_taps(self, hidden_states)
         if not taps:
             return upstream(
                 self,
@@ -712,7 +841,7 @@ def _maybe_patch_inkling2_lora_fastpath(model: nn.Module) -> None:
         mod.forward = _make_fast(mod, base, la, lb, scale, orig_fwd, act)
 
 
-def _apply_inkling2_selective_gc(model: nn.Module, n_tokens: int, device: torch.device) -> None:
+def _apply_inkling2_selective_gc(model: nn.Module, batch_size: int, seq_len: int, device: torch.device) -> None:
     """Bypass gradient checkpointing on the backward-tail Inkling-2 layers that fit safely inside unused GPU VRAM.
     Cached once per ``n_tokens`` (zero per-step CUDA syncs in scored steps)."""
     if not (env_flag("HALO_INKLING2_SELECTIVE_GC", True) and device.type == "cuda"):
@@ -741,7 +870,9 @@ def _apply_inkling2_selective_gc(model: nn.Module, n_tokens: int, device: torch.
         cache = {}
         model._halo_sel_gc_cache = cache
 
-    mask = cache.get(n_tokens)
+    n_tokens = int(batch_size * seq_len)
+    shape_key = (int(batch_size), int(seq_len))
+    mask = cache.get(shape_key)
     if mask is None:
         n_layers = len(layers)
         cfg = getattr(lm, "config", getattr(model, "config", None))
@@ -784,10 +915,12 @@ def _apply_inkling2_selective_gc(model: nn.Module, n_tokens: int, device: torch.
                 keep_ckpt[idx] = False
                 used += cost
         mask = tuple(keep_ckpt)
-        cache[n_tokens] = mask
+        cache[shape_key] = mask
 
-    for layer, flag in zip(layers, mask):
-        layer.gradient_checkpointing = flag
+    if getattr(model, "_halo_inkling2_last_gc_mask", None) != mask:
+        for layer, flag in zip(layers, mask):
+            layer.gradient_checkpointing = flag
+        model._halo_inkling2_last_gc_mask = mask
 
 
 def _build_fused_inkling2_causal_forward(original_forward, output_cls):
@@ -833,9 +966,9 @@ def _build_fused_inkling2_causal_forward(original_forward, output_cls):
         _maybe_offload_frozen_vision_inkling2(self, is_text_only=is_text_only)
         _maybe_patch_inkling2_lora_fastpath(self)
         if input_ids is not None:
-            _apply_inkling2_selective_gc(self, int(input_ids.numel()), input_ids.device)
+            _apply_inkling2_selective_gc(self, int(input_ids.shape[0]), int(input_ids.shape[1]), input_ids.device)
         elif inputs_embeds is not None:
-            _apply_inkling2_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
+            _apply_inkling2_selective_gc(self, int(inputs_embeds.shape[0]), int(inputs_embeds.shape[1]), inputs_embeds.device)
 
         outputs = self.model(
             input_ids=input_ids,

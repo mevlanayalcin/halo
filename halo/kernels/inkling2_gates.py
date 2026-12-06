@@ -865,8 +865,11 @@ class _WeightedRMSNormCastFn(torch.autograd.Function):
         dy2d = dy.reshape(-1, H).contiguous()
         N = x2d.shape[0]
         compute_dw = bool(ctx.needs_input_grad[1])
-        sm_count = torch.cuda.get_device_properties(x2d.device).multi_processor_count
-        num_progs = min(N, max(sm_count * 2, 64))
+        if not compute_dw:
+            num_progs = N
+        else:
+            sm_count = torch.cuda.get_device_properties(x2d.device).multi_processor_count
+            num_progs = min(N, max(sm_count * 2, 64))
         dx2d = torch.empty_like(x2d)
         dw_part = torch.empty((num_progs, H), device=x2d.device, dtype=torch.float32) if compute_dw else r
         _weighted_rmsnorm_cast_bwd_kernel[(num_progs,)](
@@ -944,8 +947,11 @@ class _TanhBlendRMSNormFn(torch.autograd.Function):
         dy2d = dy.reshape(-1, H).contiguous()
         N = h2d.shape[0]
         compute_dw = bool(ctx.needs_input_grad[4])
-        sm_count = torch.cuda.get_device_properties(h2d.device).multi_processor_count
-        num_progs = min(N, max(sm_count * 2, 64))
+        if not compute_dw:
+            num_progs = N
+        else:
+            sm_count = torch.cuda.get_device_properties(h2d.device).multi_processor_count
+            num_progs = min(N, max(sm_count * 2, 64))
         dh2d = torch.empty_like(h2d)
         dm2d = torch.empty_like(m2d)
         df2d = torch.empty_like(f2d)
@@ -1017,3 +1023,411 @@ def fused_tanh_message_gate_blend_rmsnorm(
     ) * message.float()
     r = torch.rsqrt(u.square().mean(-1, keepdim=True) + eps)
     return (u * r * weight.float()).to(out_dtype)
+
+
+if _HAS_TRITON:
+
+    @triton.jit
+    def _dual_rmsnorm_cat_3way_fwd_kernel(
+        h0_ptr, h1_ptr, h2_ptr,
+        m0_ptr, m1_ptr, m2_ptr,
+        out_ptr, rh_ptr, rm_ptr,
+        sh0, sh1, sh2,
+        sm0, sm1, sm2,
+        so_b, so_r,
+        H,
+        eps0, eps1, eps2,
+        BLOCK_H: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        br = tl.program_id(1)
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        if br == 0:
+            h = tl.load(h0_ptr + row * sh0 + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(m0_ptr + row * sm0 + offs, mask=mask, other=0.0).to(tl.float32)
+            eps = eps0
+        elif br == 1:
+            h = tl.load(h1_ptr + row * sh1 + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(m1_ptr + row * sm1 + offs, mask=mask, other=0.0).to(tl.float32)
+            eps = eps1
+        else:
+            h = tl.load(h2_ptr + row * sh2 + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(m2_ptr + row * sm2 + offs, mask=mask, other=0.0).to(tl.float32)
+            eps = eps2
+        rh = tl.rsqrt(tl.sum(h * h, axis=0) / H + eps)
+        rm = tl.rsqrt(tl.sum(m * m, axis=0) / H + eps)
+        r_idx = br * tl.num_programs(0) + row
+        tl.store(rh_ptr + r_idx, rh)
+        tl.store(rm_ptr + r_idx, rm)
+        out_base = br * so_b + row * so_r
+        tl.store(out_ptr + out_base + offs, (h * rh).to(out_ptr.dtype.element_ty), mask=mask)
+        tl.store(out_ptr + out_base + H + offs, (m * rm).to(out_ptr.dtype.element_ty), mask=mask)
+
+    @triton.jit
+    def _dual_rmsnorm_cat_3way_bwd_kernel(
+        dout_ptr,
+        h0_ptr, h1_ptr, h2_ptr,
+        m0_ptr, m1_ptr, m2_ptr,
+        rh_ptr, rm_ptr,
+        dh0_ptr, dh1_ptr, dh2_ptr,
+        dm0_ptr, dm1_ptr, dm2_ptr,
+        sdo_b, sdo_r,
+        sh0, sh1, sh2,
+        sm0, sm1, sm2,
+        sdh0, sdh1, sdh2,
+        sdm0, sdm1, sdm2,
+        H,
+        BLOCK_H: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        br = tl.program_id(1)
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        do_base = br * sdo_b + row * sdo_r
+        doh = tl.load(dout_ptr + do_base + offs, mask=mask, other=0.0).to(tl.float32)
+        dom = tl.load(dout_ptr + do_base + H + offs, mask=mask, other=0.0).to(tl.float32)
+        r_idx = br * tl.num_programs(0) + row
+        rh = tl.load(rh_ptr + r_idx).to(tl.float32)
+        rm = tl.load(rm_ptr + r_idx).to(tl.float32)
+        if br == 0:
+            h = tl.load(h0_ptr + row * sh0 + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(m0_ptr + row * sm0 + offs, mask=mask, other=0.0).to(tl.float32)
+        elif br == 1:
+            h = tl.load(h1_ptr + row * sh1 + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(m1_ptr + row * sm1 + offs, mask=mask, other=0.0).to(tl.float32)
+        else:
+            h = tl.load(h2_ptr + row * sh2 + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(m2_ptr + row * sm2 + offs, mask=mask, other=0.0).to(tl.float32)
+        dot_h = tl.sum(doh * h, axis=0) / H
+        dot_m = tl.sum(dom * m, axis=0) / H
+        dh = rh * (doh - h * (rh * rh * dot_h))
+        dm = rm * (dom - m * (rm * rm * dot_m))
+        if br == 0:
+            tl.store(dh0_ptr + row * sdh0 + offs, dh.to(dh0_ptr.dtype.element_ty), mask=mask)
+            tl.store(dm0_ptr + row * sdm0 + offs, dm.to(dm0_ptr.dtype.element_ty), mask=mask)
+        elif br == 1:
+            tl.store(dh1_ptr + row * sdh1 + offs, dh.to(dh1_ptr.dtype.element_ty), mask=mask)
+            tl.store(dm1_ptr + row * sdm1 + offs, dm.to(dm1_ptr.dtype.element_ty), mask=mask)
+        else:
+            tl.store(dh2_ptr + row * sdh2 + offs, dh.to(dh2_ptr.dtype.element_ty), mask=mask)
+            tl.store(dm2_ptr + row * sdm2 + offs, dm.to(dm2_ptr.dtype.element_ty), mask=mask)
+
+    @triton.jit
+    def _tanh_blend_rmsnorm_packed_3way_fwd_kernel(
+        h0_ptr, h1_ptr, h2_ptr,
+        m0_ptr, m1_ptr, m2_ptr,
+        fm_ptr,
+        w0_ptr, w1_ptr, w2_ptr,
+        o0_ptr, o1_ptr, o2_ptr,
+        r_ptr,
+        sh0, sh1, sh2,
+        sm0, sm1, sm2,
+        sfm_b, sfm_r,
+        so0, so1, so2,
+        H,
+        eps0, eps1, eps2,
+        BLOCK_H: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        br = tl.program_id(1)
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        fm_base = br * sfm_b + row * sfm_r
+        f = tl.load(fm_ptr + fm_base + offs, mask=mask, other=0.0).to(tl.float32)
+        g = tl.load(fm_ptr + fm_base + H + offs, mask=mask, other=0.0).to(tl.float32)
+        if br == 0:
+            h = tl.load(h0_ptr + row * sh0 + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(m0_ptr + row * sm0 + offs, mask=mask, other=0.0).to(tl.float32)
+            w = tl.load(w0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+            eps = eps0
+        elif br == 1:
+            h = tl.load(h1_ptr + row * sh1 + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(m1_ptr + row * sm1 + offs, mask=mask, other=0.0).to(tl.float32)
+            w = tl.load(w1_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+            eps = eps1
+        else:
+            h = tl.load(h2_ptr + row * sh2 + offs, mask=mask, other=0.0).to(tl.float32)
+            m = tl.load(m2_ptr + row * sm2 + offs, mask=mask, other=0.0).to(tl.float32)
+            w = tl.load(w2_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+            eps = eps2
+        ef = tl.exp(-2.0 * tl.abs(f))
+        tf = tl.where(f >= 0.0, (1.0 - ef) / (1.0 + ef), (ef - 1.0) / (1.0 + ef))
+        eg = tl.exp(-2.0 * tl.abs(g))
+        tg = tl.where(g >= 0.0, (1.0 - eg) / (1.0 + eg), (eg - 1.0) / (1.0 + eg))
+        u = (1.0 - tf) * h + tg * m
+        r = tl.rsqrt(tl.sum(u * u, axis=0) / H + eps)
+        tl.store(r_ptr + br * tl.num_programs(0) + row, r)
+        y = u * r * w
+        if br == 0:
+            tl.store(o0_ptr + row * so0 + offs, y.to(o0_ptr.dtype.element_ty), mask=mask)
+        elif br == 1:
+            tl.store(o1_ptr + row * so1 + offs, y.to(o1_ptr.dtype.element_ty), mask=mask)
+        else:
+            tl.store(o2_ptr + row * so2 + offs, y.to(o2_ptr.dtype.element_ty), mask=mask)
+
+    @triton.jit
+    def _tanh_blend_rmsnorm_packed_3way_bwd_kernel(
+        dy0_ptr, dy1_ptr, dy2_ptr,
+        h0_ptr, h1_ptr, h2_ptr,
+        m0_ptr, m1_ptr, m2_ptr,
+        fm_ptr,
+        w0_ptr, w1_ptr, w2_ptr,
+        r_ptr,
+        dh0_ptr, dh1_ptr, dh2_ptr,
+        dm0_ptr, dm1_ptr, dm2_ptr,
+        dfm_ptr,
+        dw0_part_ptr, dw1_part_ptr, dw2_part_ptr,
+        sdy0, sdy1, sdy2,
+        sh0, sh1, sh2,
+        sm0, sm1, sm2,
+        sfm_b, sfm_r,
+        sdh0, sdh1, sdh2,
+        sdm0, sdm1, sdm2,
+        sdfm_b, sdfm_r,
+        N,
+        H,
+        COMPUTE_DW: tl.constexpr,
+        BLOCK_H: tl.constexpr,
+    ):
+        pid = tl.program_id(0)
+        br = tl.program_id(1)
+        num_progs = tl.num_programs(0)
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        if br == 0:
+            w = tl.load(w0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        elif br == 1:
+            w = tl.load(w1_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        else:
+            w = tl.load(w2_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+        if COMPUTE_DW:
+            dw_acc = tl.zeros((BLOCK_H,), dtype=tl.float32)
+        for row in range(pid, N, num_progs):
+            fm_base = br * sfm_b + row * sfm_r
+            f = tl.load(fm_ptr + fm_base + offs, mask=mask, other=0.0).to(tl.float32)
+            g = tl.load(fm_ptr + fm_base + H + offs, mask=mask, other=0.0).to(tl.float32)
+            r = tl.load(r_ptr + br * N + row).to(tl.float32)
+            if br == 0:
+                dy = tl.load(dy0_ptr + row * sdy0 + offs, mask=mask, other=0.0).to(tl.float32)
+                h = tl.load(h0_ptr + row * sh0 + offs, mask=mask, other=0.0).to(tl.float32)
+                m = tl.load(m0_ptr + row * sm0 + offs, mask=mask, other=0.0).to(tl.float32)
+            elif br == 1:
+                dy = tl.load(dy1_ptr + row * sdy1 + offs, mask=mask, other=0.0).to(tl.float32)
+                h = tl.load(h1_ptr + row * sh1 + offs, mask=mask, other=0.0).to(tl.float32)
+                m = tl.load(m1_ptr + row * sm1 + offs, mask=mask, other=0.0).to(tl.float32)
+            else:
+                dy = tl.load(dy2_ptr + row * sdy2 + offs, mask=mask, other=0.0).to(tl.float32)
+                h = tl.load(h2_ptr + row * sh2 + offs, mask=mask, other=0.0).to(tl.float32)
+                m = tl.load(m2_ptr + row * sm2 + offs, mask=mask, other=0.0).to(tl.float32)
+            ef = tl.exp(-2.0 * tl.abs(f))
+            tf = tl.where(f >= 0.0, (1.0 - ef) / (1.0 + ef), (ef - 1.0) / (1.0 + ef))
+            eg = tl.exp(-2.0 * tl.abs(g))
+            tg = tl.where(g >= 0.0, (1.0 - eg) / (1.0 + eg), (eg - 1.0) / (1.0 + eg))
+            u = (1.0 - tf) * h + tg * m
+            if COMPUTE_DW:
+                dw_acc += dy * (u * r)
+            mw = dy * w
+            dot = tl.sum(mw * u, axis=0) / H
+            du = r * (mw - u * (r * r * dot))
+            dh = du * (1.0 - tf)
+            dm = du * tg
+            df = -du * h * (1.0 - tf * tf)
+            dg = du * m * (1.0 - tg * tg)
+            dfm_base = br * sdfm_b + row * sdfm_r
+            tl.store(dfm_ptr + dfm_base + offs, df.to(dfm_ptr.dtype.element_ty), mask=mask)
+            tl.store(dfm_ptr + dfm_base + H + offs, dg.to(dfm_ptr.dtype.element_ty), mask=mask)
+            if br == 0:
+                tl.store(dh0_ptr + row * sdh0 + offs, dh.to(dh0_ptr.dtype.element_ty), mask=mask)
+                tl.store(dm0_ptr + row * sdm0 + offs, dm.to(dm0_ptr.dtype.element_ty), mask=mask)
+            elif br == 1:
+                tl.store(dh1_ptr + row * sdh1 + offs, dh.to(dh1_ptr.dtype.element_ty), mask=mask)
+                tl.store(dm1_ptr + row * sdm1 + offs, dm.to(dm1_ptr.dtype.element_ty), mask=mask)
+            else:
+                tl.store(dh2_ptr + row * sdh2 + offs, dh.to(dh2_ptr.dtype.element_ty), mask=mask)
+                tl.store(dm2_ptr + row * sdm2 + offs, dm.to(dm2_ptr.dtype.element_ty), mask=mask)
+        if COMPUTE_DW:
+            if br == 0:
+                tl.store(dw0_part_ptr + pid * H + offs, dw_acc, mask=mask)
+            elif br == 1:
+                tl.store(dw1_part_ptr + pid * H + offs, dw_acc, mask=mask)
+            else:
+                tl.store(dw2_part_ptr + pid * H + offs, dw_acc, mask=mask)
+
+
+class _DualUnweightedRMSNormCat3WayFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, h0, h1, h2, m0, m1, m2, eps0: float, eps1: float, eps2: float, out_dtype: torch.dtype):
+        orig_shape = h0.shape
+        H = orig_shape[-1]
+        h0_2d = h0.reshape(-1, H).contiguous()
+        h1_2d = h0_2d if h1.data_ptr() == h0.data_ptr() and h1.shape == h0.shape and h1.stride() == h0.stride() else h1.reshape(-1, H).contiguous()
+        h2_2d = h0_2d if h2.data_ptr() == h0.data_ptr() and h2.shape == h0.shape and h2.stride() == h0.stride() else h2.reshape(-1, H).contiguous()
+        m0_2d = m0.reshape(-1, H).contiguous()
+        m1_2d = m1.reshape(-1, H).contiguous()
+        m2_2d = m2.reshape(-1, H).contiguous()
+        N = h0_2d.shape[0]
+        block_h = triton.next_power_of_2(H)
+        num_warps = 8 if block_h >= 4096 else 4
+        out3 = torch.empty((3, N, 2 * H), device=h0_2d.device, dtype=out_dtype)
+        rh = torch.empty((3, N), device=h0_2d.device, dtype=torch.float32)
+        rm = torch.empty((3, N), device=h0_2d.device, dtype=torch.float32)
+        _dual_rmsnorm_cat_3way_fwd_kernel[(N, 3)](
+            h0_2d, h1_2d, h2_2d, m0_2d, m1_2d, m2_2d,
+            out3, rh, rm,
+            h0_2d.stride(0), h1_2d.stride(0), h2_2d.stride(0),
+            m0_2d.stride(0), m1_2d.stride(0), m2_2d.stride(0),
+            out3.stride(0), out3.stride(1),
+            H, eps0, eps1, eps2, BLOCK_H=block_h, num_warps=num_warps,
+        )
+        ctx.save_for_backward(h0_2d, h1_2d, h2_2d, m0_2d, m1_2d, m2_2d, rh, rm)
+        ctx.orig_shape = orig_shape
+        ctx.block_h = block_h
+        ctx.num_warps = num_warps
+        return out3
+
+    @staticmethod
+    def backward(ctx: Any, dout3: torch.Tensor):
+        h0_2d, h1_2d, h2_2d, m0_2d, m1_2d, m2_2d, rh, rm = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        H = orig_shape[-1]
+        N = h0_2d.shape[0]
+        dout3_c = dout3.contiguous()
+        dh0 = torch.empty_like(h0_2d)
+        dh1 = torch.empty_like(h1_2d)
+        dh2 = torch.empty_like(h2_2d)
+        dm0 = torch.empty_like(m0_2d)
+        dm1 = torch.empty_like(m1_2d)
+        dm2 = torch.empty_like(m2_2d)
+        _dual_rmsnorm_cat_3way_bwd_kernel[(N, 3)](
+            dout3_c, h0_2d, h1_2d, h2_2d, m0_2d, m1_2d, m2_2d, rh, rm,
+            dh0, dh1, dh2, dm0, dm1, dm2,
+            dout3_c.stride(0), dout3_c.stride(1),
+            h0_2d.stride(0), h1_2d.stride(0), h2_2d.stride(0),
+            m0_2d.stride(0), m1_2d.stride(0), m2_2d.stride(0),
+            dh0.stride(0), dh1.stride(0), dh2.stride(0),
+            dm0.stride(0), dm1.stride(0), dm2.stride(0),
+            H, BLOCK_H=ctx.block_h, num_warps=ctx.num_warps,
+        )
+        return (
+            dh0.view(orig_shape), dh1.view(orig_shape), dh2.view(orig_shape),
+            dm0.view(orig_shape), dm1.view(orig_shape), dm2.view(orig_shape),
+            None, None, None, None,
+        )
+
+
+class _TanhBlendRMSNormPacked3WayFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, h0, h1, h2, m0, m1, m2, fm3, w0, w1, w2, eps0: float, eps1: float, eps2: float, out_dtype: torch.dtype):
+        orig_shape = h0.shape
+        H = orig_shape[-1]
+        h0_2d = h0.reshape(-1, H).contiguous()
+        h1_2d = h0_2d if h1.data_ptr() == h0.data_ptr() and h1.shape == h0.shape and h1.stride() == h0.stride() else h1.reshape(-1, H).contiguous()
+        h2_2d = h0_2d if h2.data_ptr() == h0.data_ptr() and h2.shape == h0.shape and h2.stride() == h0.stride() else h2.reshape(-1, H).contiguous()
+        m0_2d = m0.reshape(-1, H).contiguous()
+        m1_2d = m1.reshape(-1, H).contiguous()
+        m2_2d = m2.reshape(-1, H).contiguous()
+        fm3_c = fm3.contiguous()
+        N = h0_2d.shape[0]
+        block_h = triton.next_power_of_2(H)
+        num_warps = 8 if block_h >= 4096 else 4
+        o0 = torch.empty((N, H), device=h0_2d.device, dtype=out_dtype)
+        o1 = torch.empty((N, H), device=h0_2d.device, dtype=out_dtype)
+        o2 = torch.empty((N, H), device=h0_2d.device, dtype=out_dtype)
+        r = torch.empty((3, N), device=h0_2d.device, dtype=torch.float32)
+        _tanh_blend_rmsnorm_packed_3way_fwd_kernel[(N, 3)](
+            h0_2d, h1_2d, h2_2d, m0_2d, m1_2d, m2_2d, fm3_c, w0, w1, w2,
+            o0, o1, o2, r,
+            h0_2d.stride(0), h1_2d.stride(0), h2_2d.stride(0),
+            m0_2d.stride(0), m1_2d.stride(0), m2_2d.stride(0),
+            fm3_c.stride(0), fm3_c.stride(1),
+            o0.stride(0), o1.stride(0), o2.stride(0),
+            H, eps0, eps1, eps2, BLOCK_H=block_h, num_warps=num_warps,
+        )
+        ctx.save_for_backward(h0_2d, h1_2d, h2_2d, m0_2d, m1_2d, m2_2d, fm3_c, w0, w1, w2, r)
+        ctx.orig_shape = orig_shape
+        ctx.block_h = block_h
+        ctx.num_warps = num_warps
+        return o0.view(orig_shape), o1.view(orig_shape), o2.view(orig_shape)
+
+    @staticmethod
+    def backward(ctx: Any, dy0: torch.Tensor, dy1: torch.Tensor, dy2: torch.Tensor):
+        h0_2d, h1_2d, h2_2d, m0_2d, m1_2d, m2_2d, fm3_c, w0, w1, w2, r = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        H = orig_shape[-1]
+        N = h0_2d.shape[0]
+        dy0_2d = dy0.reshape(-1, H).contiguous()
+        dy1_2d = dy1.reshape(-1, H).contiguous()
+        dy2_2d = dy2.reshape(-1, H).contiguous()
+        compute_dw = bool(ctx.needs_input_grad[7] or ctx.needs_input_grad[8] or ctx.needs_input_grad[9])
+        if not compute_dw:
+            num_progs = N
+        else:
+            sm_count = torch.cuda.get_device_properties(h0_2d.device).multi_processor_count
+            num_progs = min(N, max(sm_count * 2, 64))
+        dh0 = torch.empty_like(h0_2d)
+        dh1 = torch.empty_like(h1_2d)
+        dh2 = torch.empty_like(h2_2d)
+        dm0 = torch.empty_like(m0_2d)
+        dm1 = torch.empty_like(m1_2d)
+        dm2 = torch.empty_like(m2_2d)
+        dfm3 = torch.empty_like(fm3_c)
+        dw0_p = torch.empty((num_progs, H), device=h0_2d.device, dtype=torch.float32) if compute_dw else r
+        dw1_p = torch.empty((num_progs, H), device=h0_2d.device, dtype=torch.float32) if compute_dw else r
+        dw2_p = torch.empty((num_progs, H), device=h0_2d.device, dtype=torch.float32) if compute_dw else r
+        _tanh_blend_rmsnorm_packed_3way_bwd_kernel[(num_progs, 3)](
+            dy0_2d, dy1_2d, dy2_2d,
+            h0_2d, h1_2d, h2_2d, m0_2d, m1_2d, m2_2d, fm3_c, w0, w1, w2, r,
+            dh0, dh1, dh2, dm0, dm1, dm2, dfm3,
+            dw0_p, dw1_p, dw2_p,
+            dy0_2d.stride(0), dy1_2d.stride(0), dy2_2d.stride(0),
+            h0_2d.stride(0), h1_2d.stride(0), h2_2d.stride(0),
+            m0_2d.stride(0), m1_2d.stride(0), m2_2d.stride(0),
+            fm3_c.stride(0), fm3_c.stride(1),
+            dh0.stride(0), dh1.stride(0), dh2.stride(0),
+            dm0.stride(0), dm1.stride(0), dm2.stride(0),
+            dfm3.stride(0), dfm3.stride(1),
+            N, H, COMPUTE_DW=compute_dw, BLOCK_H=ctx.block_h, num_warps=ctx.num_warps,
+        )
+        dw0 = dw0_p.sum(dim=0).to(w0.dtype) if ctx.needs_input_grad[7] else None
+        dw1 = dw1_p.sum(dim=0).to(w1.dtype) if ctx.needs_input_grad[8] else None
+        dw2 = dw2_p.sum(dim=0).to(w2.dtype) if ctx.needs_input_grad[9] else None
+        return (
+            dh0.view(orig_shape), dh1.view(orig_shape), dh2.view(orig_shape),
+            dm0.view(orig_shape), dm1.view(orig_shape), dm2.view(orig_shape),
+            dfm3, dw0, dw1, dw2, None, None, None, None,
+        )
+
+
+def fused_dual_unweighted_rmsnorm_cat_3way(
+    h0: torch.Tensor, h1: torch.Tensor, h2: torch.Tensor,
+    m0: torch.Tensor, m1: torch.Tensor, m2: torch.Tensor,
+    eps0: float, eps1: float, eps2: float, out_dtype: torch.dtype,
+) -> torch.Tensor:
+    if _use_triton(h0) and h0.shape == h1.shape == h2.shape == m0.shape == m1.shape == m2.shape and h0.shape[-1] <= 16384 and h0.numel() > 0:
+        return _DualUnweightedRMSNormCat3WayFn.apply(h0, h1, h2, m0, m1, m2, float(eps0), float(eps1), float(eps2), out_dtype)
+    return torch.stack([
+        fused_dual_unweighted_rmsnorm_cat(h0, m0, eps0, out_dtype).reshape(-1, 2 * h0.shape[-1]),
+        fused_dual_unweighted_rmsnorm_cat(h1, m1, eps1, out_dtype).reshape(-1, 2 * h0.shape[-1]),
+        fused_dual_unweighted_rmsnorm_cat(h2, m2, eps2, out_dtype).reshape(-1, 2 * h0.shape[-1]),
+    ], dim=0)
+
+
+def fused_tanh_blend_rmsnorm_packed_3way(
+    h0: torch.Tensor, h1: torch.Tensor, h2: torch.Tensor,
+    m0: torch.Tensor, m1: torch.Tensor, m2: torch.Tensor,
+    fm3: torch.Tensor,
+    w0: torch.Tensor, w1: torch.Tensor, w2: torch.Tensor,
+    eps0: float, eps1: float, eps2: float, out_dtype: torch.dtype,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    if _use_triton(h0) and h0.shape == h1.shape == h2.shape == m0.shape == m1.shape == m2.shape and h0.shape[-1] <= 16384 and h0.numel() > 0:
+        return _TanhBlendRMSNormPacked3WayFn.apply(
+            h0, h1, h2, m0, m1, m2, fm3, w0, w1, w2, float(eps0), float(eps1), float(eps2), out_dtype
+        )
+    H = h0.shape[-1]
+    s = h0.shape
+    return (
+        fused_tanh_message_gate_blend_rmsnorm(h0, m0, fm3[0, :, :H].view(s), fm3[0, :, H:].view(s), w0, eps0, out_dtype),
+        fused_tanh_message_gate_blend_rmsnorm(h1, m1, fm3[1, :, :H].view(s), fm3[1, :, H:].view(s), w1, eps1, out_dtype),
+        fused_tanh_message_gate_blend_rmsnorm(h2, m2, fm3[2, :, :H].view(s), fm3[2, :, H:].view(s), w2, eps2, out_dtype),
+    )
