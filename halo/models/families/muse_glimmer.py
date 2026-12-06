@@ -470,7 +470,7 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
         h2 = h_valid.contiguous()
         t2 = targets_valid.contiguous()
         logits_buf = torch.empty((c_max, V), device=h2.device, dtype=h2.dtype)
-        loss_1d = torch.empty((c_max,), device=h2.device, dtype=torch.float32)
+        loss_1d = torch.zeros((c_max,), device=h2.device, dtype=torch.float32)
         dh = torch.empty_like(h2)
         dummy_acc = torch.empty((1,), device=h2.device, dtype=torch.float32)
         dummy_pred = torch.empty((1,), device=h2.device, dtype=torch.int64)
@@ -491,6 +491,7 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
             c_len = e - s
             lc = logits_buf[:c_len]
             tc = t2[s:e]
+            loss_1d[:c_len].zero_()
             torch.mm(h2[s:e], weight.T, out=lc)
             liger_cross_entropy_kernel[(c_len,)](
                 X_ptr=lc,
@@ -566,11 +567,22 @@ def _fast_muse_frozen_head_ce_sum(head, transform, flat_hidden, flat_targets, fr
             chunk = 2048
         else:
             chunk = 1024
-    fused_hidden = transform.scale_hidden(flat_hidden)
+    valid_mask = flat_targets != LABEL_IGNORE_INDEX
+    valid_idx = valid_mask.nonzero(as_tuple=True)[0]
+    m_valid = int(valid_idx.numel())
+    if m_valid == 0:
+        return flat_hidden.sum().float() * 0.0, None
+    if m_valid == M:
+        h_use = flat_hidden
+        t_use = flat_targets
+    else:
+        h_use = flat_hidden.index_select(0, valid_idx)
+        t_use = flat_targets.index_select(0, valid_idx)
+    fused_hidden = transform.scale_hidden(h_use)
     if transform.logit_scale is not None:
         fused_hidden = fused_hidden * transform.logit_scale
     loss_sum = _ChunkedFrozenHeadCESumFn.apply(
-        fused_hidden, head.weight.detach(), flat_targets, transform.softcap, LABEL_IGNORE_INDEX, min(M, chunk)
+        fused_hidden, head.weight.detach(), t_use, transform.softcap, LABEL_IGNORE_INDEX, min(m_valid, chunk)
     )
     return loss_sum, None
 
