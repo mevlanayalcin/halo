@@ -342,168 +342,6 @@ def _packed_gu_swiglu_ckpt_fn(x: torch.Tensor, packed_gu: torch.Tensor) -> torch
     return fused_packed_silu_mul(F.linear(x, packed_gu))
 
 
-
-
-class _FusedQKVGWithLoRAFn(torch.autograd.Function):
-    """Single-autograd BF16 Tensor-Core frozen QKVG + LoRA (q/k/v) with in-place addmm_ fusion.
-
-    Eliminates [N, H] & [N, Dq] fp32 activation casts, separate dq/dk/dv allocations, and 4 aten::add
-    kernels per layer (3 fwd + 1 bwd) while casting only rank-sized LoRA weights/grads.
-    """
-
-    @staticmethod
-    def forward(
-        ctx,
-        x,
-        w_qkvg,
-        splits,
-        wa_q,
-        wa_k,
-        wa_v,
-        wb_q,
-        wb_k,
-        wb_v,
-        s_q,
-        s_k,
-        s_v,
-        skip_gate_clone,
-    ):
-        dq, dk, dv, dg = splits
-        x2 = x.reshape(-1, x.shape[-1])
-        dt = x2.dtype
-        qkvg = torch.mm(x2, w_qkvg.T)
-        w_a = torch.cat((wa_q, wa_k, wa_v), dim=0)
-        w_a_dt = w_a if w_a.dtype == dt else w_a.to(dt)
-        rq, rk, rv = wa_q.shape[0], wa_k.shape[0], wa_v.shape[0]
-        ha = torch.mm(x2, w_a_dt.T)
-        ha_q, ha_k, ha_v = ha.split((rq, rk, rv), dim=-1)
-        wb_q_dt = wb_q if wb_q.dtype == dt else wb_q.to(dt)
-        wb_k_dt = wb_k if wb_k.dtype == dt else wb_k.to(dt)
-        wb_v_dt = wb_v if wb_v.dtype == dt else wb_v.to(dt)
-        q_b, k_b, v_b, gate_b = qkvg.split((dq, dk, dv, dg), dim=-1)
-        # In-place cuBLAS addmm_ on freshly allocated, unexposed column-slices (verified stride(1)==1 & 16B align)
-        if q_b.stride(1) == 1 and (q_b.data_ptr() % 16 == 0) and (k_b.data_ptr() % 16 == 0) and (v_b.data_ptr() % 16 == 0):
-            q_b.addmm_(ha_q, wb_q_dt.T, beta=1.0, alpha=s_q)
-            k_b.addmm_(ha_k, wb_k_dt.T, beta=1.0, alpha=s_k)
-            v_b.addmm_(ha_v, wb_v_dt.T, beta=1.0, alpha=s_v)
-        else:
-            q_b = q_b + torch.mm(ha_q, wb_q_dt.T) * s_q
-            k_b = k_b + torch.mm(ha_k, wb_k_dt.T) * s_k
-            v_b = v_b + torch.mm(ha_v, wb_v_dt.T) * s_v
-        gate = gate_b if skip_gate_clone else gate_b.clone(memory_format=torch.contiguous_format)
-        lead = x.shape[:-1]
-        ctx.splits = splits
-        ctx.scales = (s_q, s_k, s_v)
-        ctx.ranks = (rq, rk, rv)
-        ctx.w_dt = wa_q.dtype
-        ctx.x_shape = x.shape
-        ctx.save_for_backward(x2, w_qkvg, ha, w_a, wb_q, wb_k, wb_v)
-        return q_b.view(*lead, dq), k_b.view(*lead, dk), v_b.view(*lead, dv), gate.view(*lead, dg)
-
-    @staticmethod
-    def backward(ctx, gq, gk, gv, ggate):
-        x2, w_qkvg, ha, w_a, wb_q, wb_k, wb_v = ctx.saved_tensors
-        dq, dk, dv, dg = ctx.splits
-        s_q, s_k, s_v = ctx.scales
-        rq, rk, rv = ctx.ranks
-        w_dt = ctx.w_dt
-        dt = x2.dtype
-        N = x2.shape[0]
-        Dpack = dq + dk + dv + dg
-
-        g_qkvg = torch.empty((N, Dpack), device=x2.device, dtype=dt)
-        gq2 = gq.reshape(N, dq) if gq is not None else None
-        gk2 = gk.reshape(N, dk) if gk is not None else None
-        gv2 = gv.reshape(N, dv) if gv is not None else None
-        gg2 = ggate.reshape(N, dg) if ggate is not None else None
-        if gq2 is not None:
-            g_qkvg[:, :dq].copy_(gq2)
-        else:
-            g_qkvg[:, :dq].zero_()
-        if gk2 is not None:
-            g_qkvg[:, dq : dq + dk].copy_(gk2)
-        else:
-            g_qkvg[:, dq : dq + dk].zero_()
-        if gv2 is not None:
-            g_qkvg[:, dq + dk : dq + dk + dv].copy_(gv2)
-        else:
-            g_qkvg[:, dq + dk : dq + dk + dv].zero_()
-        if gg2 is not None:
-            g_qkvg[:, dq + dk + dv :].copy_(gg2)
-        else:
-            g_qkvg[:, dq + dk + dv :].zero_()
-
-        ha_q, ha_k, ha_v = ha.split((rq, rk, rv), dim=-1)
-        wb_q_dt = wb_q if wb_q.dtype == dt else wb_q.to(dt)
-        wb_k_dt = wb_k if wb_k.dtype == dt else wb_k.to(dt)
-        wb_v_dt = wb_v if wb_v.dtype == dt else wb_v.to(dt)
-
-        gq_c = g_qkvg[:, :dq]
-        gk_c = g_qkvg[:, dq : dq + dk]
-        gv_c = g_qkvg[:, dq + dk : dq + dk + dv]
-
-        dwb_q = (torch.mm(gq_c.T, ha_q).to(w_dt)) * s_q
-        dwb_k = (torch.mm(gk_c.T, ha_k).to(w_dt)) * s_k
-        dwb_v = (torch.mm(gv_c.T, ha_v).to(w_dt)) * s_v
-
-        dha = torch.empty((N, rq + rk + rv), device=x2.device, dtype=dt)
-        torch.mm(gq_c, wb_q_dt, out=dha[:, :rq])
-        if s_q != 1.0:
-            dha[:, :rq].mul_(s_q)
-        torch.mm(gk_c, wb_k_dt, out=dha[:, rq : rq + rk])
-        if s_k != 1.0:
-            dha[:, rq : rq + rk].mul_(s_k)
-        torch.mm(gv_c, wb_v_dt, out=dha[:, rq + rk :])
-        if s_v != 1.0:
-            dha[:, rq + rk :].mul_(s_v)
-
-        dwa = torch.mm(dha.T, x2).to(w_dt)
-        dwa_q, dwa_k, dwa_v = dwa.split((rq, rk, rv), dim=0)
-        w_a_dt = w_a if w_a.dtype == dt else w_a.to(dt)
-        dx = torch.mm(g_qkvg, w_qkvg)
-        dx.addmm_(dha, w_a_dt, beta=1.0, alpha=1.0)
-        return dx.view(ctx.x_shape), None, None, dwa_q, dwa_k, dwa_v, dwb_q, dwb_k, dwb_v, None, None, None, None
-
-
-class _FusedOWithLoRAFn(torch.autograd.Function):
-    """Single-autograd BF16 Tensor-Core frozen o_proj + LoRA with in-place addmm_ fusion."""
-
-    @staticmethod
-    def forward(ctx, x, w_o, wa, wb, s):
-        x2 = x.reshape(-1, x.shape[-1])
-        dt = x2.dtype
-        wa_dt = wa if wa.dtype == dt else wa.to(dt)
-        wb_dt = wb if wb.dtype == dt else wb.to(dt)
-        y = torch.mm(x2, w_o.T)
-        ha = torch.mm(x2, wa_dt.T)
-        y.addmm_(ha, wb_dt.T, beta=1.0, alpha=s)
-        ctx.scale = s
-        ctx.w_dt = wa.dtype
-        ctx.x_shape = x.shape
-        ctx.save_for_backward(x2, w_o, ha, wa, wb)
-        return y.view(*x.shape[:-1], w_o.shape[0])
-
-    @staticmethod
-    def backward(ctx, gy):
-        x2, w_o, ha, wa, wb = ctx.saved_tensors
-        s = ctx.scale
-        w_dt = ctx.w_dt
-        dt = x2.dtype
-        gy2 = gy.reshape(-1, gy.shape[-1])
-        if gy2.dtype != dt:
-            gy2 = gy2.to(dt)
-        wa_dt = wa if wa.dtype == dt else wa.to(dt)
-        wb_dt = wb if wb.dtype == dt else wb.to(dt)
-        dwb = (torch.mm(gy2.T, ha).to(w_dt)) * s
-        dha = torch.mm(gy2, wb_dt)
-        if s != 1.0:
-            dha.mul_(s)
-        dwa = torch.mm(dha.T, x2).to(w_dt)
-        dx = torch.mm(gy2, w_o)
-        dx.addmm_(dha, wa_dt, beta=1.0, alpha=1.0)
-        return dx.view(ctx.x_shape), None, dwa, dwb, None
-
-
 def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int, device: torch.device) -> None:
     """Three-band intra-layer selective gradient checkpointing on text decoder layers:
       - Band 0 ``[0, n_full_gc)``: full-layer checkpointing (minimum VRAM)
@@ -774,56 +612,34 @@ def _muse_text_attention_forward(
     packed = _get_or_pack_qkvg_weight(self) if hidden_states.is_cuda else None
     if packed is not None:
         w_qkvg, (dq, dk, dv, dg), lora_info = packed
-        if lora_info is not None and _env_flag("HALO_MUSE_FUSED_LORA_ADDMM", False):
+        qkvg = F.linear(hidden_states, w_qkvg)
+        q_b, k_b, v_b, gate = qkvg.split((dq, dk, dv, dg), dim=-1)
+        if lora_info is not None:
+            if not getattr(self, "_halo_skip_gate_clone", False):
+                gate = gate.clone(memory_format=torch.contiguous_format)
             a_q, b_q, s_q, a_k, b_k, s_k, a_v, b_v, s_v = lora_info
-            skip_gc = bool(getattr(self, "_halo_skip_gate_clone", False))
-            q_tot, k_tot, v_tot, gate = _FusedQKVGWithLoRAFn.apply(
-                hidden_states,
-                w_qkvg,
-                (dq, dk, dv, dg),
-                a_q.weight,
-                a_k.weight,
-                a_v.weight,
-                b_q.weight,
-                b_k.weight,
-                b_v.weight,
-                s_q,
-                s_k,
-                s_v,
-                skip_gc,
-            )
-            q_in = q_tot.view(hidden_shape)
-            k_in = k_tot.view(hidden_shape)
-            value_states = v_tot.view(hidden_shape).transpose(1, 2)
-        else:
-            qkvg = F.linear(hidden_states, w_qkvg)
-            q_b, k_b, v_b, gate = qkvg.split((dq, dk, dv, dg), dim=-1)
-            if lora_info is not None:
-                if not getattr(self, "_halo_skip_gate_clone", False):
-                    gate = gate.clone(memory_format=torch.contiguous_format)
-                a_q, b_q, s_q, a_k, b_k, s_k, a_v, b_v, s_v = lora_info
-                if hidden_states.dtype == a_q.weight.dtype or _autocast_matches(hidden_states):
-                    w_a = torch.cat((a_q.weight, a_k.weight, a_v.weight), dim=0)
-                    rq, rk, rv = a_q.weight.shape[0], a_k.weight.shape[0], a_v.weight.shape[0]
-                    ha_q, ha_k, ha_v = F.linear(hidden_states, w_a).split((rq, rk, rv), dim=-1)
-                    dq_l = F.linear(ha_q * s_q, b_q.weight)
-                    dk_l = F.linear(ha_k * s_k, b_k.weight)
-                    dv_l = F.linear(ha_v * s_v, b_v.weight)
-                    if dq_l.dtype != q_b.dtype:
-                        dq_l = dq_l.to(q_b.dtype)
-                        dk_l = dk_l.to(k_b.dtype)
-                        dv_l = dv_l.to(v_b.dtype)
-                else:
-                    dq_l, dk_l, dv_l = _BF16SavedQKVLoRAFn.apply(
-                        hidden_states, a_q.weight, a_k.weight, a_v.weight, b_q.weight, b_k.weight, b_v.weight, s_q, s_k, s_v
-                    )
-                q_in = (q_b + dq_l).view(hidden_shape)
-                k_in = (k_b + dk_l).view(hidden_shape)
-                value_states = (v_b + dv_l).view(hidden_shape).transpose(1, 2)
+            if hidden_states.dtype == a_q.weight.dtype or _autocast_matches(hidden_states):
+                w_a = torch.cat((a_q.weight, a_k.weight, a_v.weight), dim=0)
+                rq, rk, rv = a_q.weight.shape[0], a_k.weight.shape[0], a_v.weight.shape[0]
+                ha_q, ha_k, ha_v = F.linear(hidden_states, w_a).split((rq, rk, rv), dim=-1)
+                dq_l = F.linear(ha_q * s_q, b_q.weight)
+                dk_l = F.linear(ha_k * s_k, b_k.weight)
+                dv_l = F.linear(ha_v * s_v, b_v.weight)
+                if dq_l.dtype != q_b.dtype:
+                    dq_l = dq_l.to(q_b.dtype)
+                    dk_l = dk_l.to(k_b.dtype)
+                    dv_l = dv_l.to(v_b.dtype)
             else:
-                q_in = q_b.view(hidden_shape)
-                k_in = k_b.view(hidden_shape)
-                value_states = v_b.view(hidden_shape).transpose(1, 2)
+                dq_l, dk_l, dv_l = _BF16SavedQKVLoRAFn.apply(
+                    hidden_states, a_q.weight, a_k.weight, a_v.weight, b_q.weight, b_k.weight, b_v.weight, s_q, s_k, s_v
+                )
+            q_in = (q_b + dq_l).view(hidden_shape)
+            k_in = (k_b + dk_l).view(hidden_shape)
+            value_states = (v_b + dv_l).view(hidden_shape).transpose(1, 2)
+        else:
+            q_in = q_b.view(hidden_shape)
+            k_in = k_b.view(hidden_shape)
+            value_states = v_b.view(hidden_shape).transpose(1, 2)
     else:
         q_in = self.q_proj(hidden_states).view(hidden_shape)
         k_in = self.k_proj(hidden_states).view(hidden_shape)
@@ -858,17 +674,14 @@ def _muse_text_attention_forward(
     o_lora = _extract_vanilla_lora(self.o_proj) if attn_output.is_cuda else None
     if o_lora is not None:
         o_base, o_a, o_b, o_s = o_lora
-        if _env_flag("HALO_MUSE_FUSED_LORA_ADDMM", False):
-            attn_output = _FusedOWithLoRAFn.apply(attn_output, o_base.weight, o_a.weight, o_b.weight, o_s)
+        if attn_output.dtype == o_a.weight.dtype or _autocast_matches(attn_output):
+            do_l = F.linear(F.linear(attn_output, o_a.weight) * o_s, o_b.weight)
         else:
-            if attn_output.dtype == o_a.weight.dtype or _autocast_matches(attn_output):
-                do_l = F.linear(F.linear(attn_output, o_a.weight) * o_s, o_b.weight)
-            else:
-                do_l = _BF16SavedOLoRAFn.apply(attn_output, o_a.weight, o_b.weight, o_s)
-            o_out = F.linear(attn_output, o_base.weight)
-            if do_l.dtype != o_out.dtype:
-                do_l = do_l.to(o_out.dtype)
-            attn_output = o_out + do_l
+            do_l = _BF16SavedOLoRAFn.apply(attn_output, o_a.weight, o_b.weight, o_s)
+        o_out = F.linear(attn_output, o_base.weight)
+        if do_l.dtype != o_out.dtype:
+            do_l = do_l.to(o_out.dtype)
+        attn_output = o_out + do_l
     else:
         attn_output = self.o_proj(attn_output)
     return attn_output, attn_weights
