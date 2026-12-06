@@ -243,6 +243,206 @@ if _HAS_TRITON:
             tl.store(dk_in_ptr + obase + offs * sdki_d, dx1, mask=mask)
             tl.store(dk_in_ptr + obase + (offs + HALF_D) * sdki_d, dx2, mask=mask)
 
+
+    @triton.jit
+    def _qk_norm_rope_fwd_vec_kernel(
+        q_ptr,
+        k_ptr,
+        cos_ptr,
+        sin_ptr,
+        q_out_ptr,
+        k_out_ptr,
+        rstd_ptr,
+        sq_b,
+        sq_s,
+        sq_h,
+        sk_b,
+        sk_s,
+        sk_h,
+        scos_b,
+        scos_s,
+        ssin_b,
+        ssin_s,
+        sqo_b,
+        sqo_h,
+        sqo_s,
+        sko_b,
+        sko_h,
+        sko_s,
+        S,
+        Hq: tl.constexpr,
+        Hkv: tl.constexpr,
+        D: tl.constexpr,
+        HALF_D: tl.constexpr,
+        BLOCK_HALF: tl.constexpr,
+        HAS_ROPE: tl.constexpr,
+        qk_scale,
+        eps,
+    ):
+        pid_bs = tl.program_id(0)
+        b = pid_bs // S
+        s = pid_bs - b * S
+        offs = tl.arange(0, BLOCK_HALF)
+        mask = offs < HALF_D
+
+        if HAS_ROPE:
+            c_base = b * scos_b + s * scos_s
+            s_base = b * ssin_b + s * ssin_s
+            c1 = tl.load(cos_ptr + c_base + offs, mask=mask, other=1.0).to(tl.float32)
+            c2 = tl.load(cos_ptr + c_base + HALF_D + offs, mask=mask, other=1.0).to(tl.float32)
+            s1 = tl.load(sin_ptr + s_base + offs, mask=mask, other=0.0).to(tl.float32)
+            s2 = tl.load(sin_ptr + s_base + HALF_D + offs, mask=mask, other=0.0).to(tl.float32)
+
+        q_tok = b * sq_b + s * sq_s
+        qo_tok = b * sqo_b + s * sqo_s
+        rstd_tok = pid_bs * (Hq + Hkv)
+        for h in tl.static_range(0, Hq):
+            base = q_tok + h * sq_h
+            x1 = tl.load(q_ptr + base + offs, mask=mask, other=0.0).to(tl.float32)
+            x2 = tl.load(q_ptr + base + HALF_D + offs, mask=mask, other=0.0).to(tl.float32)
+            rstd = tl.math.rsqrt(tl.sum(x1 * x1 + x2 * x2, axis=0) / D + eps)
+            tl.store(rstd_ptr + rstd_tok + h, rstd)
+            u1 = x1 * rstd * qk_scale
+            u2 = x2 * rstd * qk_scale
+            if HAS_ROPE:
+                y1 = u1 * c1 - u2 * s1
+                y2 = u2 * c2 + u1 * s2
+            else:
+                y1 = u1
+                y2 = u2
+            obase = qo_tok + h * sqo_h
+            tl.store(q_out_ptr + obase + offs, y1, mask=mask)
+            tl.store(q_out_ptr + obase + HALF_D + offs, y2, mask=mask)
+
+        k_tok = b * sk_b + s * sk_s
+        ko_tok = b * sko_b + s * sko_s
+        for h in tl.static_range(0, Hkv):
+            base = k_tok + h * sk_h
+            x1 = tl.load(k_ptr + base + offs, mask=mask, other=0.0).to(tl.float32)
+            x2 = tl.load(k_ptr + base + HALF_D + offs, mask=mask, other=0.0).to(tl.float32)
+            rstd = tl.math.rsqrt(tl.sum(x1 * x1 + x2 * x2, axis=0) / D + eps)
+            tl.store(rstd_ptr + rstd_tok + Hq + h, rstd)
+            u1 = x1 * rstd
+            u2 = x2 * rstd
+            if HAS_ROPE:
+                y1 = u1 * c1 - u2 * s1
+                y2 = u2 * c2 + u1 * s2
+            else:
+                y1 = u1
+                y2 = u2
+            obase = ko_tok + h * sko_h
+            tl.store(k_out_ptr + obase + offs, y1, mask=mask)
+            tl.store(k_out_ptr + obase + HALF_D + offs, y2, mask=mask)
+
+    @triton.jit
+    def _qk_norm_rope_bwd_vec_kernel(
+        dq_out_ptr,
+        dk_out_ptr,
+        q_ptr,
+        k_ptr,
+        cos_ptr,
+        sin_ptr,
+        rstd_ptr,
+        dq_in_ptr,
+        dk_in_ptr,
+        sdqo_b,
+        sdqo_h,
+        sdqo_s,
+        sdko_b,
+        sdko_h,
+        sdko_s,
+        sq_b,
+        sq_s,
+        sq_h,
+        sk_b,
+        sk_s,
+        sk_h,
+        scos_b,
+        scos_s,
+        ssin_b,
+        ssin_s,
+        sdqi_b,
+        sdqi_s,
+        sdqi_h,
+        sdki_b,
+        sdki_s,
+        sdki_h,
+        S,
+        Hq: tl.constexpr,
+        Hkv: tl.constexpr,
+        D: tl.constexpr,
+        HALF_D: tl.constexpr,
+        BLOCK_HALF: tl.constexpr,
+        HAS_ROPE: tl.constexpr,
+        qk_scale,
+    ):
+        pid_bs = tl.program_id(0)
+        b = pid_bs // S
+        s = pid_bs - b * S
+        offs = tl.arange(0, BLOCK_HALF)
+        mask = offs < HALF_D
+
+        if HAS_ROPE:
+            c_base = b * scos_b + s * scos_s
+            s_base = b * ssin_b + s * ssin_s
+            c1 = tl.load(cos_ptr + c_base + offs, mask=mask, other=1.0).to(tl.float32)
+            c2 = tl.load(cos_ptr + c_base + HALF_D + offs, mask=mask, other=1.0).to(tl.float32)
+            s1 = tl.load(sin_ptr + s_base + offs, mask=mask, other=0.0).to(tl.float32)
+            s2 = tl.load(sin_ptr + s_base + HALF_D + offs, mask=mask, other=0.0).to(tl.float32)
+
+        dqo_tok = b * sdqo_b + s * sdqo_s
+        q_tok = b * sq_b + s * sq_s
+        dqi_tok = b * sdqi_b + s * sdqi_s
+        rstd_tok = pid_bs * (Hq + Hkv)
+        for h in tl.static_range(0, Hq):
+            dbase = dqo_tok + h * sdqo_h
+            dy1 = tl.load(dq_out_ptr + dbase + offs, mask=mask, other=0.0).to(tl.float32)
+            dy2 = tl.load(dq_out_ptr + dbase + HALF_D + offs, mask=mask, other=0.0).to(tl.float32)
+            xbase = q_tok + h * sq_h
+            x1 = tl.load(q_ptr + xbase + offs, mask=mask, other=0.0).to(tl.float32)
+            x2 = tl.load(q_ptr + xbase + HALF_D + offs, mask=mask, other=0.0).to(tl.float32)
+            if HAS_ROPE:
+                du1 = dy1 * c1 + dy2 * s2
+                du2 = dy2 * c2 - dy1 * s1
+            else:
+                du1 = dy1
+                du2 = dy2
+            dn1 = du1 * qk_scale
+            dn2 = du2 * qk_scale
+            rstd = tl.load(rstd_ptr + rstd_tok + h).to(tl.float32)
+            dot = tl.sum(dn1 * x1 + dn2 * x2, axis=0) / D
+            coeff = rstd * rstd * dot
+            dx1 = rstd * (dn1 - x1 * coeff)
+            dx2 = rstd * (dn2 - x2 * coeff)
+            obase = dqi_tok + h * sdqi_h
+            tl.store(dq_in_ptr + obase + offs, dx1, mask=mask)
+            tl.store(dq_in_ptr + obase + HALF_D + offs, dx2, mask=mask)
+
+        dko_tok = b * sdko_b + s * sdko_s
+        k_tok = b * sk_b + s * sk_s
+        dki_tok = b * sdki_b + s * sdki_s
+        for h in tl.static_range(0, Hkv):
+            dbase = dko_tok + h * sdko_h
+            dy1 = tl.load(dk_out_ptr + dbase + offs, mask=mask, other=0.0).to(tl.float32)
+            dy2 = tl.load(dk_out_ptr + dbase + HALF_D + offs, mask=mask, other=0.0).to(tl.float32)
+            xbase = k_tok + h * sk_h
+            x1 = tl.load(k_ptr + xbase + offs, mask=mask, other=0.0).to(tl.float32)
+            x2 = tl.load(k_ptr + xbase + HALF_D + offs, mask=mask, other=0.0).to(tl.float32)
+            if HAS_ROPE:
+                du1 = dy1 * c1 + dy2 * s2
+                du2 = dy2 * c2 - dy1 * s1
+            else:
+                du1 = dy1
+                du2 = dy2
+            rstd = tl.load(rstd_ptr + rstd_tok + Hq + h).to(tl.float32)
+            dot = tl.sum(du1 * x1 + du2 * x2, axis=0) / D
+            coeff = rstd * rstd * dot
+            dx1 = rstd * (du1 - x1 * coeff)
+            dx2 = rstd * (du2 - x2 * coeff)
+            obase = dki_tok + h * sdki_h
+            tl.store(dk_in_ptr + obase + offs, dx1, mask=mask)
+            tl.store(dk_in_ptr + obase + HALF_D + offs, dx2, mask=mask)
+
     @triton.jit
     def _centered_rmsnorm_res_pre_fwd_kernel(
         x_ptr,
@@ -569,32 +769,77 @@ class _FusedMuseQKNormRopeFn(torch.autograd.Function):
             scos = (0, 0, 0)
             ssin = (0, 0, 0)
 
-        grid = (B * S, Hq + Hkv)
-        _qk_norm_rope_fwd_kernel[grid](
-            q_in,
-            k_in,
-            cos_t,
-            sin_t,
-            q_out,
-            k_out,
-            rstd,
-            *q_in.stride(),
-            *k_in.stride(),
-            *scos,
-            *ssin,
-            *q_out.stride(),
-            *k_out.stride(),
-            S,
-            Hq,
-            Hkv,
-            D=D,
-            HALF_D=half_d,
-            BLOCK_HALF=block_half,
-            HAS_ROPE=has_rope,
-            qk_scale=qk_scale,
-            eps=eps,
-            num_warps=4,
+        use_vec = (
+            B * S >= 256
+            and q_in.stride(3) == 1
+            and k_in.stride(3) == 1
+            and q_out.stride(3) == 1
+            and k_out.stride(3) == 1
+            and (not has_rope or (scos[2] == 1 and ssin[2] == 1))
         )
+        if use_vec:
+            _qk_norm_rope_fwd_vec_kernel[(B * S,)](
+                q_in,
+                k_in,
+                cos_t,
+                sin_t,
+                q_out,
+                k_out,
+                rstd,
+                q_in.stride(0),
+                q_in.stride(1),
+                q_in.stride(2),
+                k_in.stride(0),
+                k_in.stride(1),
+                k_in.stride(2),
+                scos[0],
+                scos[1],
+                ssin[0],
+                ssin[1],
+                q_out.stride(0),
+                q_out.stride(1),
+                q_out.stride(2),
+                k_out.stride(0),
+                k_out.stride(1),
+                k_out.stride(2),
+                S,
+                Hq=Hq,
+                Hkv=Hkv,
+                D=D,
+                HALF_D=half_d,
+                BLOCK_HALF=block_half,
+                HAS_ROPE=has_rope,
+                qk_scale=qk_scale,
+                eps=eps,
+                num_warps=4,
+            )
+        else:
+            grid = (B * S, Hq + Hkv)
+            _qk_norm_rope_fwd_kernel[grid](
+                q_in,
+                k_in,
+                cos_t,
+                sin_t,
+                q_out,
+                k_out,
+                rstd,
+                *q_in.stride(),
+                *k_in.stride(),
+                *scos,
+                *ssin,
+                *q_out.stride(),
+                *k_out.stride(),
+                S,
+                Hq,
+                Hkv,
+                D=D,
+                HALF_D=half_d,
+                BLOCK_HALF=block_half,
+                HAS_ROPE=has_rope,
+                qk_scale=qk_scale,
+                eps=eps,
+                num_warps=4,
+            )
         ctx.save_for_backward(q_in, k_in, rstd, *( (cos, sin) if has_rope else () ))
         ctx.has_rope = has_rope
         ctx.qk_scale = qk_scale
@@ -629,35 +874,89 @@ class _FusedMuseQKNormRopeFn(torch.autograd.Function):
             scos = (0, 0, 0)
             ssin = (0, 0, 0)
 
-        grid = (B * S, Hq + Hkv)
-        _qk_norm_rope_bwd_kernel[grid](
-            dq_out,
-            dk_out,
-            q_in,
-            k_in,
-            cos_t,
-            sin_t,
-            rstd,
-            dq_in,
-            dk_in,
-            *dq_out.stride(),
-            *dk_out.stride(),
-            *q_in.stride(),
-            *k_in.stride(),
-            *scos,
-            *ssin,
-            *dq_in.stride(),
-            *dk_in.stride(),
-            S,
-            Hq,
-            Hkv,
-            D=D,
-            HALF_D=half_d,
-            BLOCK_HALF=block_half,
-            HAS_ROPE=has_rope,
-            qk_scale=ctx.qk_scale,
-            num_warps=4,
+        use_vec = (
+            B * S >= 256
+            and dq_out.stride(3) == 1
+            and dk_out.stride(3) == 1
+            and q_in.stride(3) == 1
+            and k_in.stride(3) == 1
+            and dq_in.stride(3) == 1
+            and dk_in.stride(3) == 1
+            and (not has_rope or (scos[2] == 1 and ssin[2] == 1))
         )
+        if use_vec:
+            _qk_norm_rope_bwd_vec_kernel[(B * S,)](
+                dq_out,
+                dk_out,
+                q_in,
+                k_in,
+                cos_t,
+                sin_t,
+                rstd,
+                dq_in,
+                dk_in,
+                dq_out.stride(0),
+                dq_out.stride(1),
+                dq_out.stride(2),
+                dk_out.stride(0),
+                dk_out.stride(1),
+                dk_out.stride(2),
+                q_in.stride(0),
+                q_in.stride(1),
+                q_in.stride(2),
+                k_in.stride(0),
+                k_in.stride(1),
+                k_in.stride(2),
+                scos[0],
+                scos[1],
+                ssin[0],
+                ssin[1],
+                dq_in.stride(0),
+                dq_in.stride(1),
+                dq_in.stride(2),
+                dk_in.stride(0),
+                dk_in.stride(1),
+                dk_in.stride(2),
+                S,
+                Hq=Hq,
+                Hkv=Hkv,
+                D=D,
+                HALF_D=half_d,
+                BLOCK_HALF=block_half,
+                HAS_ROPE=has_rope,
+                qk_scale=ctx.qk_scale,
+                num_warps=4,
+            )
+        else:
+            grid = (B * S, Hq + Hkv)
+            _qk_norm_rope_bwd_kernel[grid](
+                dq_out,
+                dk_out,
+                q_in,
+                k_in,
+                cos_t,
+                sin_t,
+                rstd,
+                dq_in,
+                dk_in,
+                *dq_out.stride(),
+                *dk_out.stride(),
+                *q_in.stride(),
+                *k_in.stride(),
+                *scos,
+                *ssin,
+                *dq_in.stride(),
+                *dk_in.stride(),
+                S,
+                Hq,
+                Hkv,
+                D=D,
+                HALF_D=half_d,
+                BLOCK_HALF=block_half,
+                HAS_ROPE=has_rope,
+                qk_scale=ctx.qk_scale,
+                num_warps=4,
+            )
         return dq_in, dk_in, None, None, None, None
 
 
