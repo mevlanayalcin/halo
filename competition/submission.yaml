@@ -2,62 +2,67 @@ schema: 1
 track: opt-inkling
 partner_tracks:
 - modal
-title: 'Loop-aware Inkling-2 optimization v4: 2.238x (+123.8%) official compare.py geomean, peak 2.731x, -9.8 GiB VRAM at
-  2k b5, and 16k context unlock on 1x RTX 6000 PRO'
-description: 'Eliminates the dominant attention, message-gate, LM-head, recomputation, and memory bottlenecks in thinkingmachines/Inkling-2-Mini
-  with integrated optimizations (0 edits to scripts/benchmarks/reference/): (1) atomic-free Triton relative-position attention
-  kernel v2, (2) 3-way batched QKV message-gate + bmm + frozen-norm grid=(N,) + zero-sync conv pos, (3) fused softcapped ignored-row
-  compacted LM head CE with lazy argmax (return_predicted_tokens=False), (4) exact-physics distributed-synced dynamic selective
-  gradient checkpointing (4.0 GiB safety reserve, (B,S)-keyed), (5) frozen-bank recomputation cache + rank-space addmm LoRA
-  across the 3x looped layers 6-17, and (6) text-only vision-tower CPU offload. Verified with official scripts/benchmarks/reference/compare.py
-  --repeats 3 on 1x NVIDIA RTX 6000 PRO: 2.238x (+123.8%) geometric mean speedup across all 7 fitting points (peak 2.731x
-  at 1k b8: 1,588.9 -> 4,340.0 tok/s/GPU), 7/7 points outside noise, ALL 7/7 official checks PASS on every point (finite_loss,
-  batch_digests, order, data, step1_loss, loss_band, loss_mean), and 16k b1 unlocked at 3,745.2 tok/s/GPU (82.5 GiB).'
+title: 'Loop-aware Inkling-2 optimization v6: 2.981x (+198.1%) official compare.py geomean, peak 4,992.1 tok/s (3.556x at
+  1k b1), -5.9 GiB VRAM at 2k b5, and 16k context unlock on 1x RTX 6000 PRO'
+description: 'Eliminates the dominant MoE grouped-GEMM, LM-head, attention, message-gate, optimizer, recomputation, and memory
+  bottlenecks in thinkingmachines/Inkling-2-Mini with integrated optimizations (0 edits to scripts/benchmarks/reference/):
+  (1) zero-sync vectorized persistent Triton grouped GEMM with locked SM120 tiles routed across both active and frozen-bank
+  expert projections (HALO_TRITON_GROUPED_MM=auto), (2) zero-sync C=1024 ChunkedFrozenHeadCESumFn using SM120 cuBLAS + in-place
+  liger_cross_entropy_kernel with ignored-row compaction and exact tanh softcapping, (3) SM120 (12,0) multi-tensor AdamWBF16
+  step + single-GPU device-resident deferred clip scale, (4) atomic-free Triton relative-position attention kernel v2 + 3-way
+  batched QKV message-gate + bmm + frozen-norm grid=(N,) + zero-sync conv pos, (5) exact-physics distributed-synced dynamic
+  selective gradient checkpointing (2.0 GiB safety reserve, (B,S)-keyed), and (6) frozen-bank recompute cache + rank-space
+  addmm LoRA across the 3x looped layers 6-17 + text-only vision-tower CPU offload. Verified with official scripts/benchmarks/reference/compare.py
+  --repeats 3 on 1x NVIDIA RTX 6000 PRO: 2.981x (+198.1%) geometric mean speedup across all 7 paired points (1,484.9 -> 4,426.5
+  tok/s/GPU; 3.556x at 1k b1, peak 4,992.1 tok/s/GPU at 1k b8), 7/7 points outside noise, ALL 7/7 official checks PASS on
+  every point (finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean), and 16k b1 unlocked at 3,913.4
+  tok/s/GPU (86.6 GiB).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --root /tmp/halo-ref
   config: scripts/benchmarks/reference/configs/inkling2-mini-sft-lora-1gpu.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 120
+  minutes: 115
 result:
   metric: tokens per second per GPU, geometric mean over the reference row's points
   unit: tokens/s/GPU
   repeats: 3
   seed: 42
-  baseline: 1489.4
-  value: 3333.2
+  baseline: 1484.9
+  value: 4426.5
   conditions: 'Official scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff
-    --repeats 3 on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.8xlarge), head a3f60a519ee0. Geometric mean over all
-    7 of 9 paired points: 1489.4 -> 3333.2 tok/s/GPU (gain 2.238x, +123.8%, 7/7 points outside noise; peak 2.731x at seq 1k
-    b8: 4,340.0 tok/s/GPU). Peak VRAM reduced by -9.8 GiB at 2k b5 (92.9 -> 83.1 GiB) while unlocking seq 16k b1 (base OOM
-    -> 3,745.2 tok/s/GPU at 82.5 GiB). ALL 7/7 official checks PASS on every single point: finite_loss, batch_digests, order,
+    --repeats 3 on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.12xlarge), benchmarked at head fe44aecc0fbd (cleanup
+    commit strips unused opt-in MOE_GC branch only; identical default execution path). Geometric mean over all 7 of 9 paired
+    points: 1,484.9 -> 4,426.5 tok/s/GPU (gain 2.981x, +198.1%, 7/7 points outside noise; 3.556x at seq 1k b1, peak 4,992.1
+    tok/s/GPU at seq 1k b8). Peak VRAM reduced by -5.9 GiB at 2k b5 (92.9 -> 87.0 GiB) while unlocking seq 16k b1 (base OOM
+    -> 3,913.4 tok/s/GPU at 86.6 GiB). ALL 7/7 official checks PASS on every single point: finite_loss, batch_digests, order,
     data, step1_loss, loss_band, loss_mean.'
   points:
   - label: seq 1k, batch 1
-    baseline: 915.9
-    value: 1605.7
+    baseline: 906.5
+    value: 3223.6
   - label: seq 1k, batch 8
-    baseline: 1588.9
-    value: 4340.0
+    baseline: 1589.3
+    value: 4992.1
   - label: seq 2k, batch 1
-    baseline: 1501.8
-    value: 2849.6
+    baseline: 1489.9
+    value: 4808.6
   - label: seq 2k, batch 5
-    baseline: 1601.4
-    value: 4104.8
+    baseline: 1602.1
+    value: 4547.9
   - label: seq 4k, batch 1
-    baseline: 1675.9
-    value: 3651.6
+    baseline: 1671.0
+    value: 4792.1
   - label: seq 4k, batch 2
-    baseline: 1671.9
-    value: 3966.2
+    baseline: 1671.6
+    value: 4515.8
   - label: seq 8k, batch 1
-    baseline: 1657.7
-    value: 3872.1
+    baseline: 1656.9
+    value: 4372.3
   - label: seq 16k, batch 1
     baseline: null
-    value: 3745.2
+    value: 3913.4
 optimization:
   category: sft-step-time
   dataset: HuggingFaceFW/fineweb-edu
@@ -75,8 +80,7 @@ finetune:
   eval_data: ''
   post: ''
 partner:
-  used: 'Modal: B200 GPU profiling and kernel parity verification across Weapons #1-#9 before official 12-point RTX 6000 PRO
-    sweeps.'
+  used: 'Modal: B200 GPU profiling and kernel parity verification across Weapons #1-#9 before official RTX 6000 PRO sweeps.'
   url: ''
   video: ''
 final_review: false
@@ -88,9 +92,9 @@ agents:
 - name: Antigravity
   model: Gemini 4 Neon
 notes: All 7 official reference checks passed on every repeat (finite_loss, batch_digests, order, data, step1_loss, loss_band,
-  loss_mean).
-limitations: Frozen-bank recompute cache and frozen-weight dw skips activate only when base weights have requires_grad=False
-  (LoRA/adapter training); full-parameter SFT keeps exact weight gradients.
+  loss_mean). 184 CPU unit tests pass.
+limitations: Frozen-bank recompute cache, frozen-weight dw skips, and _ChunkedFrozenHeadCESumFn activate only when base weights
+  have requires_grad=False (LoRA/adapter training); full-parameter SFT keeps exact weight gradients.
 extra:
   model: thinkingmachines/Inkling-2-Mini
   reference_row: inkling2-mini-sft-lora-1gpu

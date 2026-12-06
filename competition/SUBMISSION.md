@@ -1,38 +1,47 @@
-# opt-inkling v4: Loop-Aware Inkling-2-Mini Optimization (`2.238x` Official `compare.py` Geomean, Peak `2.731x`, `-9.8 GiB` VRAM at `2k b5`, `16k` Unlock)
+# opt-inkling v6: Loop-Aware Inkling-2-Mini Optimization (`2.981x` Official `compare.py` Geomean, Peak `4,992.1 tok/s`, `3.556x` at `1k b1`, `16k` Unlock)
 
 - **Track:** `opt-inkling` (`sft-step-time`)
 - **Model:** `thinkingmachines/Inkling-2-Mini` (`24` layers, layers `6–17` looped `3x`)
 - **Reference row:** `inkling2-mini-sft-lora-1gpu`
-- **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.8xlarge`)
+- **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.12xlarge`)
 - **Best-use tracks:** `modal`
 - **Team lead:** `@mevlanayalcin`
 
-## Official 3-Repeat `compare.py` Results (`base 37fee13fca39` vs `head a3f60a519ee0`, 7/7 Checks PASS)
+## Official 3-Repeat `compare.py` Results (`base 37fee13fca39` vs `head fe44aecc0fbd`, 7/7 Checks PASS)
 
 | Point | Base (`tok/s/GPU`) | **Head (`tok/s/GPU`)** | **Speedup** | Base GiB | Head GiB | Official Checks |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
-| `seq 1k, batch 1` | 915.9 | **1,605.7** | **1.753x** | 53.6 | 63.9 | 7/7 PASS |
-| `seq 1k, batch 8` | 1,588.9 | **4,340.0** | **2.731x** | 84.2 | 86.2 | 7/7 PASS |
-| `seq 2k, batch 1` | 1,501.8 | **2,849.6** | **1.898x** | 58.0 | 78.7 | 7/7 PASS |
-| `seq 2k, batch 5` | 1,601.4 | **4,104.8** | **2.563x** | 92.9 | **83.1 (-9.8)** | 7/7 PASS |
-| `seq 4k, batch 1` | 1,675.9 | **3,651.6** | **2.179x** | 66.7 | 88.6 | 7/7 PASS |
-| `seq 4k, batch 2` | 1,671.9 | **3,966.2** | **2.372x** | 84.2 | 86.2 | 7/7 PASS |
-| `seq 8k, batch 1` | 1,657.7 | **3,872.1** | **2.336x** | 84.2 | 86.2 | 7/7 PASS |
-| `seq 16k, batch 1` | OOM | **3,745.2** | **Unlocked (2x ctx)** | OOM | **82.5** | Base OOM |
-| **Geometric Mean (`7/7` paired)** | **1,489.4** | **3,333.2** | **`2.238x (+123.8%)`** | — | — | **7/7 outside noise, 7/7 checks PASS** |
+| `seq 1k, batch 1` | 906.5 | **3,223.6** | **3.556x** | 53.6 | 64.0 | 7/7 PASS |
+| `seq 1k, batch 8` | 1,589.3 | **4,992.1** | **3.141x** | 84.2 | 88.6 | 7/7 PASS |
+| `seq 2k, batch 1` | 1,489.9 | **4,808.6** | **3.227x** | 58.0 | 79.1 | 7/7 PASS |
+| `seq 2k, batch 5` | 1,602.1 | **4,547.9** | **2.839x** | 92.9 | **87.0 (-5.9)** | 7/7 PASS |
+| `seq 4k, batch 1` | 1,671.0 | **4,792.1** | **2.868x** | 66.7 | 89.9 | 7/7 PASS |
+| `seq 4k, batch 2` | 1,671.6 | **4,515.8** | **2.702x** | 84.2 | 88.6 | 7/7 PASS |
+| `seq 8k, batch 1` | 1,656.9 | **4,372.3** | **2.639x** | 84.2 | 88.6 | 7/7 PASS |
+| `seq 16k, batch 1` | OOM | **3,913.4** | **Unlocked (2x ctx)** | OOM | **86.6** | Base OOM |
+| `seq 32k, batch 1` | OOM | OOM | — | OOM | OOM | Both OOM |
+| **Geometric Mean (`7/7` paired)** | **1,484.9** | **4,426.5** | **`2.981x (+198.1%)`** | — | — | **7/7 outside noise, 7/7 checks PASS** |
+
+### Iteration Progression (All Official 3-Repeat `compare.py` Sweeps on 1x RTX 6000 PRO)
+
+| Version | Geomean (`7/7` paired) | `1k b1` | `1k b8` (peak) | `16k b1` (unlocked) | Key Additions |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| `v3` | `2.231x` (`3,322 tok/s`) | `1.713x` | `2.725x` | `3,735 tok/s` | Relative-attn v2, fused LM head CE, selective GC (`4.0 GiB`), frozen-bank cache, vision offload |
+| `v4` | `2.238x` (`3,333 tok/s`) | `1.753x` | `2.731x` | `3,745 tok/s` | 3-way batched QKV message-gate + `bmm`, frozen-norm `grid=(N,)`, zero-sync conv pos |
+| **`v6` (locked)** | **`2.981x` (`4,426.5 tok/s`)** | **`3.556x`** | **`3.141x` (`4,992.1`)** | **`3,913.4 tok/s`** | **SM120 persistent Triton grouped GEMM (`grouped_mm.py`), `C=1024` `_ChunkedFrozenHeadCESumFn`, SM120 multi-tensor `AdamWBF16` + 1-GPU deferred clip, `2.0 GiB` selective GC** |
 
 ## What Changed and Why
 
-1. **Atomic-Free Relative-Position Attention Kernel v2:** Replaces slow fallback/atomic attention paths with a deterministic atomic-free Triton relative-position kernel.
-2. **3-Way Batched QKV Message-Gate + `bmm` + Frozen-Norm `grid=(N,)` + Zero-Sync Conv Pos (`v4`):** Fuses the 3-way QKV message-gate projections across looped layers, removes per-step host syncs on short-conv positions, and dispatches frozen-weight norm backward with `grid=(N,)` + `(B, S)`-keyed selective GC (`1k b1: 1.713x -> 1.753x`, `2k b1: 1.889x -> 1.898x`, `4k b1: 2.158x -> 2.179x`, geomean `2.231x -> 2.238x`).
-3. **Fused Softcapped Ignored-Row Compacted LM Head CE + Lazy Argmax (`return_predicted_tokens=False`):** Compacts supervised tokens before computing fused linear cross-entropy with exact tanh softcapping and skips unused predicted-token materialization during training, saving VRAM (`2k b5`: `92.9 -> 83.1 GiB`) and unlocking `seq 16k, batch 1` (`3,745.2 tok/s/GPU` at `82.5 GiB`) where base OOMs.
-4. **Exact-Physics Calibrated Dynamic Selective Gradient Checkpointing (`safety=4.0 GiB`):** Uncheckpoints maximal tail layers inside spare VRAM with `all_reduce(MIN)` safety across EP/DP ranks and zero per-step CUDA syncs.
-5. **Looped-Layer Frozen-Bank Recompute Cache, Rank-Space `addmm` LoRA & Text-Only Vision Offload:** Eliminates redundant frozen linear recomputations across the `3x` looped layers `6–17`, projects LoRA updates in rank space via fused `addmm`, and offloads unused frozen vision towers on text-only SFT steps.
+1. **Zero-Sync Vectorized Persistent Triton Grouped GEMM (`halo/kernels/grouped_mm.py` + `frozen_bank.py`):** Replaces the SM120 `torch._grouped_mm` fallback bottleneck with a constexpr stride-1 vectorized persistent Triton grouped GEMM using locked SM120 tile schedules (`HALO_TRITON_GROUPED_MM=auto`), wired across both active and frozen-bank MoE projections (`48` layer executions per step across `3x` looped layers `6–17`).
+2. **Zero-Sync `C=1024` `_ChunkedFrozenHeadCESumFn` (`FastCE`):** Replaces `LigerFusedLinearCrossEntropy`'s tiny `M=16/128` chunks (which re-read the `926 MB` frozen `lm_head` weight `57–67x` per step and fall back to `cutlass_80`) with a single reusable `[C, V]` buffer (`392 MiB`), SM120 cuBLAS `torch.mm`, ignored-row compaction, exact tanh softcapping, and in-place `liger_cross_entropy_kernel` (`-73 ms/step` at `1k b1`, jumping `1k b1` from `1.753x -> 3.556x`).
+3. **SM120 `(12, 0)` Multi-Tensor `AdamWBF16` + Single-GPU Deferred Clip Scale:** Enables multi-tensor fused optimizer launches on SM120 Blackwell and defers the global gradient-clip scalar directly into `_adam_bf16_sr_kernel`, eliminating the separate full-model `aten::_foreach_mul_` pass and host clip syncs bit-for-bit.
+4. **Atomic-Free Relative-Position Attention v2 + 3-Way Batched QKV Message-Gate + Zero-Sync Conv Pos:** Fuses the 3-way QKV message-gate projections across looped layers, eliminates atomic contention in relative-position attention, and dispatches frozen-weight norm backward with `grid=(N,)`.
+5. **Exact-Physics Distributed-Synced Selective GC (`2.0 GiB` reserve) + Frozen-Bank Recompute Cache + Vision Offload:** Uncheckpoints maximal backward-tail layers inside spare VRAM with `all_reduce(MIN)` safety across EP/DP ranks, caches frozen-bank linear recomputations across the `3x` looped layers, uses rank-space `addmm` LoRA, and offloads unused vision towers on text-only SFT.
 
 ## Platforms used
 
 - **Modal** (`modal`): B200 Triton numerical parity verification and relative-attention kernel profiling.
-- **AWS SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.8xlarge`)**: Full 9-point official 3-repeat interleaved `compare.py` sweep (`2.238x` geomean, `2.731x` peak, `7/7` checks PASS on every point, `16k` unlocked).
+- **AWS SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge`)**: Full 9-point official 3-repeat interleaved `compare.py` sweep (`2.981x` geomean, `4,992.1 tok/s` peak, `3.556x` at `1k b1`, `7/7` checks PASS on every point, `16k` unlocked at `3,913.4 tok/s`).
 
 ## Reproduction
 
