@@ -430,9 +430,10 @@ class OfflineGRPOTrainer(
         """Enable guarded varlen packing for single-device offline GRPO on measured FlashAttention dense models."""
         if self._pp_runner is not None:
             return False
-        if self.parallelism_config.is_cp_mode or self._pp_runner is not None:
+        if self._pp_runner is not None or self.accelerator.num_processes != 1:
             return False
-        if self.parallelism_config.dp_size != 1 or self.parallelism_config.tp_size != 1 or self.parallelism_config.ep_size != 1:
+        pc = getattr(self, "parallelism_config", None)
+        if pc is not None and (pc.is_cp_mode or pc.tp_size != 1 or pc.ep_size != 1 or pc.pp_size != 1 or pc.world_size > 1):
             return False
         unwrapped = self.accelerator.unwrap_model(self.model)
         cfg = getattr(unwrapped, "config", None)
