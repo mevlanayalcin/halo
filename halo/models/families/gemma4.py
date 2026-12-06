@@ -481,6 +481,7 @@ def _patch_gemma4_fused_head() -> None:
         num_items_in_batch = kwargs.pop("num_items_in_batch", None)
         return_token_accuracy = kwargs.pop("return_token_accuracy", False)
         kwargs.pop("shift_labels", None)
+        kwargs.pop("return_dict", None)
 
         if input_ids is not None:
             apply_distributed_selective_gc(self, int(input_ids.numel()), input_ids.device)
