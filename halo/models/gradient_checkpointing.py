@@ -300,6 +300,19 @@ def apply_distributed_selective_gc(
             l.gradient_checkpointing = flag
         return
 
+    if getattr(model, "_halo_dist_avail_bytes", None) is None:
+        total_bytes = torch.cuda.get_device_properties(device).total_memory
+        base_alloc = torch.cuda.memory_allocated(device)
+        p_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        opt_reserve = (p_train * 10) if (p_train > 200_000_000 and base_alloc < p_train * 8) else 0
+        s_gib = float(os.environ.get("HALO_SELECTIVE_GC_SAFETY_GIB", str(safety_gib)))
+        _av = max(0, int(total_bytes - base_alloc - opt_reserve - int(s_gib * (1024**3))))
+        if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
+            _t = torch.tensor([_av], device=device, dtype=torch.int64)
+            torch.distributed.all_reduce(_t, op=torch.distributed.ReduceOp.MIN)
+            _av = int(_t.item())
+        model._halo_dist_avail_bytes = _av
+
     cache: dict[int, int] = getattr(model, "_halo_sel_gc_cache", None)
     if cache is None:
         cache = {}
@@ -311,17 +324,19 @@ def apply_distributed_selective_gc(
         if override is not None and override.strip() != "":
             k_unckpt = max(0, min(len(layers), int(override.strip())))
         else:
-            total_bytes = torch.cuda.get_device_properties(device).total_memory
-            base_alloc = torch.cuda.memory_allocated(device)
-            p_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
-            # Reserve bf16 grad (2B) + fp32 AdamW m,v (8B) if step-1 optimizer states are not yet allocated.
-            opt_reserve = (p_train * 10) if (p_train > 200_000_000 and base_alloc < p_train * 8) else 0
-            s_gib = float(os.environ.get("HALO_SELECTIVE_GC_SAFETY_GIB", str(safety_gib)))
-            avail = max(0, int(total_bytes - base_alloc - opt_reserve - int(s_gib * (1024**3))))
-            if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
-                t_avail = torch.tensor([avail], device=device, dtype=torch.int64)
-                torch.distributed.all_reduce(t_avail, op=torch.distributed.ReduceOp.MIN)
-                avail = int(t_avail.item())
+            avail = getattr(model, "_halo_dist_avail_bytes", None)
+            if avail is None:
+                total_bytes = torch.cuda.get_device_properties(device).total_memory
+                base_alloc = torch.cuda.memory_allocated(device)
+                p_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
+                opt_reserve = (p_train * 10) if (p_train > 200_000_000 and base_alloc < p_train * 8) else 0
+                s_gib = float(os.environ.get("HALO_SELECTIVE_GC_SAFETY_GIB", str(safety_gib)))
+                avail = max(0, int(total_bytes - base_alloc - opt_reserve - int(s_gib * (1024**3))))
+                if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
+                    t_avail = torch.tensor([avail], device=device, dtype=torch.int64)
+                    torch.distributed.all_reduce(t_avail, op=torch.distributed.ReduceOp.MIN)
+                    avail = int(t_avail.item())
+                model._halo_dist_avail_bytes = avail
 
             cfg = getattr(lm, "config", getattr(model, "config", None))
             text_cfg = getattr(cfg, "text_config", cfg)

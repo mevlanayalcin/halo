@@ -184,7 +184,7 @@ class _FoldedGQACuBLASFlashAttention(torch.autograd.Function):
         kf = k.contiguous().view(bhkv, seq, dim)
         vf = v.contiguous().view(bhkv, seq, dim)
         dof = dout.contiguous().view(bhkv, group, seq, dim)
-        delta = (out.float() * dout.float()).sum(dim=-1).view(bhkv, group, seq).contiguous()
+        outf = out.contiguous().view(bhkv, group, seq, dim)
 
         need_q, need_k, need_v = ctx.needs_input_grad[:3]
         dq = torch.empty_like(qf) if need_q else None
@@ -197,7 +197,7 @@ class _FoldedGQACuBLASFlashAttention(torch.autograd.Function):
             qb = qf[:, :, q0:q1, :].reshape(bhkv, group * cur_bq, dim)
             dob = dof[:, :, q0:q1, :].reshape(bhkv, group * cur_bq, dim)
             lse_b = lse[:, :, q0:q1].contiguous()
-            del_b = delta[:, :, q0:q1].contiguous()
+            del_b = (outf[:, :, q0:q1, :].float() * dof[:, :, q0:q1, :].float()).sum(dim=-1).contiguous()
             rows = bhkv * group * cur_bq
             dq_acc = torch.zeros((bhkv, group * cur_bq, dim), device=q.device, dtype=torch.float32) if need_q else None
 
