@@ -5,7 +5,10 @@ stop at the start of each packed document, and the block and message attention r
 from __future__ import annotations
 
 import functools
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 import math
 
 import torch
