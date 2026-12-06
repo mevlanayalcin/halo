@@ -215,8 +215,8 @@ def _parse_tile_spec(avg_m: int) -> tuple[int, int, int, int, int, int, int]:
     # Adaptive default based on host-known average tokens per expert (zero CUDA sync).
     # SM120 has 99 KB shared memory/SM: 64x128x64 stages=3 uses <=72 KB and 128x128x64 stages=2 uses <=64 KB.
     if avg_m <= 96:
-        return 64, 128, 64, 4, 3, 4, 1
-    return 128, 128, 64, 8, 2, 4, 1
+        return 64, 128, 64, 4, 4, 4, 1
+    return 128, 128, 64, 8, 3, 4, 1
 
 
 def _triton_grouped_mm_2d3d(mat_a: torch.Tensor, mat_b: torch.Tensor, offs: torch.Tensor) -> torch.Tensor:
