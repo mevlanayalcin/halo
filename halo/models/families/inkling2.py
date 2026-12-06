@@ -5,10 +5,8 @@ stop at the start of each packed document, and the block and message attention r
 from __future__ import annotations
 
 import functools
-import logging
 import os
 
-logger = logging.getLogger(__name__)
 import math
 
 import torch
@@ -351,7 +349,6 @@ def _fused_decoder_layer_body(
     conv_mask: torch.Tensor | None,
     cache,
     cache_offset: int | None,
-    ckpt_mlp: bool = False,
     **kwargs,
 ) -> torch.Tensor:
     dtype = hidden_states.dtype
@@ -443,11 +440,7 @@ def _fused_decoder_layer_body(
         )
     else:
         mlp_in = _rmsnorm_cast(self.post_attention_layernorm, hidden_states, dtype)
-    if ckpt_mlp and self.training and torch.is_grad_enabled() and mlp_in.requires_grad:
-        mlp_mod = self.mlp
-        hidden_states = torch.utils.checkpoint.checkpoint(mlp_mod, mlp_in, use_reentrant=False)
-    else:
-        hidden_states = self.mlp(mlp_in)
+    hidden_states = self.mlp(mlp_in)
     hidden_states = self.post_mlp_convolution(hidden_states, **conv_kw)
     return (residual + hidden_states).to(dtype)
 
@@ -500,65 +493,16 @@ def _decoder_layer_forward(upstream):
                         for k, v in kwargs.items()
                         if k not in ("attention_mask", "relative_distance", "conv_mask", "cache")
                     }
-                exec_modes = getattr(self, "_halo_exec_modes", None)
-                mode = (
-                    exec_modes.get(int(cache_offset or 0), 2)
-                    if (exec_modes is not None and self.training and torch.is_grad_enabled())
-                    else 2
-                )
-                attn_mask = kwargs.get("attention_mask")
-                rel_dist = kwargs.get("relative_distance")
-                c_mask = kwargs.get("conv_mask")
-                if mode == 0:
-                    layer_ref = self
-                    co_val = cache_offset
-                    extra_kw = extra
-                    if messages is not None:
-                        def _ckpt_full_msg(h_t, bs_t, msg_t):
-                            return _fused_decoder_layer_body(
-                                layer_ref,
-                                hidden_states=h_t,
-                                block_states=bs_t,
-                                messages=msg_t,
-                                attention_mask=attn_mask,
-                                relative_distance=rel_dist,
-                                conv_mask=c_mask,
-                                cache=None,
-                                cache_offset=co_val,
-                                ckpt_mlp=False,
-                                **extra_kw,
-                            )
-                        return torch.utils.checkpoint.checkpoint(
-                            _ckpt_full_msg, hidden_states, block_states, messages, use_reentrant=False
-                        )
-                    def _ckpt_full_nomsg(h_t, bs_t):
-                        return _fused_decoder_layer_body(
-                            layer_ref,
-                            hidden_states=h_t,
-                            block_states=bs_t,
-                            messages=None,
-                            attention_mask=attn_mask,
-                            relative_distance=rel_dist,
-                            conv_mask=c_mask,
-                            cache=None,
-                            cache_offset=co_val,
-                            ckpt_mlp=False,
-                            **extra_kw,
-                        )
-                    return torch.utils.checkpoint.checkpoint(
-                        _ckpt_full_nomsg, hidden_states, block_states, use_reentrant=False
-                    )
                 return _fused_decoder_layer_body(
                     self,
                     hidden_states=hidden_states,
                     block_states=block_states,
                     messages=messages,
-                    attention_mask=attn_mask,
-                    relative_distance=rel_dist,
-                    conv_mask=c_mask,
+                    attention_mask=kwargs.get("attention_mask"),
+                    relative_distance=kwargs.get("relative_distance"),
+                    conv_mask=kwargs.get("conv_mask"),
                     cache=None,
                     cache_offset=cache_offset,
-                    ckpt_mlp=(mode == 1),
                     **extra,
                 )
             return upstream(self, *args, **kwargs)
@@ -920,17 +864,15 @@ def _apply_inkling2_selective_gc(model: nn.Module, batch_size: int, seq_len: int
     if not (model.training and torch.is_grad_enabled()):
         for l, flag in zip(layers, orig_gc):
             l.gradient_checkpointing = flag
-            l._halo_exec_modes = None
         return
 
-    use_moe_gc = env_flag("HALO_INKLING2_MOE_GC", False) and inkling2_fused_gates_enabled()
-    cache = getattr(model, "_halo_sel_gc_cache_v6", None)
+    cache = getattr(model, "_halo_sel_gc_cache", None)
     if cache is None:
         cache = {}
-        model._halo_sel_gc_cache_v6 = cache
+        model._halo_sel_gc_cache = cache
 
     n_tokens = int(batch_size * seq_len)
-    shape_key = (int(batch_size), int(seq_len), bool(use_moe_gc))
+    shape_key = (int(batch_size), int(seq_len))
     plan = cache.get(shape_key)
     if plan is None:
         n_layers = len(layers)
@@ -946,7 +888,6 @@ def _apply_inkling2_selective_gc(model: nn.Module, batch_size: int, seq_len: int
         loop_start = int(getattr(text_cfg, "loop_layer_index_start", getattr(text_cfg, "loop_start_layer", 6))) if is_loop else n_layers
         loop_end = int(getattr(text_cfg, "loop_layer_index_end", getattr(text_cfg, "loop_end_layer", n_layers - 6))) if is_loop else n_layers
         num_loops = int(getattr(text_cfg, "loop_num_passes", getattr(text_cfg, "num_loops", 3))) if is_loop else 1
-        num_loop_layers = max(0, loop_end - loop_start)
 
         total_bytes = torch.cuda.get_device_properties(device).total_memory
         base_alloc = torch.cuda.memory_allocated(device)
@@ -958,70 +899,23 @@ def _apply_inkling2_selective_gc(model: nn.Module, batch_size: int, seq_len: int
             torch.distributed.all_reduce(t_av, op=torch.distributed.ReduceOp.MIN)
             avail = int(t_av.item())
 
-        if use_moe_gc:
-            # Build ordered virtual execution schedule: (layer_idx, cache_offset)
-            execs: list[tuple[int, int]] = []
-            for i in range(0, min(loop_start, n_layers)):
-                execs.append((i, 0))
-            if is_loop and num_loop_layers > 0:
-                for lp in range(num_loops):
-                    co = 0 if lp == 0 else (n_layers + (lp - 1) * num_loop_layers - loop_start)
-                    for i in range(loop_start, loop_end):
-                        execs.append((i, co))
-                for i in range(loop_end, n_layers):
-                    execs.append((i, 0))
-            attn_scale = float(os.environ.get("HALO_INKLING2_ATTNLIVE_SCALE", "1.45"))
-            moe_scale = float(os.environ.get("HALO_INKLING2_MOELIVE_SCALE", "1.80"))
-            per_attn = int(attn_scale * n_tokens * 2 * (14 * H + 6 * Dq))
-            per_moe = int(moe_scale * n_tokens * 2 * (4 * top_k * moe_i))
-            modes = [0 if orig_gc[li] else 2 for li, _ in execs]
-            used = 0
-            # Pass 1: upgrade FULL_GC (0) -> MOE_GC+ATTN_LIVE (1) in backward-free order (~12 ms/GiB)
-            for idx in range(len(execs) - 1, -1, -1):
-                if modes[idx] == 0 and used + per_attn <= avail:
-                    modes[idx] = 1
-                    used += per_attn
-            # Pass 2: upgrade MOE_GC+ATTN_LIVE (1) -> NO_GC (2) with remaining budget (~3 ms/GiB)
-            for idx in range(len(execs) - 1, -1, -1):
-                if modes[idx] == 1 and used + per_moe <= avail:
-                    modes[idx] = 2
-                    used += per_moe
-            per_layer_modes: list[dict[int, int]] = [{} for _ in range(n_layers)]
-            for (li, co), m in zip(execs, modes):
-                per_layer_modes[li][co] = m
-            plan = ("moe_gc", tuple(tuple(sorted(d.items())) for d in per_layer_modes))
-            n_full = sum(1 for m in modes if m == 0)
-            n_moe = sum(1 for m in modes if m == 1)
-            n_no = sum(1 for m in modes if m == 2)
-            logger.info(
-                "opt-inkling v6 3-band GC: shape=(%d,%d) execs=%d -> full_gc=%d moe_gc+attn_live=%d nogc=%d (avail=%.2f GiB)",
-                batch_size, seq_len, len(execs), n_full, n_moe, n_no, avail / (1024**3),
-            )
-        else:
-            mult = [num_loops if (loop_start <= i < loop_end) else 1 for i in range(n_layers)]
-            per_exec = int(1.80 * n_tokens * 2 * (14 * H + 6 * Dq + 4 * top_k * moe_i))
-            keep_ckpt = list(orig_gc)
-            used = 0
-            for idx in range(n_layers - 1, -1, -1):
-                if not keep_ckpt[idx]:
-                    continue
-                cost = mult[idx] * per_exec
-                if used + cost <= avail:
-                    keep_ckpt[idx] = False
-                    used += cost
-            plan = ("layer_gc", tuple(keep_ckpt))
+        mult = [num_loops if (loop_start <= i < loop_end) else 1 for i in range(n_layers)]
+        per_exec = int(1.80 * n_tokens * 2 * (14 * H + 6 * Dq + 4 * top_k * moe_i))
+        keep_ckpt = list(orig_gc)
+        used = 0
+        for idx in range(n_layers - 1, -1, -1):
+            if not keep_ckpt[idx]:
+                continue
+            cost = mult[idx] * per_exec
+            if used + cost <= avail:
+                keep_ckpt[idx] = False
+                used += cost
+        plan = tuple(keep_ckpt)
         cache[shape_key] = plan
 
     if getattr(model, "_halo_inkling2_last_gc_plan", None) != plan:
-        kind, payload = plan
-        if kind == "moe_gc":
-            for layer, items in zip(layers, payload):
-                layer.gradient_checkpointing = False
-                layer._halo_exec_modes = dict(items)
-        else:
-            for layer, flag in zip(layers, payload):
-                layer.gradient_checkpointing = flag
-                layer._halo_exec_modes = None
+        for layer, flag in zip(layers, plan):
+            layer.gradient_checkpointing = flag
         model._halo_inkling2_last_gc_plan = plan
 
 
@@ -1072,6 +966,7 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
             lc = logits_buf[:c_len]
             tc = t2[s:e]
             torch.mm(h2[s:e], w2.T, out=lc)
+            loss_1d[:c_len].zero_()
             liger_cross_entropy_kernel[(c_len,)](
                 X_ptr=lc,
                 X_stride=lc.stride(-2),
