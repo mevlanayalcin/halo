@@ -396,7 +396,7 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
         else:
             total_bytes = torch.cuda.get_device_properties(device).total_memory
             base_alloc = torch.cuda.memory_allocated(device)
-            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "3.0"))
+            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "3.4"))
             safety_bytes = int(safety_gib * (1024**3))
             cfg = lm.config
             H = int(getattr(cfg, "hidden_size", 6656))
@@ -425,12 +425,13 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
             use_gu_replay = _env_flag("HALO_MUSE_GU_REPLAY", True) and use_attn_gc
             use_mid_gc = _env_flag("HALO_MUSE_MID_GC", False) and mlp_frozen and not use_attn_gc
             if use_attn_gc:
-                gu_scale = float(os.environ.get("HALO_MUSE_GUREPLAY_SCALE", "1.05"))
-                attngc_scale = float(os.environ.get("HALO_MUSE_ATTNGC_SCALE", "1.03"))
-                nogc_scale = float(os.environ.get("HALO_MUSE_NOGC_SCALE", "1.03"))
+                gu_scale = float(os.environ.get("HALO_MUSE_GUREPLAY_SCALE", "1.06"))
+                attngc_scale = float(os.environ.get("HALO_MUSE_ATTNGC_SCALE", "1.05"))
+                nogc_scale = float(os.environ.get("HALO_MUSE_NOGC_SCALE", "1.08"))
                 per_gu_bytes = int(gu_scale * n_tokens * 2 * (2.0 * H))
                 per_attngc_bytes = int(attngc_scale * n_tokens * 2 * (1.0 * H + 2.0 * I))
-                per_nogc_extra = int(nogc_scale * n_tokens * 2 * (3.0 * H + 2.5 * Dq + 2.5 * Dkv))
+                # Calibrated to live SM120 4k b1 peak (v6b 91.99 GiB) including attention LSE/allocator overhead
+                per_nogc_extra = int(nogc_scale * n_tokens * 2 * (2.5 * H + 4.0 * Dq + 2.2 * Dkv))
                 if use_gu_replay:
                     # Greedy descending ms/GiB: FULL -> ATTN_GC+GU_REPLAY -> ATTN_GC+MLP_LIVE -> NO_GC
                     n_active = min(L, avail // max(1, per_gu_bytes))
