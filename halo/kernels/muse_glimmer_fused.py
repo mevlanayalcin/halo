@@ -1103,3 +1103,73 @@ def fused_packed_silu_mul(gu: torch.Tensor) -> torch.Tensor:
         return _FusedPackedSiLUMulFn.apply(gu)
     g, u = gu.chunk(2, dim=-1)
     return torch.nn.functional.silu(g) * u
+
+
+class _FrozenPackedMLPReplayFn(torch.autograd.Function):
+    """Single-autograd-node frozen packed SwiGLU MLP with W_gu-only replay in backward.
+    Saves only (x, w_gu, w_down) instead of [M, 2*I] gate_up (7x smaller activation footprint),
+    skipping W_down recompute, z recompute, and torch.utils.checkpoint overhead."""
+
+    @staticmethod
+    def forward(ctx: Any, x: torch.Tensor, w_gu: torch.Tensor, w_down: torch.Tensor) -> torch.Tensor:
+        orig_shape = x.shape[:-1]
+        x2d = x.reshape(-1, x.shape[-1])
+        gu2d = torch.nn.functional.linear(x2d, w_gu)
+        two_i = gu2d.shape[-1]
+        I = two_i // 2
+        if not gu2d.is_contiguous():
+            gu2d = gu2d.contiguous()
+        M = gu2d.shape[0]
+        if _use_triton(gu2d) and two_i % 2 == 0:
+            z2d = torch.empty((M, I), device=gu2d.device, dtype=gu2d.dtype)
+            if M > 0 and I > 0:
+                block = 1024
+                grid = (M, (I + block - 1) // block)
+                _packed_silu_mul_fwd_kernel[grid](
+                    gu2d, z2d, gu2d.stride(0), z2d.stride(0), I=I, BLOCK=block, num_warps=8
+                )
+        else:
+            g, u = gu2d.chunk(2, dim=-1)
+            z2d = torch.nn.functional.silu(g) * u
+        y2d = torch.nn.functional.linear(z2d, w_down)
+        ctx.save_for_backward(x, w_gu, w_down)
+        ctx.orig_shape = orig_shape
+        return y2d.view(*orig_shape, w_down.shape[0])
+
+    @staticmethod
+    def backward(ctx: Any, dy: torch.Tensor):
+        if not ctx.needs_input_grad[0]:
+            return None, None, None
+        x, w_gu, w_down = ctx.saved_tensors
+        x2d = x.reshape(-1, x.shape[-1])
+        dy2d = dy.reshape(-1, dy.shape[-1])
+        gu2d = torch.nn.functional.linear(x2d, w_gu)
+        if not gu2d.is_contiguous():
+            gu2d = gu2d.contiguous()
+        dz2d = dy2d @ w_down
+        if not dz2d.is_contiguous():
+            dz2d = dz2d.contiguous()
+        two_i = gu2d.shape[-1]
+        I = two_i // 2
+        M = gu2d.shape[0]
+        if _use_triton(gu2d) and two_i % 2 == 0:
+            dgu2d = torch.empty_like(gu2d)
+            if M > 0 and I > 0:
+                block = 1024
+                grid = (M, (I + block - 1) // block)
+                _packed_silu_mul_bwd_kernel[grid](
+                    dz2d, gu2d, dgu2d, dz2d.stride(0), gu2d.stride(0), dgu2d.stride(0), I=I, BLOCK=block, num_warps=8
+                )
+        else:
+            gu_req = gu2d.detach().requires_grad_(True)
+            with torch.enable_grad():
+                g, u = gu_req.chunk(2, dim=-1)
+                z = torch.nn.functional.silu(g) * u
+                (dgu2d,) = torch.autograd.grad(z, gu_req, dz2d)
+        dx2d = dgu2d @ w_gu
+        return dx2d.view(*ctx.orig_shape, x.shape[-1]), None, None
+
+
+def fused_frozen_packed_mlp_replay(x: torch.Tensor, w_gu: torch.Tensor, w_down: torch.Tensor) -> torch.Tensor:
+    """Exact frozen packed SwiGLU MLP with W_gu-only backward replay (no W_down or z recompute)."""
+    return _FrozenPackedMLPReplayFn.apply(x, w_gu, w_down)

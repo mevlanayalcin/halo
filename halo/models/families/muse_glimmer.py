@@ -37,6 +37,7 @@ from halo.kernels.muse_glimmer_fused import (
     fused_centered_rmsnorm_res_add,
     fused_centered_rmsnorm_res_add_centered_rmsnorm,
     fused_muse_qk_norm_rope,
+    fused_frozen_packed_mlp_replay,
     fused_packed_silu_mul,
     fused_silu_mul,
     muse_glimmer_fused_enabled,
@@ -266,14 +267,14 @@ class _BF16SavedQKVLoRAFn(torch.autograd.Function):
             dv = dv.to(x.dtype)
         ctx.scales = (s_q, s_k, s_v)
         ctx.ranks = (rq, rk, rv)
-        ctx.save_for_backward(x, ha_q, ha_k, ha_v, wa_q, wa_k, wa_v, wb_q, wb_k, wb_v)
+        ctx.save_for_backward(x, ha_q, ha_k, ha_v, w_a, wb_q, wb_k, wb_v)
         return dq, dk, dv
 
     @staticmethod
     def backward(ctx, gdq, gdk, gdv):
-        x, ha_q, ha_k, ha_v, wa_q, wa_k, wa_v, wb_q, wb_k, wb_v = ctx.saved_tensors
+        x, ha_q, ha_k, ha_v, w_a, wb_q, wb_k, wb_v = ctx.saved_tensors
         s_q, s_k, s_v = ctx.scales
-        w_dt = wa_q.dtype
+        w_dt = w_a.dtype
         gdq2 = gdq.reshape(-1, gdq.shape[-1])
         gdk2 = gdk.reshape(-1, gdk.shape[-1])
         gdv2 = gdv.reshape(-1, gdv.shape[-1])
@@ -288,7 +289,6 @@ class _BF16SavedQKVLoRAFn(torch.autograd.Function):
         dwb_k = (gdk2.T @ ha_k2) * s_k
         dwb_v = (gdv2.T @ ha_v2) * s_v
         dha = torch.cat(((gdq2 @ wb_q) * s_q, (gdk2 @ wb_k) * s_k, (gdv2 @ wb_v) * s_v), dim=-1)
-        w_a = torch.cat((wa_q, wa_k, wa_v), dim=0)
         x2 = x.reshape(-1, x.shape[-1])
         x2_w = x2 if x2.dtype == w_dt else x2.to(w_dt)
         dwa = dha.T @ x2_w
@@ -396,7 +396,7 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
         else:
             total_bytes = torch.cuda.get_device_properties(device).total_memory
             base_alloc = torch.cuda.memory_allocated(device)
-            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "3.6"))
+            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "3.0"))
             safety_bytes = int(safety_gib * (1024**3))
             cfg = lm.config
             H = int(getattr(cfg, "hidden_size", 6656))
@@ -405,9 +405,13 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
             Dq = int(getattr(cfg, "num_attention_heads", 32)) * head_dim
             Dkv = int(getattr(cfg, "num_key_value_heads", 2)) * head_dim
 
-            # Account for SDPA workspace/LSE growth at very long context (16k/32k)
+            # Exact SM120 52-layer saved_tensors_hooks inventory:
+            #   baseline_act = (L + 7)*H bf16 + long_ctx SDPA workspace
+            #   ATTN_GC + GU_REPLAY (_FrozenPackedMLPReplayFn): 2.0*H bf16 (~208 MiB @ 8k, ~33 ms/GiB)
+            #   ATTN_GC + MLP_LIVE (packed gate_up saved):      1.0*H + 2.0*I bf16 (exact 728.0 MiB @ 8k, ~23 ms/GiB)
+            #   NO_GC extra over ATTN_GC+MLP_LIVE:              3.0*H + 2.5*Dq + 2.5*Dkv bf16 (exact 652.0 MiB @ 8k, ~8 ms/GiB)
             long_ctx_extra = int(max(0, seq_len - 8192) * batch_size * 2 * 64)
-            baseline_act_bytes = int(n_tokens * 2 * (L + 6) * H) + long_ctx_extra
+            baseline_act_bytes = int(n_tokens * 2 * (L + 7) * H) + long_ctx_extra
             avail = max(0, total_bytes - base_alloc - baseline_act_bytes - safety_bytes)
 
             first_mlp = getattr(layers[0], "mlp", None)
@@ -418,21 +422,34 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
                 and _is_plain_frozen_linear(getattr(first_mlp, "down_proj", None))
             )
             use_attn_gc = _env_flag("HALO_MUSE_ATTN_GC", True) and mlp_frozen
+            use_gu_replay = _env_flag("HALO_MUSE_GU_REPLAY", True) and use_attn_gc
             use_mid_gc = _env_flag("HALO_MUSE_MID_GC", False) and mlp_frozen and not use_attn_gc
             if use_attn_gc:
-                # Calibrated against live SM120 peak_gb across 1k..32k: ATTN_GC + MLP_LIVE keeps 82.5% of layer
-                # GEMM FLOPs live while incremental activation cost above baseline_act is ~1.35*H + 2.0*I bf16.
-                attngc_scale = float(os.environ.get("HALO_MUSE_ATTNGC_SCALE", "1.06"))
-                nogc_scale = float(os.environ.get("HALO_MUSE_NOGC_SCALE", "1.02"))
-                per_attngc_bytes = int(attngc_scale * n_tokens * 2 * (1.35 * H + 2.0 * I))
-                # Upgrading ATTN_GC -> FULL NOGC adds attention saved tensors (without FP32 LoRA copies!)
-                per_nogc_extra = int(nogc_scale * n_tokens * 2 * (2.5 * H + 4.0 * Dq + 2.2 * Dkv))
-                n_active = min(L, avail // max(1, per_attngc_bytes))
-                rem = max(0, avail - n_active * per_attngc_bytes)
-                n_nogc = min(n_active, rem // max(1, per_nogc_extra))
-                n_attn_gc = n_active - n_nogc
-                n_full_gc = L - n_active
-                plan = (n_full_gc, 0, n_attn_gc, n_nogc)
+                gu_scale = float(os.environ.get("HALO_MUSE_GUREPLAY_SCALE", "1.05"))
+                attngc_scale = float(os.environ.get("HALO_MUSE_ATTNGC_SCALE", "1.03"))
+                nogc_scale = float(os.environ.get("HALO_MUSE_NOGC_SCALE", "1.03"))
+                per_gu_bytes = int(gu_scale * n_tokens * 2 * (2.0 * H))
+                per_attngc_bytes = int(attngc_scale * n_tokens * 2 * (1.0 * H + 2.0 * I))
+                per_nogc_extra = int(nogc_scale * n_tokens * 2 * (3.0 * H + 2.5 * Dq + 2.5 * Dkv))
+                if use_gu_replay:
+                    # Greedy descending ms/GiB: FULL -> ATTN_GC+GU_REPLAY -> ATTN_GC+MLP_LIVE -> NO_GC
+                    n_active = min(L, avail // max(1, per_gu_bytes))
+                    rem1 = max(0, avail - n_active * per_gu_bytes)
+                    delta_mlp_live = max(1, per_attngc_bytes - per_gu_bytes)
+                    n_mlp_live = min(n_active, rem1 // delta_mlp_live)
+                    rem2 = max(0, rem1 - n_mlp_live * delta_mlp_live)
+                    n_nogc = min(n_mlp_live, rem2 // max(1, per_nogc_extra))
+                    n_attn_gc = n_mlp_live - n_nogc
+                    n_gu_band = n_active - n_mlp_live
+                    n_full_gc = L - n_active
+                    plan = (n_full_gc, n_gu_band, n_attn_gc, n_nogc)
+                else:
+                    n_active = min(L, avail // max(1, per_attngc_bytes))
+                    rem = max(0, avail - n_active * per_attngc_bytes)
+                    n_nogc = min(n_active, rem // max(1, per_nogc_extra))
+                    n_attn_gc = n_active - n_nogc
+                    n_full_gc = L - n_active
+                    plan = (n_full_gc, 0, n_attn_gc, n_nogc)
             elif use_mid_gc:
                 per_mid_bytes = int(1.05 * n_tokens * 2 * (4.0 * H + 3.8 * Dq + 2.0 * Dkv + 0.5 * I))
                 per_nogc_extra = int(1.05 * n_tokens * 2 * (2.0 * I))
@@ -474,7 +491,7 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
                 mlp._halo_mlp_gu_ckpt = False
         elif idx < mid_end:
             l.gradient_checkpointing = False
-            l._halo_attn_only_gc = False
+            l._halo_attn_only_gc = True
             if mlp is not None:
                 mlp._halo_mlp_gu_ckpt = True
         elif idx < attn_end:
@@ -487,6 +504,9 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
             l._halo_attn_only_gc = False
             if mlp is not None:
                 mlp._halo_mlp_gu_ckpt = False
+        attn = getattr(l, "self_attn", None)
+        if attn is not None:
+            attn._halo_skip_gate_clone = bool(l.gradient_checkpointing or l._halo_attn_only_gc)
     model._halo_sel_gc_last_applied = state_key
 
 
@@ -505,24 +525,29 @@ def _muse_centered_rmsnorm_forward(self, hidden_states: torch.Tensor) -> torch.T
     return fused_centered_rmsnorm(hidden_states, self.weight, eps)
 
 
+def _is_silu_mlp_eligible(mlp: nn.Module) -> bool:
+    if type(mlp).__name__ == "LigerSwiGLUMLP":
+        return True
+    cfg = getattr(mlp, "config", None)
+    return getattr(cfg, "hidden_activation", None) == "silu"
+
+
 def _muse_text_mlp_forward(self, x: torch.Tensor) -> torch.Tensor:
     if (
         not muse_glimmer_fused_enabled()
         or not x.is_cuda
-        or getattr(self.config, "hidden_activation", None) != "silu"
+        or not _is_silu_mlp_eligible(self)
     ):
-        return UPSTREAM_MUSE_MLP_FORWARD(self, x)
+        return UPSTREAM_MUSE_MLP_FORWARD(self, x) if type(self).__name__ != "LigerSwiGLUMLP" else self(x)
     packed_gu = _get_or_pack_mlp_weight(self)
     if packed_gu is not None:
-        if getattr(self, "_halo_mlp_gu_ckpt", False) and self.training and torch.is_grad_enabled():
-            z = torch.utils.checkpoint.checkpoint(
-                _packed_gu_swiglu_ckpt_fn,
-                x,
-                packed_gu,
-                use_reentrant=False,
-                preserve_rng_state=False,
-            )
-            return self.down_proj(z)
+        if (
+            getattr(self, "_halo_mlp_gu_ckpt", False)
+            and self.training
+            and torch.is_grad_enabled()
+            and _is_plain_frozen_linear(getattr(self, "down_proj", None))
+        ):
+            return fused_frozen_packed_mlp_replay(x, packed_gu, self.down_proj.weight)
         return self.down_proj(fused_packed_silu_mul(F.linear(x, packed_gu)))
     return self.down_proj(fused_silu_mul(self.gate_proj(x), self.up_proj(x)))
 
@@ -571,7 +596,8 @@ def _muse_text_attention_forward(
         qkvg = F.linear(hidden_states, w_qkvg)
         q_b, k_b, v_b, gate = qkvg.split((dq, dk, dv, dg), dim=-1)
         if lora_info is not None:
-            gate = gate.clone(memory_format=torch.contiguous_format)
+            if not getattr(self, "_halo_skip_gate_clone", False):
+                gate = gate.clone(memory_format=torch.contiguous_format)
             a_q, b_q, s_q, a_k, b_k, s_k, a_v, b_v, s_v = lora_info
             if hidden_states.dtype == a_q.weight.dtype or _autocast_matches(hidden_states):
                 w_a = torch.cat((a_q.weight, a_k.weight, a_v.weight), dim=0)
@@ -706,7 +732,18 @@ def _muse_decoder_layer_forward(
             residual = hidden_states
             hidden_states = self.pre_feedforward_layernorm(hidden_states)
 
-    hidden_states = self.mlp(hidden_states)
+    mlp = self.mlp
+    if (
+        hidden_states.is_cuda
+        and _is_silu_mlp_eligible(mlp)
+        and not getattr(mlp, "_forward_hooks", None)
+        and not getattr(mlp, "_forward_pre_hooks", None)
+        and not getattr(mlp, "_backward_hooks", None)
+        and not getattr(mlp, "_backward_pre_hooks", None)
+    ):
+        hidden_states = _muse_text_mlp_forward(mlp, hidden_states)
+    else:
+        hidden_states = mlp(hidden_states)
 
     p_post_ff = _extract_centered_norm_params(self.post_feedforward_layernorm)
     if p_post_ff is not None:
