@@ -3,13 +3,16 @@ track: opt-mistral
 partner_tracks:
 - nebius
 - modal
-title: Fused packed base+LoRA BF16 Tensor-Core addmm, zero-copy strided RoPE+Llama4Scale, fused RMSNorm/ResAdd/SwiGLU, chunked
-  CE, and vision offload for Ministral-3-14B (1.473x geomean, 1.848x peak)
-description: Accelerates Ministral-3-14B-Instruct-2512 LoRA SFT across 1k-32k sequences on 1x RTX 6000 PRO via (1) single-buffer
-  packed base+LoRA BF16 Tensor-Core addmm autograd functions (_M3Packed{1,2,3}ProjLinearLoRAFn) eliminating 4x redundant [M,
-  2I] buffers and FP32 CUDA-core LoRA GEMMs, (2) zero-copy strided Triton RoPE+Llama4Scale (eliminating 160+ Q/K contiguous
-  copies per step) with per-step scale caching, (3) fused Triton RMSNorm, ResidualAdd+RMSNorm, and packed SiLU-Mul kernels,
-  (4) frozen-vision text-only offload, chunked frozen-head Liger CE, SM120 AdamWBF16, and calibrated selective GC.
+title: All-4-projection stateless Philox dropout, fused GU_REPLAY packed LoRA MLP, zero-copy BSHD FA2 RoPE+Llama4Scale, and
+  3-tier selective GC for Ministral-3-14B (1.662x geomean, 1.998x peak, 32k b2 unlock)
+description: Accelerates Ministral-3-14B-Instruct-2512 LoRA SFT across 1k-32k sequences on 1x RTX 6000 PRO via (1) all-4-projection
+  stateless Triton Philox dropout fused into packed BF16 Tensor-Core base+LoRA addmm (QKV, O, Gate+Up, Down), eliminating
+  3.85 GiB/layer of PEFT lora_dropout=0.05 activation copies and masks at 32k with exact backward gradient parity, (2) _M3FusedPackedLoRAMLPFn
+  supporting both NO_GC (save_gu=True, dropping act for -1.0 GiB/layer @ 32k) and GU_REPLAY (save_gu=False, recomputing W_gu
+  in backward for -3.0 GiB/layer @ 32k) with single-pass Triton SiLU-Mul backward kernels, (3) zero-copy BSHD Triton RoPE+Llama4Scale
+  feeding FlashAttention-2 directly with per-step scale caching and fused RMSNorm/ResidualAdd+RMSNorm, (4) seq_len-aware 3-tier
+  selective gradient checkpointing (FULL_GC -> ATTN_LIVE+GU_REPLAY -> NO_GC), frozen-vision text-only offload, chunked frozen-head
+  Liger CE, and SM120 AdamWBF16, unlocking seq 32k batch 2 (2,610.0 tok/s, 72.57 GiB) where base OOMs.
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python competition/bench_opt_mistral.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3 --steps
@@ -17,53 +20,58 @@ run:
   config: competition/ministral3_14b_sft_lora_1gpu.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 115
+  minutes: 105
 result:
   metric: geometric mean training throughput across matched 1k-32k SFT LoRA points (3 interleaved repeats)
   unit: tok/s
   repeats: 3
   seed: 42
-  baseline: 2651.6
-  value: 3906.2
-  conditions: 1x RTX 6000 PRO, 11 matched points across 1k-32k (batch 1 + max batch), 3 interleaved repeats per side vs base
-    37fee13fca39a47b7ee4d3b357ec468f66b514ff, geomean gain 1.4731x (+47.31%), peak 1.8479x, max step-1 loss rel diff 0.000496,
-    max mean loss rel diff 0.000232, max matched VRAM reduction 28.84 GiB.
+  baseline: 2679.6
+  value: 4453.0
+  conditions: 1x RTX 6000 PRO (96 GB), 11 matched points across 1k-32k (batch 1 + max batch) plus unlocked seq 32k batch 2
+    (base OOM -> head 2,610.0 tok/s at 72.57 GiB), 3 interleaved repeats per side vs base 37fee13fca39a47b7ee4d3b357ec468f66b514ff,
+    geomean gain 1.6618x (+66.18%), peak 1.9981x (seq 1k batch 8), max step-1 loss rel diff 0.000803, max mean loss rel diff
+    0.000451, max matched VRAM reduction 11.79 GiB (up to 11.79 GiB lower than base on seq 16k b2 and 9.73 GiB lower on seq
+    32k b1).
   points:
   - label: seq 1k, batch 1
-    baseline: 2708.0
-    value: 5004.0
+    baseline: 2959.5
+    value: 5310.0
   - label: seq 1k, batch 8
-    baseline: 2958.5
-    value: 4490.0
+    baseline: 2911.5
+    value: 5817.5
   - label: seq 2k, batch 1
-    baseline: 3074.0
-    value: 5562.0
+    baseline: 3070.5
+    value: 5561.0
   - label: seq 2k, batch 8
-    baseline: 2848.0
-    value: 4098.5
+    baseline: 2815.5
+    value: 4892.0
   - label: seq 4k, batch 1
-    baseline: 2956.5
-    value: 4676.0
+    baseline: 2979.0
+    value: 5491.5
   - label: seq 4k, batch 8
-    baseline: 2768.0
-    value: 3858.5
+    baseline: 2741.0
+    value: 4134.0
   - label: seq 8k, batch 1
-    baseline: 2672.0
-    value: 3889.0
+    baseline: 2668.0
+    value: 5065.0
   - label: seq 8k, batch 4
-    baseline: 2626.0
-    value: 3577.5
+    baseline: 2621.0
+    value: 3866.0
   - label: seq 16k, batch 1
-    baseline: 2374.0
-    value: 3185.5
+    baseline: 2412.0
+    value: 3871.0
   - label: seq 16k, batch 2
-    baseline: 2392.0
-    value: 3154.0
+    baseline: 2408.0
+    value: 3421.0
   - label: seq 32k, batch 1
-    baseline: 1992.0
-    value: 2501.0
+    baseline: 2070.0
+    value: 2759.5
+  - label: seq 32k, batch 2
+    baseline: null
+    value: 2610.0
 optimization:
-  category: sft-training
+  category: sft-step-time
   dataset: HuggingFaceFW/fineweb-edu
   subset: sample-10BT
   dataset_reason: ''
@@ -97,8 +105,9 @@ limitations: ''
 extra:
   model: mistralai/Ministral-3-14B-Instruct-2512-BF16
   revision: e4cc03482199411cf0051723b3303e2c6a93c8b6
-  geomean_speedup: '1.4731'
-  peak_speedup: '1.8479'
-  max_step1_loss_rel_diff: '0.000496'
-  max_mean_loss_rel_diff: '0.000232'
-  max_vram_saved_gb: '28.84'
+  geomean_speedup: '1.6618'
+  peak_speedup: '1.9981'
+  max_step1_loss_rel_diff: '0.000803'
+  max_mean_loss_rel_diff: '0.000451'
+  max_vram_saved_gb: '11.79'
+  unlocked_points: seq 32k, batch 2
