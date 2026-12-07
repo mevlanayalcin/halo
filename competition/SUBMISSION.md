@@ -3,7 +3,7 @@
 - **Track:** `opt-meta` (`sft-step-time`)
 - **Model:** `meta-models/Muse-Glimmer-30B`
 - **Category:** `sft-step-time`
-- **Best-use tracks:** `modal`
+- **Best-use tracks:** `modal`, `lovable`
 - **Team lead:** `@mevlanayalcin`
 - **Branch of the public fork that holds the final code:** `opt-meta`
 - **Branch:** `opt-meta`
@@ -53,6 +53,7 @@ Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization fo
 
 - **Modal** (`modal`): B200 `8k-32k` VRAM & step-time verification (`-42.71 GiB` at `32k`) and Triton numerical parity testing.
 - **AWS SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge` single-GPU pinned)**: Full 10-point 3-repeat interleaved benchmark sweeps (`v2 -> v3 -> v4 -> v5 -> v6b -> v8 -> v9`, `1.8277x` geomean, `2.0000x` at `4k b1`, `3,165 tok/s` peak, all 10/10 points `3/3` zero-OOM including `32k b1` at `91.86 GiB`).
+- **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## Reproduction
 
