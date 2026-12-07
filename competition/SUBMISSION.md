@@ -1,29 +1,40 @@
-# opt-gemma: Wide-Head (d=512) Flash Attention, Side-Stream Dense/MoE Overlap, and Fused 8-to-2 Triton Norm+Residual+Scale
+# opt-gemma: Folded-GQA wide-head (d=512) Triton FlashAttention, SM120 persistent grouped_mm, chunked softcap CE, and calibrated selective GC for Gemma-4-26B-A4B (2.747x geomean, 4.771x peak)
 
-- **Track:** `opt-gemma` (`sft-step-time`)
-- **Model:** `google/gemma-4-26B-A4B-it`
-- **Category:** `sft-step-time`
-- **Reference row:** `gemma4-26b-a4b-sft-ep8`
-- **Best-use tracks:** `modal`
-- **Team lead:** `@mevlanayalcin`
-- **Branch:** `opt-gemma`
+**Branch (public fork target):** `opt-gemma`
+**Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
+**Hardware:** `1x RTX 6000 PRO`
 
-## What changed and why
+## Summary
 
-`google/gemma-4-26B-A4B-it` combines `head_dim=512` global attention layers, parallel dense+MoE feed-forward branches, and 8 separate norm/residual/scale elementwise passes per MoE decoder layer. Our changes in `halo/kernels/gemma4_wide_attention.py`, `halo/kernels/gemma4_fused_norms.py`, `halo/models/attention/sdpa_flex_sliding.py`, and `halo/models/families/gemma4.py` address all three bottlenecks (`0` edits to `scripts/benchmarks/reference/`):
+Accelerates google/gemma-4-26B-A4B-it LoRA SFT (EP=1) across 1k-32k sequences on 1x RTX 6000 PRO via (1) folded-GQA block-tiled cuBLAS+Triton FlashAttention for head_dim=512 global layers and FlashAttention-2 sliding-window dispatch for head_dim=256 layers, (2) persistent zero-sync Triton grouped GEMM for 128-expert MoE layers, (3) packed QKV/QK/O BF16 Tensor-Core LoRA and adaptive dense/chunked frozen-head Liger CE with exact final_logit_softcapping=30.0, (4) SM120 AdamWBF16 multi-tensor launch, single-GPU deferred grad clip, and calibrated selective GC.
 
-1. **Hybrid Flash-style `head_dim=512` global attention kernel:** Replaces slow fallback paths on packed varlen sequences (`3.28x` at `S=8,192`, `4.41x` at `S=16,384` on B200; `rel_l2 <= 0.0058` on `out/dq/dk/dv`).
-2. **Side-stream dense MLP + DeepEP MoE overlap:** Executes the dense `Gemma4TextMLP` branch on a dedicated CUDA stream concurrently with `EPGemma4MoELayer` dispatch/combine communication.
-3. **Fused Triton `Gemma4` norm+residual+scale (`Weapon #3`):** Collapses 8 RMSNorm/residual/layer-scalar passes per MoE layer into 2 Triton kernels with register-only backward recompute, frozen-weight `dw` skip under LoRA, and full-SFT trainable `layer_scalar` support (`36/36` CPU + catalogue parity tests pass).
+- **Geometric mean throughput:** `2865.4 -> 7869.6 tok/s` (**`2.7465x`**, `+174.65%`, peak **`4.7711x`**)
+- **Numerical parity (all matched points):** max step-1 relative diff `0.005814`, max mean-loss relative diff `0.025787`
+- **Peak VRAM delta:** up to `-15.83 GiB` Unlocked OOM points: seq 16k, batch 2, seq 32k, batch 1.
 
-## Verified Kernel Results (B200 GPU parity & microbenchmarks)
+## 3-Repeat Benchmark Results
 
-- `Gemma4 Varlen Global Attention S=8192 (4x2048)`: `18.415 ms -> 5.612 ms` (**3.28x**; `rel_l2`: `out=0.0044, dq=0.0052, dk=0.0055, dv=0.0046`)
-- `Gemma4 Varlen Global Attention S=16384 (4x4096)`: `65.460 ms -> 14.836 ms` (**4.41x**; `rel_l2`: `out=0.0045, dq=0.0053, dk=0.0058, dv=0.0050`)
-- Full 8-GPU `compare.py run gemma4-26b-a4b-sft-ep8 --repeats 3` pending 8x B200/H200 allocation.
+| Point | Base (tok/s) | Head (tok/s) | Speedup | Peak VRAM | Step-1 Rel Diff |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `seq 1k, batch 1` | 1772.5 | 6072.5 | 3.4260x | 50.53 -> 55.71 GiB | 0.005814 |
+| `seq 1k, batch 8` | 6087.0 | 9451.5 | 1.5527x | 65.82 -> 65.47 GiB | 0.000105 |
+| `seq 2k, batch 1` | 2706.0 | 8163.5 | 3.0168x | 52.72 -> 63.05 GiB | 0.00508 |
+| `seq 2k, batch 8` | 5279.0 | 8482.0 | 1.6067x | 83.32 -> 70.28 GiB | 0.001476 |
+| `seq 4k, batch 1` | 2988.0 | 8920.0 | 2.9853x | 57.1 -> 63.5 GiB | 0.000932 |
+| `seq 4k, batch 4` | 3644.0 | 8071.5 | 2.2150x | 83.35 -> 68.1 GiB | 0.000312 |
+| `seq 8k, batch 1` | 2305.5 | 8026.0 | 3.4812x | 65.9 -> 65.68 GiB | 0.0 |
+| `seq 8k, batch 2` | 2396.0 | 7523.0 | 3.1398x | 83.43 -> 67.6 GiB | 0.000962 |
+| `seq 16k, batch 1` | 1404.5 | 6701.0 | 4.7711x | 83.58 -> 67.8 GiB | 0.000971 |
+| `seq 16k, batch 2` | OOM | 6557.5 | UNLOCKED | None -> 74.85 GiB | None |
+| `seq 32k, batch 1` | OOM | 5387.5 | UNLOCKED | None -> 75.41 GiB | None |
 
-## How to reproduce
+## Reproduce
 
 ```bash
-python scripts/benchmarks/reference/compare.py run gemma4-26b-a4b-sft-ep8   --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3
+python competition/bench_opt_gemma.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3 --steps 12 --probe-max-batch
 ```
+
+## Platforms used
+
+- **Nebius:** official 3-repeat interleaved `1x RTX 6000 PRO` benchmark sweeps on Nebius AI Cloud (`eu-south1`) using `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
+- **Modal:** iterative B200/RTX kernel profiling and numerical parity verification during development of `opt-gemma`.
