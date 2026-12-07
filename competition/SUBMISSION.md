@@ -2,7 +2,7 @@
 
 - **Track:** `ft-mistral`
 - **Model:** `mistralai/Ministral-3-8B-Instruct-2512-BF16`
-- **Best-use tracks:** `modal`, `white-circle`, `openrouter`, `firecrawl`
+- **Best-use tracks:** `modal`, `white-circle`, `openrouter`, `firecrawl`, `lovable`
 - **Hardware:** `1x NVIDIA B200` (Modal, `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`)
 - **Stage-2 Adapter:** `mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora`
 - **Stage-1 Adapter:** `mevlanayalcin/halo-patchguard-ministral3-8b-lora`
@@ -33,6 +33,8 @@ Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thi
 | **Modal** | Supported-GPU (`1x NVIDIA B200`) training and evaluation in official `halo:blackwell-1.3.0` | Stage-2 DAPO training (`304.3s`), 3-seed ID sandbox eval (`234.3s`), OOD eval (`76.9s`), and 4-pillar Base/Stage-1/Stage-2 general capability eval (`274.8s`) |
 | **Firecrawl** | Live `/v1/scrape` grounding on primary OWASP / MITRE CWE security specifications | Grounded zero-overlap OWASP prompt generation without reusing eval templates |
 | **OpenRouter** | `deepseek/deepseek-v3.2` synthesis of 160 diverse OWASP remediation prompts for Stage-2 rollouts | `0` exact overlap and `0.0076` max 5-gram Jaccard against the 79-task held-out eval set |
+
+- **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## What changed and why
 
