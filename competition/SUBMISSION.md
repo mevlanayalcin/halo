@@ -1,3 +1,5 @@
+- **Branch of the public fork that holds the final code:** `opt-nemotron`
+
 # opt-nemotron: SM120 persistent Triton grouped_mm, fused Mamba-2 SSD + GroupedRMSNormGated + ReLU^2, chunked frozen-head CE, and calibrated selective GC for Nemotron-3.5-Lightning-30B-A3B (1.945x geomean, 2.377x peak)
 
 **Branch (public fork target):** `opt-nemotron`
@@ -38,3 +40,7 @@ python competition/bench_opt_nemotron.py --base-commit 37fee13fca39a47b7ee4d3b35
 
 - **Nebius:** official 3-repeat interleaved `1x RTX 6000 PRO` benchmark sweeps on Nebius AI Cloud (`eu-south1`) using `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
 - **Modal:** iterative B200/RTX kernel profiling and numerical parity verification during development of `opt-nemotron`.
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07

@@ -84,9 +84,10 @@ partner:
   url: ''
   video: ''
 final_review: false
-trajectories: []
+trajectories:
+- https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
-writeup: ''
+writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
 artifacts: []
 agents:
 - name: Antigravity
