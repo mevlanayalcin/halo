@@ -20,6 +20,7 @@ from liger_kernel.transformers import LigerCrossEntropyLoss
 
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
+from halo.models.attention.gpt_oss_sinks import SinksPolicy, stamped_sinks_policy
 from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM, HeadTransform
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
 from halo.runtime.ranks import is_global_main_process
@@ -291,9 +292,47 @@ def _patch_gpt_oss_fused_head() -> None:
             apply_distributed_selective_gc(self, int(input_ids.numel()), input_ids.device)
         elif inputs_embeds is not None:
             apply_distributed_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
+        _sinks_neutralized = stamped_sinks_policy(self) is SinksPolicy.NEUTRALIZED
+        _layers = getattr(self.model, "layers", ())
+        for _layer in _layers:
+            _sa = getattr(_layer, "self_attn", None)
+            if _sa is not None:
+                _sa._halo_sinks_neutralized = _sinks_neutralized
+
+        _attn_mask_arg = attention_mask
+        if (
+            _sinks_neutralized
+            and gptoss_fast_attn_enabled()
+            and getattr(self.config, "_attn_implementation", None) == "sdpa"
+            and cache is None
+            and not use_cache
+            and not isinstance(attention_mask, dict)
+            and kwargs.get("cu_seq_lens_q") is None
+            and kwargs.get("cu_seq_lens_k") is None
+            and _gptoss_has_fa2()
+        ):
+            _pos_ok = position_ids is None or (
+                isinstance(position_ids, torch.Tensor)
+                and position_ids.ndim == 2
+                and (
+                    position_ids.shape[1] <= 1
+                    or (
+                        bool((position_ids[:, 0] == 0).all())
+                        and bool((position_ids[:, 1:] == position_ids[:, :-1] + 1).all())
+                    )
+                )
+            )
+            _mask_ok = attention_mask is None or (
+                isinstance(attention_mask, torch.Tensor)
+                and attention_mask.ndim == 2
+                and bool((attention_mask == 1).all())
+            )
+            if _pos_ok and _mask_ok:
+                _attn_mask_arg = {"full_attention": None, "sliding_attention": None}
+
         outputs = self.model(
             input_ids=input_ids,
-            attention_mask=attention_mask,
+            attention_mask=_attn_mask_arg,
             position_ids=position_ids,
             cache=cache,
             inputs_embeds=inputs_embeds,
@@ -358,6 +397,366 @@ def _patch_gpt_oss_fused_head() -> None:
     cls.forward = forward
 
 
+def gptoss_fast_attn_enabled() -> bool:
+    return os.environ.get("HALO_GPTOSS_FAST_ATTN", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _gptoss_has_fa2() -> bool:
+    try:
+        from flash_attn import flash_attn_func  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _gptoss_is_plain_frozen_linear(mod) -> bool:
+    return (
+        type(mod) is torch.nn.Linear
+        and not mod.weight.requires_grad
+        and (mod.bias is None or not mod.bias.requires_grad)
+        and mod.weight.is_cuda
+    )
+
+
+def _gptoss_extract_vanilla_lora(mod):
+    if not hasattr(mod, "base_layer") or not hasattr(mod, "lora_A") or not hasattr(mod, "lora_B"):
+        return None
+    if getattr(mod, "merged", False) or getattr(mod, "disable_adapters", False):
+        return None
+    active = getattr(mod, "active_adapters", None)
+    if not active or len(active) != 1:
+        return None
+    name = active[0]
+    if name not in mod.lora_A or name not in mod.lora_B:
+        return None
+    dora_dict = getattr(mod, "use_dora", None)
+    if dora_dict is not None and name in dora_dict and dora_dict[name]:
+        return None
+    drop_dict = getattr(mod, "lora_dropout", None)
+    drop = drop_dict[name] if (drop_dict is not None and name in drop_dict) else None
+    if drop is not None and not isinstance(drop, torch.nn.Identity) and float(getattr(drop, "p", 0.0)) > 0.0:
+        return None
+    base = mod.base_layer
+    if not _gptoss_is_plain_frozen_linear(base):
+        return None
+    a = mod.lora_A[name]
+    b = mod.lora_B[name]
+    if type(a) is not torch.nn.Linear or type(b) is not torch.nn.Linear or a.bias is not None or b.bias is not None:
+        return None
+    s = float(mod.scaling[name])
+    return base, a, b, s
+
+
+def _gptoss_pack_frozen_weights(owner, attr: str, bases: tuple[torch.nn.Linear, ...]):
+    in_dim = bases[0].weight.shape[1]
+    dtype = bases[0].weight.dtype
+    device = bases[0].weight.device
+    if any(b.weight.shape[1] != in_dim or b.weight.dtype != dtype or b.weight.device != device for b in bases):
+        return None
+    has_bias = [b.bias is not None for b in bases]
+    if any(has_bias) and not all(has_bias):
+        return None
+    if all(has_bias) and any(b.bias.dtype != dtype or b.bias.device != device for b in bases):
+        return None
+    widths = tuple(b.weight.shape[0] for b in bases)
+    total_out = sum(widths)
+    cached = getattr(owner, attr, None)
+    if cached is not None:
+        w_cached, b_cached = cached
+        w_ok = (
+            w_cached.shape == (total_out, in_dim)
+            and w_cached.data_ptr() == bases[0].weight.data_ptr()
+            and w_cached.dtype == dtype
+            and w_cached.device == device
+        )
+        b_ok = (
+            (b_cached is None and not all(has_bias))
+            or (
+                b_cached is not None
+                and all(has_bias)
+                and b_cached.shape == (total_out,)
+                and b_cached.data_ptr() == bases[0].bias.data_ptr()
+                and b_cached.dtype == dtype
+                and b_cached.device == device
+            )
+        )
+        if w_ok and b_ok:
+            return w_cached, b_cached, widths
+    if len({b.weight.data_ptr() for b in bases}) != len(bases):
+        return None
+    with torch.no_grad():
+        packed_w = torch.cat([b.weight.data for b in bases], dim=0).contiguous()
+        off = 0
+        for b, w in zip(bases, widths):
+            b.weight.data = packed_w[off : off + w]
+            off += w
+        if all(has_bias):
+            packed_b = torch.cat([b.bias.data for b in bases], dim=0).contiguous()
+            off = 0
+            for b, w in zip(bases, widths):
+                b.bias.data = packed_b[off : off + w]
+                off += w
+        else:
+            packed_b = None
+        setattr(owner, attr, (packed_w, packed_b))
+    return packed_w, packed_b, widths
+
+
+class _GptOssPacked3ProjLinearLoRAFn(torch.autograd.Function):
+    """Fused frozen packed QKV (+ optional bias) GEMM + BF16 Tensor-Core in-place LoRA addmm (single x save)."""
+
+    @staticmethod
+    def forward(ctx, x, w_packed, b_packed, widths, wa1, wa2, wa3, wb1, wb2, wb3, s1, s2, s3):
+        orig_shape = x.shape
+        x2 = x.reshape(-1, orig_shape[-1])
+        x_dt = x2.dtype
+        w1, w2, w3 = widths
+        y2 = F.linear(x2, w_packed, b_packed)
+        w_a = torch.cat((wa1, wa2, wa3), dim=0)
+        w_a_c = w_a if w_a.dtype == x_dt else w_a.to(x_dt)
+        r1, r2, r3 = wa1.shape[0], wa2.shape[0], wa3.shape[0]
+        h1, h2, h3 = F.linear(x2, w_a_c).split((r1, r2, r3), dim=-1)
+        wb1_c = wb1 if wb1.dtype == x_dt else wb1.to(x_dt)
+        wb2_c = wb2 if wb2.dtype == x_dt else wb2.to(x_dt)
+        wb3_c = wb3 if wb3.dtype == x_dt else wb3.to(x_dt)
+        torch.addmm(y2[:, :w1], h1, wb1_c.T, alpha=s1, out=y2[:, :w1])
+        torch.addmm(y2[:, w1 : w1 + w2], h2, wb2_c.T, alpha=s2, out=y2[:, w1 : w1 + w2])
+        torch.addmm(y2[:, w1 + w2 :], h3, wb3_c.T, alpha=s3, out=y2[:, w1 + w2 :])
+        ctx.orig_shape = orig_shape
+        ctx.scales = (s1, s2, s3)
+        ctx.ranks = (r1, r2, r3)
+        ctx.widths = (w1, w2, w3)
+        ctx.w_dtypes = (wa1.dtype, wa2.dtype, wa3.dtype, wb1.dtype, wb2.dtype, wb3.dtype)
+        ctx.save_for_backward(x2, h1, h2, h3, w_packed, w_a_c, wb1_c, wb2_c, wb3_c)
+        y = y2.view(*orig_shape[:-1], w1 + w2 + w3)
+        return y.split((w1, w2, w3), dim=-1)
+
+    @staticmethod
+    def backward(ctx, gd1, gd2, gd3):
+        x2, h1, h2, h3, w_packed, w_a_c, wb1_c, wb2_c, wb3_c = ctx.saved_tensors
+        s1, s2, s3 = ctx.scales
+        r1, r2, r3 = ctx.ranks
+        w1, w2, w3 = ctx.widths
+        dt_a1, dt_a2, dt_a3, dt_b1, dt_b2, dt_b3 = ctx.w_dtypes
+        x_dt = x2.dtype
+        g1 = gd1.reshape(-1, w1)
+        g2 = gd2.reshape(-1, w2)
+        g3 = gd3.reshape(-1, w3)
+        if g1.dtype != x_dt:
+            g1 = g1.to(x_dt)
+        if g2.dtype != x_dt:
+            g2 = g2.to(x_dt)
+        if g3.dtype != x_dt:
+            g3 = g3.to(x_dt)
+        dwb1 = (g1.T @ h1) * s1
+        dwb2 = (g2.T @ h2) * s2
+        dwb3 = (g3.T @ h3) * s3
+        if dwb1.dtype != dt_b1:
+            dwb1 = dwb1.to(dt_b1)
+        if dwb2.dtype != dt_b2:
+            dwb2 = dwb2.to(dt_b2)
+        if dwb3.dtype != dt_b3:
+            dwb3 = dwb3.to(dt_b3)
+        dha = torch.cat(((g1 @ wb1_c) * s1, (g2 @ wb2_c) * s2, (g3 @ wb3_c) * s3), dim=-1)
+        dwa = dha.T @ x2
+        dwa1, dwa2, dwa3 = dwa.split((r1, r2, r3), dim=0)
+        if dwa1.dtype != dt_a1:
+            dwa1 = dwa1.to(dt_a1)
+        if dwa2.dtype != dt_a2:
+            dwa2 = dwa2.to(dt_a2)
+        if dwa3.dtype != dt_a3:
+            dwa3 = dwa3.to(dt_a3)
+        dx = None
+        if ctx.needs_input_grad[0]:
+            gy_all = torch.cat((g1, g2, g3), dim=-1)
+            dx2 = F.linear(gy_all, w_packed.T)
+            torch.addmm(dx2, dha, w_a_c, out=dx2)
+            dx = dx2.view(*ctx.orig_shape)
+            if dx.dtype != gd1.dtype:
+                dx = dx.to(gd1.dtype)
+        return dx, None, None, None, dwa1, dwa2, dwa3, dwb1, dwb2, dwb3, None, None, None
+
+
+class _GptOssPacked1ProjLinearLoRAFn(torch.autograd.Function):
+    """Fused frozen O-proj (+ optional bias) GEMM + BF16 Tensor-Core in-place LoRA addmm."""
+
+    @staticmethod
+    def forward(ctx, x, w_base, b_base, wa, wb, scale):
+        orig_shape = x.shape
+        x2 = x.reshape(-1, orig_shape[-1])
+        x_dt = x2.dtype
+        y2 = F.linear(x2, w_base, b_base)
+        wa_c = wa if wa.dtype == x_dt else wa.to(x_dt)
+        wb_c = wb if wb.dtype == x_dt else wb.to(x_dt)
+        ha = F.linear(x2, wa_c)
+        torch.addmm(y2, ha, wb_c.T, alpha=scale, out=y2)
+        ctx.scale = scale
+        ctx.w_dtypes = (wa.dtype, wb.dtype)
+        ctx.save_for_backward(x2, ha, w_base, wa_c, wb_c)
+        return y2.view(*orig_shape[:-1], w_base.shape[0])
+
+    @staticmethod
+    def backward(ctx, gy):
+        x2, ha, w_base, wa_c, wb_c = ctx.saved_tensors
+        s = ctx.scale
+        dt_a, dt_b = ctx.w_dtypes
+        x_dt = x2.dtype
+        gy2 = gy.reshape(-1, w_base.shape[0])
+        if gy2.dtype != x_dt:
+            gy2 = gy2.to(x_dt)
+        dwb = (gy2.T @ ha) * s
+        if dwb.dtype != dt_b:
+            dwb = dwb.to(dt_b)
+        dha = (gy2 @ wb_c) * s
+        dwa = dha.T @ x2
+        if dwa.dtype != dt_a:
+            dwa = dwa.to(dt_a)
+        dx = None
+        if ctx.needs_input_grad[0]:
+            dx2 = F.linear(gy2, w_base.T)
+            torch.addmm(dx2, dha, wa_c, out=dx2)
+            dx = dx2.view(*gy.shape[:-1], x2.shape[-1])
+            if dx.dtype != gy.dtype:
+                dx = dx.to(gy.dtype)
+        return dx, None, None, dwa, dwb, None
+
+
+def _patch_gpt_oss_attention() -> None:
+    attn_cls = getattr(gpt_oss_modeling, "GptOssAttention", None)
+    if attn_cls is None:
+        return
+    orig_attn_fwd = attn_cls.forward
+    if getattr(orig_attn_fwd, "_halo_gptoss_fast_attn", False):
+        return
+
+    try:
+        from flash_attn import flash_attn_func as _fa2_func
+    except Exception:
+        _fa2_func = None
+
+    @functools.wraps(orig_attn_fwd)
+    def fast_attn_forward(
+        self,
+        hidden_states,
+        position_embeddings,
+        attention_mask,
+        cache=None,
+        **kwargs,
+    ):
+        if not (gptoss_fast_attn_enabled() and hidden_states.is_cuda):
+            return orig_attn_fwd(self, hidden_states, position_embeddings, attention_mask, cache=cache, **kwargs)
+
+        lq = _gptoss_extract_vanilla_lora(self.q_proj)
+        lk = _gptoss_extract_vanilla_lora(self.k_proj)
+        lv = _gptoss_extract_vanilla_lora(self.v_proj)
+        lo = _gptoss_extract_vanilla_lora(self.o_proj)
+
+        use_fa2_direct = (
+            _fa2_func is not None
+            and attention_mask is None
+            and cache is None
+            and getattr(self, "_halo_sinks_neutralized", False)
+            and getattr(self.config, "_attn_implementation", None) == "sdpa"
+            and not kwargs.get("output_attentions", False)
+            and hidden_states.dtype in (torch.bfloat16, torch.float16)
+        )
+        if not use_fa2_direct and lq is None and lo is None:
+            return orig_attn_fwd(self, hidden_states, position_embeddings, attention_mask, cache=cache, **kwargs)
+
+        input_shape = hidden_states.shape[:-1]
+        hidden_shape = (*input_shape, -1, self.head_dim)
+
+        if lq is not None and lk is not None and lv is not None:
+            bq, aq, bq_b, sq = lq
+            bk, ak, bk_b, sk = lk
+            bv, av, bv_b, sv = lv
+            packed = _gptoss_pack_frozen_weights(self, "_halo_qkv_packed", (bq, bk, bv))
+            if packed is not None:
+                w_qkv, b_qkv, widths_qkv = packed
+                q_lin, k_lin, v_lin = _GptOssPacked3ProjLinearLoRAFn.apply(
+                    hidden_states,
+                    w_qkv,
+                    b_qkv,
+                    widths_qkv,
+                    aq.weight,
+                    ak.weight,
+                    av.weight,
+                    bq_b.weight,
+                    bk_b.weight,
+                    bv_b.weight,
+                    sq,
+                    sk,
+                    sv,
+                )
+            else:
+                q_lin = self.q_proj(hidden_states)
+                k_lin = self.k_proj(hidden_states)
+                v_lin = self.v_proj(hidden_states)
+        else:
+            q_lin = self.q_proj(hidden_states)
+            k_lin = self.k_proj(hidden_states)
+            v_lin = self.v_proj(hidden_states)
+
+        cos, sin = position_embeddings
+
+        if use_fa2_direct:
+            q_bshd = q_lin.view(hidden_shape)
+            k_bshd = k_lin.view(hidden_shape)
+            v_bshd = v_lin.view(hidden_shape)
+            q_bshd, k_bshd = gpt_oss_modeling.apply_rotary_pos_emb(q_bshd, k_bshd, cos, sin, unsqueeze_dim=2)
+            if v_bshd.stride(-1) != 1:
+                v_bshd = v_bshd.contiguous()
+            w = self.sliding_window
+            win = (int(w) - 1, 0) if w is not None else (-1, -1)
+            drop_p = 0.0 if not self.training else float(self.attention_dropout)
+            attn_output = _fa2_func(
+                q_bshd,
+                k_bshd,
+                v_bshd,
+                dropout_p=drop_p,
+                softmax_scale=float(self.scaling),
+                causal=True,
+                window_size=win,
+            )
+            attn_weights = None
+            attn_output = attn_output.reshape(*input_shape, -1)
+        else:
+            query_states = q_lin.view(hidden_shape).transpose(1, 2)
+            key_states = k_lin.view(hidden_shape).transpose(1, 2)
+            value_states = v_lin.view(hidden_shape).transpose(1, 2)
+            query_states, key_states = gpt_oss_modeling.apply_rotary_pos_emb(query_states, key_states, cos, sin)
+            if cache is not None:
+                key_states, value_states = cache.update(key_states, value_states, self.layer_idx, kwargs=kwargs)
+            attention_interface = gpt_oss_modeling.ALL_ATTENTION_FUNCTIONS.get_interface(
+                self.config._attn_implementation, gpt_oss_modeling.eager_attention_forward
+            )
+            attn_output, attn_weights = attention_interface(
+                self,
+                query_states,
+                key_states,
+                value_states,
+                attention_mask,
+                dropout=0.0 if not self.training else self.attention_dropout,
+                scaling=self.scaling,
+                sliding_window=self.sliding_window,
+                s_aux=self.sinks,
+                **kwargs,
+            )
+            attn_output = attn_output.reshape(*input_shape, -1).contiguous()
+
+        if lo is not None:
+            bo, ao, bo_b, so = lo
+            attn_output = _GptOssPacked1ProjLinearLoRAFn.apply(
+                attn_output, bo.weight, bo.bias, ao.weight, bo_b.weight, so
+            )
+        else:
+            attn_output = self.o_proj(attn_output)
+        return attn_output, attn_weights
+
+    fast_attn_forward._halo_gptoss_fast_attn = True
+    attn_cls.forward = fast_attn_forward
+
+
 def apply_gpt_oss_patches() -> None:
     if getattr(gpt_oss_modeling.GptOssForCausalLM.forward, "_halo_gptoss_fused_head", False):
         return
@@ -379,5 +778,6 @@ def apply_gpt_oss_patches() -> None:
         "apply_gpt_oss_patches",
     )
     _patch_gpt_oss_fused_head()
+    _patch_gpt_oss_attention()
     if is_global_main_process():
-        logger.info("Patched GptOssForCausalLM with ignored-row compacted adaptive head CE + exact MoE aux_loss")
+        logger.info("Patched GptOssForCausalLM with compacted adaptive head CE, packed QKV/O LoRA, and zero-mask FA2 sliding/full attention")
