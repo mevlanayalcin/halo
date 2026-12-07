@@ -67,6 +67,8 @@ pytest -q tests/cpu/data/ tests/cpu/benchmarks/test_reference_preparation.py
 Unit tests: 132 passed on CPU (`tests/cpu/data/` + `test_reference_preparation.py`), plus exact bit-parity checks across `bfd`/`bfd_split` × `add_eos={True,False}` and sequence boundary lengths (`seq-1, seq, seq+1, 2*seq+1`).
 ## Platforms used
 
+- **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
+
 - **Modal** (`modal`): isolated CPU/GPU micro-benchmarking and bit-parity verification across all 6 model tokenizers (`Qwen3`, `GPT-OSS`, `Gemma 4`, `Mistral Small 4`, `Nemotron 3.5`, `Inkling 2`) during iterative profiling of v1–v6 prior to the full 12-row official sweeps.
 - **EuroHPC Vega** (`AMD EPYC 7H12`, 16 pinned CPUs): official 3-repeat `compare.py` sweeps across all 12 data-processing and tokenization reference rows.
 

@@ -2,6 +2,7 @@ schema: 1
 track: opt-hf
 partner_tracks:
 - modal
+- lovable
 title: Direct Rust gigatoken Parquet streaming, immutable snapshot proxy cache, fused C/OpenMP EOS+BFD packer, and zero-copy
   Arrow IPC writer
 description: 'Replaces the Python/Arrow multi-process datasets.map bottleneck in Halo dataset preparation and tokenization
@@ -38,7 +39,7 @@ optimization:
   dataset: HuggingFaceFW/fineweb-edu
   subset: sample-10BT
   dataset_reason: ''
-  post: ''
+  post: https://x.com/birmorvanpir/status/2129978155188343181
 finetune:
   checkpoint: ''
   recipe: ''
@@ -52,10 +53,11 @@ finetune:
 partner:
   used: 'Modal: isolated CPU/GPU micro-benchmarking and parity verification across all 6 model tokenizers (Qwen3, GPT-OSS,
     Gemma 4, Mistral Small 4, Nemotron 3.5, Inkling 2) during iterative profiling of v1-v6 before full 12-row EuroHPC Vega
-    sweeps.'
-  url: ''
+    sweeps. Lovable: built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive
+    leaderboard, sweep chart inspector, and zero-contamination partner audit across all 14 locked tracks.'
+  url: https://halo-gain-keeper.lovable.app
   video: ''
-final_review: false
+final_review: true
 trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
