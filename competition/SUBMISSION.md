@@ -3,6 +3,7 @@
 - **Track:** `ft-nemotron` (`nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`, hybrid Mamba-2 + Attention + MoE)
 - **Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
 - **Team lead:** `@mevlanayalcin`
+- **Branch of the public fork that holds the final code:** `ft-nemotron`
 
 ## Method Summary
 
@@ -65,3 +66,7 @@ Controlled hybrid architecture ablation (`AWS SageMaker ml.g7e.4xlarge`): adding
 python scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml --seed=42 --attn_implementation=sdpa
 python competition/ft_nemotron/evaluate.py   --model nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16   --adapter mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-lora   --eval-data competition/ft_nemotron/data/eval.jsonl   --seeds 42,1337,2026 --batch-size 16 --max-new-tokens 1024 --out eval_tuned.json
 ```
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
