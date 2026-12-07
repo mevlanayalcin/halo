@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import functools
 import logging
-import os
 from collections.abc import Callable
 
 import torch
@@ -28,23 +27,25 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch.utils.checkpoint
 import transformers.models.muse_glimmer.modeling_muse_glimmer as muse_modeling
+import triton
+from liger_kernel.ops import cross_entropy as _liger_ce
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 
+from halo.env import env_flag, env_float, env_int
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.kernels.muse_glimmer_fused import (
     fused_attn_gate_mul_sigmoid,
     fused_centered_rmsnorm,
     fused_centered_rmsnorm_res_add,
     fused_centered_rmsnorm_res_add_centered_rmsnorm,
-    fused_muse_qk_norm_rope,
     fused_frozen_packed_mlp_replay,
+    fused_muse_qk_norm_rope,
     fused_packed_silu_mul,
     fused_silu_mul,
     muse_glimmer_fused_enabled,
 )
-from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
 from halo.models.gradient_checkpointing import patch_layer_forward
-from halo.models.head_transform import resolve_head_transform_spec
+from halo.models.head_transform import fused_head_ce_sum, resolve_head_transform_spec
 from halo.models.upstream.upstream_guard import takes_legacy_cache_names, verify_upstream_parameters
 
 logger = logging.getLogger(__name__)
@@ -61,10 +62,8 @@ UPSTREAM_MUSE_CAUSAL_FORWARD = muse_modeling.MuseGlimmerForConditionalGeneration
 
 
 def _env_flag(name: str, default: bool = True) -> bool:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() not in ("0", "false", "no", "off")
+    return env_flag(name, default=default)
+
 
 
 def _is_plain_frozen_linear(mod: nn.Module) -> bool:
@@ -191,7 +190,7 @@ def _get_or_pack_qkvg_weight(
     with torch.no_grad():
         packed = torch.cat([b.weight.data for b in bases], dim=0).contiguous()
         off = 0
-        for b, w in zip(bases, widths):
+        for b, w in zip(bases, widths, strict=True):
             b.weight.data = packed[off : off + w]
             off += w
         attn._halo_packed_qkvg = packed
@@ -345,17 +344,15 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, h_valid, weight, targets_valid, softcap, ignore_index, chunk_size):
-        import triton
-        from liger_kernel.ops import cross_entropy as _lce
 
-        liger_cross_entropy_kernel = _lce.liger_cross_entropy_kernel
-        max_fused_size = getattr(_lce, "MAX_FUSED_SIZE", 65536 // 2)
+        liger_cross_entropy_kernel = _liger_ce.liger_cross_entropy_kernel
+        max_fused_size = getattr(_liger_ce, "MAX_FUSED_SIZE", 65536 // 2)
         infer_device_arch = getattr(
-            _lce,
+            _liger_ce,
             "infer_device_arch",
             lambda: "blackwell" if torch.cuda.get_device_capability()[0] >= 10 else "hopper",
         )
-        is_hip = getattr(_lce, "is_hip", lambda: False)
+        is_hip = getattr(_liger_ce, "is_hip", lambda: False)
 
         M, _H = h_valid.shape
         V = weight.shape[0]
@@ -445,9 +442,9 @@ def _fast_muse_frozen_head_ce_sum(head, transform, flat_hidden, flat_targets, fr
         return None
     V = int(head.weight.shape[0])
     elem_b = flat_hidden.element_size()
-    override = os.environ.get("HALO_MUSE_FAST_CE_CHUNK")
-    if override is not None and override.strip() != "":
-        chunk = max(1, int(override.strip()))
+    override = env_int("HALO_MUSE_FAST_CE_CHUNK", None)
+    if override is not None:
+        chunk = max(1, override)
     else:
         dev = flat_hidden.device
         total_mem = torch.cuda.get_device_properties(dev).total_memory
@@ -504,7 +501,7 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
 
     orig_gc = getattr(model, "_halo_orig_layer_gc", None)
     if orig_gc is None:
-        cur = [bool(getattr(l, "gradient_checkpointing", False)) for l in layers]
+        cur = [bool(getattr(layer, "gradient_checkpointing", False)) for layer in layers]
         if not any(cur):
             return
         orig_gc = cur
@@ -518,10 +515,10 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
         return
 
     if not is_train:
-        for l, flag in zip(layers, orig_gc):
-            l.gradient_checkpointing = flag
-            l._halo_attn_only_gc = False
-            mlp = getattr(l, "mlp", None)
+        for layer, flag in zip(layers, orig_gc, strict=False):
+            layer.gradient_checkpointing = flag
+            layer._halo_attn_only_gc = False
+            mlp = getattr(layer, "mlp", None)
             if mlp is not None:
                 mlp._halo_mlp_gu_ckpt = False
         model._halo_sel_gc_last_applied = state_key
@@ -535,18 +532,18 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
     plan = cache.get(shape_key)
     if plan is None:
         L = len(layers)
-        override = os.environ.get("HALO_MUSE_UNCKPT_LAYERS")
-        if override is not None and override.strip() != "":
-            n_nogc = max(0, min(L, int(override.strip())))
+        override = env_int("HALO_MUSE_UNCKPT_LAYERS", None)
+        if override is not None:
+            n_nogc = max(0, min(L, override))
             plan = (L - n_nogc, 0, 0, n_nogc)
         else:
             total_bytes = torch.cuda.get_device_properties(device).total_memory
             base_alloc = torch.cuda.memory_allocated(device)
-            safety_gib = float(os.environ.get("HALO_MUSE_GC_SAFETY_GIB", "3.6"))
+            safety_gib = env_float("HALO_MUSE_GC_SAFETY_GIB", 3.6)
             safety_bytes = int(safety_gib * (1024**3))
             cfg = lm.config
             H = int(getattr(cfg, "hidden_size", 6656))
-            I = int(getattr(cfg, "intermediate_size", 19968))
+            inter_dim = int(getattr(cfg, "intermediate_size", 19968))
             head_dim = int(getattr(cfg, "head_dim", H // max(1, int(getattr(cfg, "num_attention_heads", 32)))))
             Dq = int(getattr(cfg, "num_attention_heads", 32)) * head_dim
             Dkv = int(getattr(cfg, "num_key_value_heads", 2)) * head_dim
@@ -571,16 +568,16 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
             use_gu_replay = _env_flag("HALO_MUSE_GU_REPLAY", True) and use_attn_gc
             use_mid_gc = _env_flag("HALO_MUSE_MID_GC", False) and mlp_frozen and not use_attn_gc
             if use_attn_gc:
-                gu_scale = float(os.environ.get("HALO_MUSE_GUREPLAY_SCALE", "1.06"))
-                attngc_scale = float(os.environ.get("HALO_MUSE_ATTNGC_SCALE", "1.06"))
-                nogc_scale = float(os.environ.get("HALO_MUSE_NOGC_SCALE", "1.15"))
+                gu_scale = env_float("HALO_MUSE_GUREPLAY_SCALE", 1.06)
+                attngc_scale = env_float("HALO_MUSE_ATTNGC_SCALE", 1.06)
+                nogc_scale = env_float("HALO_MUSE_NOGC_SCALE", 1.15)
                 per_gu_bytes = int(gu_scale * n_tokens * 2 * (2.0 * H))
-                per_attngc_bytes = int(attngc_scale * n_tokens * 2 * (1.0 * H + 2.0 * I))
+                per_attngc_bytes = int(attngc_scale * n_tokens * 2 * (1.0 * H + 2.0 * inter_dim))
                 per_nogc_extra = int(nogc_scale * n_tokens * 2 * (2.5 * H + 4.0 * Dq + 2.2 * Dkv))
                 if use_gu_replay:
                     # Reserve excess transient replay peak (recomputed gate_up + d_gate_up = 4*I bf16) above safety_bytes:
                     # 0 GiB for N<=8192 (zero slowdown on 1k-8k), 0.44 GiB @ 16k, 2.88 GiB @ 32k (eliminates 32k OOM!).
-                    gu_ws = max(0, int(n_tokens * 2 * (4.0 * I)) - int(2.0 * (1024**3)))
+                    gu_ws = max(0, int(n_tokens * 2 * (4.0 * inter_dim)) - int(2.0 * (1024**3)))
                     avail_gu = max(0, avail - gu_ws)
                     if avail_gu >= per_gu_bytes:
                         n_active = min(L, avail_gu // max(1, per_gu_bytes))
@@ -616,8 +613,8 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
                     n_full_gc = L - n_active
                     plan = (n_full_gc, 0, n_attn_gc, n_nogc)
             elif use_mid_gc:
-                per_mid_bytes = int(1.05 * n_tokens * 2 * (4.0 * H + 3.8 * Dq + 2.0 * Dkv + 0.5 * I))
-                per_nogc_extra = int(1.05 * n_tokens * 2 * (2.0 * I))
+                per_mid_bytes = int(1.05 * n_tokens * 2 * (4.0 * H + 3.8 * Dq + 2.0 * Dkv + 0.5 * inter_dim))
+                per_nogc_extra = int(1.05 * n_tokens * 2 * (2.0 * inter_dim))
                 n_mid_plus_nogc = min(L, avail // max(1, per_mid_bytes))
                 rem = max(0, avail - n_mid_plus_nogc * per_mid_bytes)
                 n_nogc = min(n_mid_plus_nogc, rem // max(1, per_nogc_extra))
@@ -626,7 +623,7 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
                 plan = (n_full_gc, n_mid, 0, n_nogc)
             else:
                 # Without FP32 x_lora & o_x pinning, per-layer nogc drops by ~2*H + 2*Dq bf16-equiv!
-                per_full_bytes = int(1.04 * n_tokens * 2 * (4.0 * H + 3.6 * Dq + 2.0 * Dkv + 2.2 * I))
+                per_full_bytes = int(1.04 * n_tokens * 2 * (4.0 * H + 3.6 * Dq + 2.0 * Dkv + 2.2 * inter_dim))
                 n_nogc = min(L, avail // max(1, per_full_bytes))
                 plan = (L - n_nogc, 0, 0, n_nogc)
 
@@ -647,31 +644,31 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
     n_full_gc, n_mid, n_attn_gc, n_nogc = plan
     mid_end = n_full_gc + n_mid
     attn_end = mid_end + n_attn_gc
-    for idx, (l, flag) in enumerate(zip(layers, orig_gc)):
-        mlp = getattr(l, "mlp", None)
+    for idx, (layer, flag) in enumerate(zip(layers, orig_gc, strict=False)):
+        mlp = getattr(layer, "mlp", None)
         if idx < n_full_gc:
-            l.gradient_checkpointing = flag
-            l._halo_attn_only_gc = False
+            layer.gradient_checkpointing = flag
+            layer._halo_attn_only_gc = False
             if mlp is not None:
                 mlp._halo_mlp_gu_ckpt = False
         elif idx < mid_end:
-            l.gradient_checkpointing = False
-            l._halo_attn_only_gc = True
+            layer.gradient_checkpointing = False
+            layer._halo_attn_only_gc = True
             if mlp is not None:
                 mlp._halo_mlp_gu_ckpt = True
         elif idx < attn_end:
-            l.gradient_checkpointing = False
-            l._halo_attn_only_gc = True
+            layer.gradient_checkpointing = False
+            layer._halo_attn_only_gc = True
             if mlp is not None:
                 mlp._halo_mlp_gu_ckpt = False
         else:
-            l.gradient_checkpointing = False
-            l._halo_attn_only_gc = False
+            layer.gradient_checkpointing = False
+            layer._halo_attn_only_gc = False
             if mlp is not None:
                 mlp._halo_mlp_gu_ckpt = False
-        attn = getattr(l, "self_attn", None)
+        attn = getattr(layer, "self_attn", None)
         if attn is not None:
-            attn._halo_skip_gate_clone = bool(l.gradient_checkpointing or l._halo_attn_only_gc)
+            attn._halo_skip_gate_clone = bool(layer.gradient_checkpointing or layer._halo_attn_only_gc)
     model._halo_sel_gc_last_applied = state_key
 
 
@@ -1133,11 +1130,11 @@ def apply_muse_glimmer_patches() -> None:
 
     muse_modeling.MuseGlimmerModelOutputWithPast.image_hidden_states = property(_safe_image_hidden_states)
     muse_modeling.MuseGlimmerCausalLMOutputWithPast.image_hidden_states = property(_safe_image_hidden_states)
-    muse_modeling.MuseGlimmerRMSNorm.forward = _muse_rmsnorm_forward
-    muse_modeling.MuseGlimmerTextCenteredRMSNorm.forward = _muse_centered_rmsnorm_forward
-    muse_modeling.MuseGlimmerTextMLP.forward = _muse_text_mlp_forward
-    muse_modeling.MuseGlimmerModel.forward = _muse_model_forward
-    muse_modeling.MuseGlimmerForConditionalGeneration.forward = _muse_causal_forward
-    muse_modeling.MuseGlimmerTextAttention.forward = _muse_text_attention_forward
+    patch_layer_forward(muse_modeling.MuseGlimmerRMSNorm, _muse_rmsnorm_forward)
+    patch_layer_forward(muse_modeling.MuseGlimmerTextCenteredRMSNorm, _muse_centered_rmsnorm_forward)
+    patch_layer_forward(muse_modeling.MuseGlimmerTextMLP, _muse_text_mlp_forward)
+    patch_layer_forward(muse_modeling.MuseGlimmerModel, _muse_model_forward)
+    patch_layer_forward(muse_modeling.MuseGlimmerForConditionalGeneration, _muse_causal_forward)
+    patch_layer_forward(muse_modeling.MuseGlimmerTextAttention, _muse_text_attention_forward)
     patch_layer_forward(muse_modeling.MuseGlimmerTextDecoderLayer, _muse_decoder_layer_forward)
     _PATCHED = True

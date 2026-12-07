@@ -109,3 +109,7 @@ def test_muse_glimmer_head_transform():
     assert transform.softcap == cfg.text_config.final_logit_softcapping
     verified = verify_head_transform(MuseGlimmerForConditionalGeneration, cfg)
     assert verified == transform
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

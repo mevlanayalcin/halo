@@ -18,10 +18,11 @@ All three operators fall back to exact PyTorch fp32 math on CPU or when Triton i
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import torch
+
+from halo.env import env_flag
 
 try:
     import triton
@@ -36,7 +37,7 @@ except ImportError:
 
 def muse_glimmer_fused_enabled() -> bool:
     """Enabled by default; set ``HALO_MUSE_FUSED_KERNELS=0`` to force stock/Liger eager path."""
-    return os.environ.get("HALO_MUSE_FUSED_KERNELS", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_MUSE_FUSED_KERNELS", default=True)
 
 
 def _use_triton(tensor: torch.Tensor) -> bool:
@@ -1314,16 +1315,16 @@ if _HAS_TRITON:
         out_ptr,
         stride_gu_row,
         stride_out_row,
-        I: tl.constexpr,
+        inter_dim: tl.constexpr,
         BLOCK: tl.constexpr,
     ):
         row = tl.program_id(0)
         blk = tl.program_id(1)
         cols = blk * BLOCK + tl.arange(0, BLOCK)
-        mask = cols < I
+        mask = cols < inter_dim
         base = row * stride_gu_row
         g = tl.load(gu_ptr + base + cols, mask=mask, other=0.0).to(tl.float32)
-        u = tl.load(gu_ptr + base + I + cols, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(gu_ptr + base + inter_dim + cols, mask=mask, other=0.0).to(tl.float32)
         s = tl.sigmoid(g)
         y = g * s * u
         tl.store(out_ptr + row * stride_out_row + cols, y, mask=mask)
@@ -1336,24 +1337,24 @@ if _HAS_TRITON:
         stride_dy_row,
         stride_gu_row,
         stride_dgu_row,
-        I: tl.constexpr,
+        inter_dim: tl.constexpr,
         BLOCK: tl.constexpr,
     ):
         row = tl.program_id(0)
         blk = tl.program_id(1)
         cols = blk * BLOCK + tl.arange(0, BLOCK)
-        mask = cols < I
+        mask = cols < inter_dim
         g_base = row * stride_gu_row
         dy = tl.load(dy_ptr + row * stride_dy_row + cols, mask=mask, other=0.0).to(tl.float32)
         g = tl.load(gu_ptr + g_base + cols, mask=mask, other=0.0).to(tl.float32)
-        u = tl.load(gu_ptr + g_base + I + cols, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(gu_ptr + g_base + inter_dim + cols, mask=mask, other=0.0).to(tl.float32)
         s = tl.sigmoid(g)
         gs = g * s
         dg = dy * u * (s * (1.0 + g * (1.0 - s)))
         du = dy * gs
         d_base = row * stride_dgu_row
         tl.store(dgu_ptr + d_base + cols, dg, mask=mask)
-        tl.store(dgu_ptr + d_base + I + cols, du, mask=mask)
+        tl.store(dgu_ptr + d_base + inter_dim + cols, du, mask=mask)
 
 
 class _FusedPackedSiLUMulFn(torch.autograd.Function):
@@ -1361,43 +1362,43 @@ class _FusedPackedSiLUMulFn(torch.autograd.Function):
     def forward(ctx: Any, gu: torch.Tensor) -> torch.Tensor:
         orig_shape = gu.shape[:-1]
         two_i = gu.shape[-1]
-        I = two_i // 2
+        inter_dim = two_i // 2
         gu2d = gu.reshape(-1, two_i)
         if not gu2d.is_contiguous():
             gu2d = gu2d.contiguous()
         M = gu2d.shape[0]
-        out2d = torch.empty((M, I), device=gu.device, dtype=gu.dtype)
-        if M > 0 and I > 0:
+        out2d = torch.empty((M, inter_dim), device=gu.device, dtype=gu.dtype)
+        if M > 0 and inter_dim > 0:
             block = 1024
-            grid = (M, (I + block - 1) // block)
+            grid = (M, (inter_dim + block - 1) // block)
             _packed_silu_mul_fwd_kernel[grid](
-                gu2d, out2d, gu2d.stride(0), out2d.stride(0), I=I, BLOCK=block, num_warps=8
+                gu2d, out2d, gu2d.stride(0), out2d.stride(0), inter_dim=inter_dim, BLOCK=block, num_warps=8
             )
         ctx.save_for_backward(gu2d)
         ctx.orig_shape = orig_shape
-        ctx.I = I
-        return out2d.view(*orig_shape, I)
+        ctx.inter_dim = inter_dim
+        return out2d.view(*orig_shape, inter_dim)
 
     @staticmethod
     def backward(ctx: Any, dy: torch.Tensor):
         (gu2d,) = ctx.saved_tensors
-        I = ctx.I
-        dy2d = dy.reshape(-1, I)
+        inter_dim = ctx.inter_dim
+        dy2d = dy.reshape(-1, inter_dim)
         if not dy2d.is_contiguous():
             dy2d = dy2d.contiguous()
         M = gu2d.shape[0]
         dgu2d = torch.empty_like(gu2d)
-        if M > 0 and I > 0:
+        if M > 0 and inter_dim > 0:
             block = 1024
-            grid = (M, (I + block - 1) // block)
+            grid = (M, (inter_dim + block - 1) // block)
             _packed_silu_mul_bwd_kernel[grid](
-                dy2d, gu2d, dgu2d, dy2d.stride(0), gu2d.stride(0), dgu2d.stride(0), I=I, BLOCK=block, num_warps=8
+                dy2d, gu2d, dgu2d, dy2d.stride(0), gu2d.stride(0), dgu2d.stride(0), inter_dim=inter_dim, BLOCK=block, num_warps=8
             )
-        return dgu2d.view(*ctx.orig_shape, 2 * I)
+        return dgu2d.view(*ctx.orig_shape, 2 * inter_dim)
 
 
 def fused_packed_silu_mul(gu: torch.Tensor) -> torch.Tensor:
-    """Zero-copy Triton ``F.silu(gu[..., :I]) * gu[..., I:]`` on contiguous packed ``[gate; up]`` projection output."""
+    """Zero-copy Triton ``F.silu(gu[..., :inter_dim]) * gu[..., inter_dim:]`` on contiguous packed ``[gate; up]`` projection output."""
     if _use_triton(gu) and gu.shape[-1] % 2 == 0:
         return _FusedPackedSiLUMulFn.apply(gu)
     g, u = gu.chunk(2, dim=-1)
@@ -1406,7 +1407,7 @@ def fused_packed_silu_mul(gu: torch.Tensor) -> torch.Tensor:
 
 class _FrozenPackedMLPReplayFn(torch.autograd.Function):
     """Single-autograd-node frozen packed SwiGLU MLP with W_gu-only replay in backward.
-    Saves only (x, w_gu, w_down) instead of [M, 2*I] gate_up (7x smaller activation footprint),
+    Saves only (x, w_gu, w_down) instead of [M, 2*inter_dim] gate_up (7x smaller activation footprint),
     skipping W_down recompute, z recompute, and torch.utils.checkpoint overhead."""
 
     @staticmethod
@@ -1415,17 +1416,17 @@ class _FrozenPackedMLPReplayFn(torch.autograd.Function):
         x2d = x.reshape(-1, x.shape[-1])
         gu2d = torch.nn.functional.linear(x2d, w_gu)
         two_i = gu2d.shape[-1]
-        I = two_i // 2
+        inter_dim = two_i // 2
         if not gu2d.is_contiguous():
             gu2d = gu2d.contiguous()
         M = gu2d.shape[0]
         if _use_triton(gu2d) and two_i % 2 == 0:
-            z2d = torch.empty((M, I), device=gu2d.device, dtype=gu2d.dtype)
-            if M > 0 and I > 0:
+            z2d = torch.empty((M, inter_dim), device=gu2d.device, dtype=gu2d.dtype)
+            if M > 0 and inter_dim > 0:
                 block = 1024
-                grid = (M, (I + block - 1) // block)
+                grid = (M, (inter_dim + block - 1) // block)
                 _packed_silu_mul_fwd_kernel[grid](
-                    gu2d, z2d, gu2d.stride(0), z2d.stride(0), I=I, BLOCK=block, num_warps=8
+                    gu2d, z2d, gu2d.stride(0), z2d.stride(0), inter_dim=inter_dim, BLOCK=block, num_warps=8
                 )
         else:
             g, u = gu2d.chunk(2, dim=-1)
@@ -1449,15 +1450,15 @@ class _FrozenPackedMLPReplayFn(torch.autograd.Function):
         if not dz2d.is_contiguous():
             dz2d = dz2d.contiguous()
         two_i = gu2d.shape[-1]
-        I = two_i // 2
+        inter_dim = two_i // 2
         M = gu2d.shape[0]
         if _use_triton(gu2d) and two_i % 2 == 0:
             dgu2d = torch.empty_like(gu2d)
-            if M > 0 and I > 0:
+            if M > 0 and inter_dim > 0:
                 block = 1024
-                grid = (M, (I + block - 1) // block)
+                grid = (M, (inter_dim + block - 1) // block)
                 _packed_silu_mul_bwd_kernel[grid](
-                    dz2d, gu2d, dgu2d, dz2d.stride(0), gu2d.stride(0), dgu2d.stride(0), I=I, BLOCK=block, num_warps=8
+                    dz2d, gu2d, dgu2d, dz2d.stride(0), gu2d.stride(0), dgu2d.stride(0), inter_dim=inter_dim, BLOCK=block, num_warps=8
                 )
         else:
             gu_req = gu2d.detach().requires_grad_(True)
