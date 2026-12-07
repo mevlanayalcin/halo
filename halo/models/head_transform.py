@@ -8,15 +8,14 @@ from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
+from liger_kernel.transformers.functional import liger_fused_linear_cross_entropy
 from transformers.modeling_outputs import BaseModelOutputWithPast
 
+from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.models.introspection.config_access import get_config_field, text_config
 from halo.models.introspection.model_classes import transformers_model_class
 from halo.models.introspection.module_tree import hidden_state_backbone, module_path
 from halo.models.introspection.unwrapping import base_transformers_model
-from liger_kernel.transformers.functional import liger_fused_linear_cross_entropy
-
-from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.subclass_registry import build_class_claim_map
 
 
