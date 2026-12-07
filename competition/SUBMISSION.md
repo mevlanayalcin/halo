@@ -41,6 +41,8 @@ python competition/bench_opt_mistral.py --base-commit 37fee13fca39a47b7ee4d3b357
 
 ## Platforms used
 
+- **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
+
 - **Nebius:** official 3-repeat interleaved `1x RTX 6000 PRO` baseline and v1 benchmark sweeps on Nebius AI Cloud (`eu-south1`) using `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
 - **Modal:** iterative B200/RTX kernel profiling and numerical parity verification during development of `opt-mistral`.
 
