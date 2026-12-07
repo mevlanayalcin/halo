@@ -8,7 +8,6 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
-import threading
 from collections.abc import Callable
 
 import torch
@@ -18,7 +17,13 @@ from transformers.modeling_layers import GradientCheckpointingLayer
 
 logger = logging.getLogger(__name__)
 
-from halo.kernels.recompute_scope import RecomputeScope, active_recompute_scope, in_backward_pass  # noqa: F401
+from halo.kernels.recompute_scope import (  # noqa: F401
+    RecomputeScope,
+    active_recompute_scope,
+    counts_toward_expert_load,
+    current_graph_task,
+    in_backward_pass,
+)
 
 
 def scoped_checkpoint_func(inner: Callable) -> Callable:
