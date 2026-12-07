@@ -372,11 +372,6 @@ def _compact_adaptive_head_ce_sum(
 
     kept_hidden = flat_hidden.index_select(0, keep_idx)
     kept_targets = flat_targets.index_select(0, keep_idx)
-    fast_loss = _fast_chunked_frozen_ce_sum(
-        head, transform, kept_hidden, kept_targets, frozen_head=frozen_head, return_token_accuracy=return_token_accuracy
-    )
-    if fast_loss is not None:
-        return fast_loss, None, valid_count
     est_bytes = valid_count * head.out_features * kept_hidden.element_size()
 
     if est_bytes <= _head_dense_max_bytes():
@@ -393,6 +388,12 @@ def _compact_adaptive_head_ce_sum(
             tok_acc = (logits.detach().argmax(dim=-1) == kept_targets).sum().float() / valid_count
         loss_sum = _get_liger_ce_sum(transform.softcap)(logits, kept_targets).float().sum()
         return loss_sum, tok_acc, valid_count
+
+    fast_loss = _fast_chunked_frozen_ce_sum(
+        head, transform, kept_hidden, kept_targets, frozen_head=frozen_head, return_token_accuracy=return_token_accuracy
+    )
+    if fast_loss is not None:
+        return fast_loss, None, valid_count
 
     loss_sum, predicted = fused_head_ce_sum(
         head,
@@ -487,16 +488,18 @@ def _patch_gemma4_fused_head() -> None:
             apply_distributed_selective_gc(self, int(input_ids.numel()), input_ids.device)
         elif inputs_embeds is not None:
             apply_distributed_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
-        global _GEMMA4_UNPADDED_CAUSAL
-        _prev_unpadded = _GEMMA4_UNPADDED_CAUSAL
-        _text_cfg = getattr(self.config, 'text_config', self.config)
-        _is_plain_sdpa = getattr(_text_cfg, '_attn_implementation', None) == 'sdpa'
+        _text_cfg = getattr(self.config, "text_config", self.config)
+        _is_plain_sdpa = getattr(_text_cfg, "_attn_implementation", None) == "sdpa"
         _pos_ok = position_ids is None or (
             isinstance(position_ids, torch.Tensor)
             and position_ids.ndim == 2
-            and position_ids.shape[1] > 1
-            and bool((position_ids[:, 1:] == position_ids[:, :-1] + 1).all())
-            and bool((position_ids[:, 0] == 0).all())
+            and (
+                position_ids.shape[1] <= 1
+                or (
+                    bool((position_ids[:, 1:] == position_ids[:, :-1] + 1).all())
+                    and bool((position_ids[:, 0] == 0).all())
+                )
+            )
         )
         _mask_ok = (
             attention_mask is None
@@ -511,34 +514,34 @@ def _patch_gemma4_fused_head() -> None:
             and pixel_values_videos is None
             and input_features is None
             and cache is None
+            and not use_cache
+            and not isinstance(attention_mask, dict)
+            and kwargs.get("cu_seq_lens_q") is None
+            and kwargs.get("cu_seq_lens_k") is None
         )
-        _attn_mask_arg = {'full_attention': None, 'sliding_attention': None} if (_is_unpadded and _gemma4_has_fa2()) else attention_mask
-        _GEMMA4_UNPADDED_CAUSAL = _is_unpadded
-        try:
-            outputs = self.model(
-                input_ids=input_ids,
-                pixel_values=pixel_values,
-                pixel_values_videos=pixel_values_videos,
-                input_features=input_features,
-                attention_mask=_attn_mask_arg,
-                input_features_mask=input_features_mask,
-                position_ids=position_ids,
-                cache=cache,
-                mm_token_type_ids=mm_token_type_ids,
-                inputs_embeds=inputs_embeds,
-                per_layer_inputs=per_layer_inputs,
-                labels=labels,
-                use_cache=use_cache,
-                image_position_ids=image_position_ids,
-                video_position_ids=video_position_ids,
-                num_frames_per_video=num_frames_per_video,
-                mm_encoder_outputs=mm_encoder_outputs,
-                logits_to_keep=logits_to_keep,
-                return_dict=True,
-                **kwargs,
-            )
-        finally:
-            _GEMMA4_UNPADDED_CAUSAL = _prev_unpadded
+        _attn_mask_arg = {"full_attention": None, "sliding_attention": None} if (_is_unpadded and _gemma4_has_fa2()) else attention_mask
+        outputs = self.model(
+            input_ids=input_ids,
+            pixel_values=pixel_values,
+            pixel_values_videos=pixel_values_videos,
+            input_features=input_features,
+            attention_mask=_attn_mask_arg,
+            input_features_mask=input_features_mask,
+            position_ids=position_ids,
+            cache=cache,
+            mm_token_type_ids=mm_token_type_ids,
+            inputs_embeds=inputs_embeds,
+            per_layer_inputs=per_layer_inputs,
+            labels=labels,
+            use_cache=use_cache,
+            image_position_ids=image_position_ids,
+            video_position_ids=video_position_ids,
+            num_frames_per_video=num_frames_per_video,
+            mm_encoder_outputs=mm_encoder_outputs,
+            logits_to_keep=logits_to_keep,
+            return_dict=True,
+            **kwargs,
+        )
         hidden_states = outputs.last_hidden_state
         if shift_labels is None:
             flat_hidden = hidden_states[:, :-1, :].reshape(-1, hidden_states.shape[-1])
@@ -589,11 +592,12 @@ def _patch_gemma4_fused_head() -> None:
 
 
 
-_GEMMA4_UNPADDED_CAUSAL: bool = False
-
-
 def _gemma4_sdpa_fast_enabled() -> bool:
     return os.environ.get("HALO_GEMMA4_SDPA_FAST", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _gemma4_packed_lora_enabled() -> bool:
+    return os.environ.get("HALO_GEMMA4_PACKED_LORA", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _gemma4_has_fa2() -> bool:
@@ -604,10 +608,259 @@ def _gemma4_has_fa2() -> bool:
         return False
 
 
+def _gemma4_is_plain_frozen_linear(mod) -> bool:
+    return (
+        type(mod) is torch.nn.Linear
+        and mod.bias is None
+        and not mod.weight.requires_grad
+        and mod.weight.is_cuda
+    )
+
+
+def _gemma4_extract_vanilla_lora(mod):
+    if mod is None or not hasattr(mod, "base_layer") or not hasattr(mod, "lora_A") or not hasattr(mod, "lora_B"):
+        return None
+    if getattr(mod, "merged", False) or getattr(mod, "disable_adapters", False):
+        return None
+    active = getattr(mod, "active_adapters", None)
+    if not active or len(active) != 1:
+        return None
+    name = active[0]
+    if name not in mod.lora_A or name not in mod.lora_B:
+        return None
+    dora_dict = getattr(mod, "use_dora", None)
+    if dora_dict is not None and name in dora_dict and dora_dict[name]:
+        return None
+    drop_dict = getattr(mod, "lora_dropout", None)
+    drop = drop_dict[name] if (drop_dict is not None and name in drop_dict) else None
+    if drop is not None and not isinstance(drop, torch.nn.Identity) and float(getattr(drop, "p", 0.0)) > 0.0:
+        return None
+    base = mod.base_layer
+    if not _gemma4_is_plain_frozen_linear(base):
+        return None
+    a = mod.lora_A[name]
+    b = mod.lora_B[name]
+    if type(a) is not torch.nn.Linear or type(b) is not torch.nn.Linear or a.bias is not None or b.bias is not None:
+        return None
+    s = float(mod.scaling[name])
+    return base, a, b, s
+
+
+def _gemma4_pack_frozen_weights(owner, attr: str, bases: tuple[torch.nn.Linear, ...]):
+    in_dim = bases[0].weight.shape[1]
+    dtype = bases[0].weight.dtype
+    device = bases[0].weight.device
+    if any(b.weight.shape[1] != in_dim or b.weight.dtype != dtype or b.weight.device != device for b in bases):
+        return None
+    widths = tuple(b.weight.shape[0] for b in bases)
+    total_out = sum(widths)
+    cached = getattr(owner, attr, None)
+    if (
+        cached is not None
+        and cached.shape == (total_out, in_dim)
+        and cached.data_ptr() == bases[0].weight.data_ptr()
+        and cached.dtype == dtype
+        and cached.device == device
+    ):
+        return cached, widths
+    if len({b.weight.data_ptr() for b in bases}) != len(bases):
+        return None
+    with torch.no_grad():
+        packed = torch.cat([b.weight.data for b in bases], dim=0).contiguous()
+        off = 0
+        for b, w in zip(bases, widths):
+            b.weight.data = packed[off : off + w]
+            off += w
+        setattr(owner, attr, packed)
+    return packed, widths
+
+
+class _Gemma4Packed2ProjLinearLoRAFn(torch.autograd.Function):
+    """Fused frozen packed QK GEMM + BF16 Tensor-Core in-place LoRA addmm for k_eq_v global layers."""
+
+    @staticmethod
+    def forward(ctx, x, w_packed, widths, wa1, wa2, wb1, wb2, s1, s2):
+        orig_shape = x.shape
+        x2 = x.reshape(-1, orig_shape[-1])
+        x_dt = x2.dtype
+        w1, w2 = widths
+        y2 = F.linear(x2, w_packed)
+        w_a = torch.cat((wa1, wa2), dim=0)
+        w_a_c = w_a if w_a.dtype == x_dt else w_a.to(x_dt)
+        r1, r2 = wa1.shape[0], wa2.shape[0]
+        h1, h2 = F.linear(x2, w_a_c).split((r1, r2), dim=-1)
+        wb1_c = wb1 if wb1.dtype == x_dt else wb1.to(x_dt)
+        wb2_c = wb2 if wb2.dtype == x_dt else wb2.to(x_dt)
+        torch.addmm(y2[:, :w1], h1, wb1_c.T, alpha=s1, out=y2[:, :w1])
+        torch.addmm(y2[:, w1:], h2, wb2_c.T, alpha=s2, out=y2[:, w1:])
+        ctx.orig_shape = orig_shape
+        ctx.scales = (s1, s2)
+        ctx.ranks = (r1, r2)
+        ctx.widths = (w1, w2)
+        ctx.w_dtypes = (wa1.dtype, wa2.dtype, wb1.dtype, wb2.dtype)
+        ctx.save_for_backward(x2, h1, h2, w_packed, w_a_c, wb1_c, wb2_c)
+        y = y2.view(*orig_shape[:-1], w1 + w2)
+        return y.split((w1, w2), dim=-1)
+
+    @staticmethod
+    def backward(ctx, gd1, gd2):
+        x2, h1, h2, w_packed, w_a_c, wb1_c, wb2_c = ctx.saved_tensors
+        s1, s2 = ctx.scales
+        r1, r2 = ctx.ranks
+        w1, w2 = ctx.widths
+        dt_a1, dt_a2, dt_b1, dt_b2 = ctx.w_dtypes
+        x_dt = x2.dtype
+        g1 = gd1.reshape(-1, w1)
+        g2 = gd2.reshape(-1, w2)
+        if g1.dtype != x_dt:
+            g1 = g1.to(x_dt)
+        if g2.dtype != x_dt:
+            g2 = g2.to(x_dt)
+        dwb1 = (g1.T @ h1) * s1
+        dwb2 = (g2.T @ h2) * s2
+        if dwb1.dtype != dt_b1:
+            dwb1 = dwb1.to(dt_b1)
+        if dwb2.dtype != dt_b2:
+            dwb2 = dwb2.to(dt_b2)
+        dha = torch.cat(((g1 @ wb1_c) * s1, (g2 @ wb2_c) * s2), dim=-1)
+        dwa = dha.T @ x2
+        dwa1, dwa2 = dwa.split((r1, r2), dim=0)
+        if dwa1.dtype != dt_a1:
+            dwa1 = dwa1.to(dt_a1)
+        if dwa2.dtype != dt_a2:
+            dwa2 = dwa2.to(dt_a2)
+        dx = None
+        if ctx.needs_input_grad[0]:
+            gy_all = torch.cat((g1, g2), dim=-1)
+            dx2 = F.linear(gy_all, w_packed.T)
+            torch.addmm(dx2, dha, w_a_c, out=dx2)
+            dx = dx2.view(*ctx.orig_shape)
+            if dx.dtype != gd1.dtype:
+                dx = dx.to(gd1.dtype)
+        return dx, None, None, dwa1, dwa2, dwb1, dwb2, None, None
+
+
+class _Gemma4Packed3ProjLinearLoRAFn(torch.autograd.Function):
+    """Fused frozen packed QKV GEMM + BF16 Tensor-Core in-place LoRA addmm for sliding layers."""
+
+    @staticmethod
+    def forward(ctx, x, w_packed, widths, wa1, wa2, wa3, wb1, wb2, wb3, s1, s2, s3):
+        orig_shape = x.shape
+        x2 = x.reshape(-1, orig_shape[-1])
+        x_dt = x2.dtype
+        w1, w2, w3 = widths
+        y2 = F.linear(x2, w_packed)
+        w_a = torch.cat((wa1, wa2, wa3), dim=0)
+        w_a_c = w_a if w_a.dtype == x_dt else w_a.to(x_dt)
+        r1, r2, r3 = wa1.shape[0], wa2.shape[0], wa3.shape[0]
+        h1, h2, h3 = F.linear(x2, w_a_c).split((r1, r2, r3), dim=-1)
+        wb1_c = wb1 if wb1.dtype == x_dt else wb1.to(x_dt)
+        wb2_c = wb2 if wb2.dtype == x_dt else wb2.to(x_dt)
+        wb3_c = wb3 if wb3.dtype == x_dt else wb3.to(x_dt)
+        torch.addmm(y2[:, :w1], h1, wb1_c.T, alpha=s1, out=y2[:, :w1])
+        torch.addmm(y2[:, w1 : w1 + w2], h2, wb2_c.T, alpha=s2, out=y2[:, w1 : w1 + w2])
+        torch.addmm(y2[:, w1 + w2 :], h3, wb3_c.T, alpha=s3, out=y2[:, w1 + w2 :])
+        ctx.orig_shape = orig_shape
+        ctx.scales = (s1, s2, s3)
+        ctx.ranks = (r1, r2, r3)
+        ctx.widths = (w1, w2, w3)
+        ctx.w_dtypes = (wa1.dtype, wa2.dtype, wa3.dtype, wb1.dtype, wb2.dtype, wb3.dtype)
+        ctx.save_for_backward(x2, h1, h2, h3, w_packed, w_a_c, wb1_c, wb2_c, wb3_c)
+        y = y2.view(*orig_shape[:-1], w1 + w2 + w3)
+        return y.split((w1, w2, w3), dim=-1)
+
+    @staticmethod
+    def backward(ctx, gd1, gd2, gd3):
+        x2, h1, h2, h3, w_packed, w_a_c, wb1_c, wb2_c, wb3_c = ctx.saved_tensors
+        s1, s2, s3 = ctx.scales
+        r1, r2, r3 = ctx.ranks
+        w1, w2, w3 = ctx.widths
+        dt_a1, dt_a2, dt_a3, dt_b1, dt_b2, dt_b3 = ctx.w_dtypes
+        x_dt = x2.dtype
+        g1 = gd1.reshape(-1, w1)
+        g2 = gd2.reshape(-1, w2)
+        g3 = gd3.reshape(-1, w3)
+        if g1.dtype != x_dt:
+            g1 = g1.to(x_dt)
+        if g2.dtype != x_dt:
+            g2 = g2.to(x_dt)
+        if g3.dtype != x_dt:
+            g3 = g3.to(x_dt)
+        dwb1 = (g1.T @ h1) * s1
+        dwb2 = (g2.T @ h2) * s2
+        dwb3 = (g3.T @ h3) * s3
+        if dwb1.dtype != dt_b1:
+            dwb1 = dwb1.to(dt_b1)
+        if dwb2.dtype != dt_b2:
+            dwb2 = dwb2.to(dt_b2)
+        if dwb3.dtype != dt_b3:
+            dwb3 = dwb3.to(dt_b3)
+        dha = torch.cat(((g1 @ wb1_c) * s1, (g2 @ wb2_c) * s2, (g3 @ wb3_c) * s3), dim=-1)
+        dwa = dha.T @ x2
+        dwa1, dwa2, dwa3 = dwa.split((r1, r2, r3), dim=0)
+        if dwa1.dtype != dt_a1:
+            dwa1 = dwa1.to(dt_a1)
+        if dwa2.dtype != dt_a2:
+            dwa2 = dwa2.to(dt_a2)
+        if dwa3.dtype != dt_a3:
+            dwa3 = dwa3.to(dt_a3)
+        dx = None
+        if ctx.needs_input_grad[0]:
+            gy_all = torch.cat((g1, g2, g3), dim=-1)
+            dx2 = F.linear(gy_all, w_packed.T)
+            torch.addmm(dx2, dha, w_a_c, out=dx2)
+            dx = dx2.view(*ctx.orig_shape)
+            if dx.dtype != gd1.dtype:
+                dx = dx.to(gd1.dtype)
+        return dx, None, None, dwa1, dwa2, dwa3, dwb1, dwb2, dwb3, None, None, None
+
+
+class _Gemma4Packed1ProjLinearLoRAFn(torch.autograd.Function):
+    """Fused frozen O-proj GEMM + BF16 Tensor-Core in-place LoRA addmm."""
+
+    @staticmethod
+    def forward(ctx, x, w_base, wa, wb, scale):
+        orig_shape = x.shape
+        x2 = x.reshape(-1, orig_shape[-1])
+        x_dt = x2.dtype
+        y2 = F.linear(x2, w_base)
+        wa_c = wa if wa.dtype == x_dt else wa.to(x_dt)
+        wb_c = wb if wb.dtype == x_dt else wb.to(x_dt)
+        ha = F.linear(x2, wa_c)
+        torch.addmm(y2, ha, wb_c.T, alpha=scale, out=y2)
+        ctx.scale = scale
+        ctx.w_dtypes = (wa.dtype, wb.dtype)
+        ctx.save_for_backward(x2, ha, w_base, wa_c, wb_c)
+        return y2.view(*orig_shape[:-1], w_base.shape[0])
+
+    @staticmethod
+    def backward(ctx, gy):
+        x2, ha, w_base, wa_c, wb_c = ctx.saved_tensors
+        s = ctx.scale
+        dt_a, dt_b = ctx.w_dtypes
+        x_dt = x2.dtype
+        gy2 = gy.reshape(-1, w_base.shape[0])
+        if gy2.dtype != x_dt:
+            gy2 = gy2.to(x_dt)
+        dwb = (gy2.T @ ha) * s
+        if dwb.dtype != dt_b:
+            dwb = dwb.to(dt_b)
+        dha = (gy2 @ wb_c) * s
+        dwa = dha.T @ x2
+        if dwa.dtype != dt_a:
+            dwa = dwa.to(dt_a)
+        dx = None
+        if ctx.needs_input_grad[0]:
+            dx2 = F.linear(gy2, w_base.T)
+            torch.addmm(dx2, dha, wa_c, out=dx2)
+            dx = dx2.view(*gy.shape[:-1], x2.shape[-1])
+            if dx.dtype != gy.dtype:
+                dx = dx.to(gy.dtype)
+        return dx, None, dwa, dwb, None
+
+
 def _patch_gemma4_sdpa_attention() -> None:
-    """When Gemma 4 runs on plain ``sdpa`` (e.g. ``HALO_FLEX_SLIDING=0`` on SM120), route unpadded causal
-    global layers (``head_dim=512``) through our O(N) Triton ``folded_gqa_causal_attention`` kernel and
-    unpadded causal sliding layers (``head_dim=256``) through FlashAttention-2 with ``window_size``."""
+    """GC-recompute-safe fast attention + packed BF16 QKV/QK/O LoRA for Gemma 4."""
     attn_cls = getattr(gemma4_modeling, "Gemma4TextAttention", None)
     if attn_cls is None:
         return
@@ -632,32 +885,42 @@ def _patch_gemma4_sdpa_attention() -> None:
         cache=None,
         **kwargs,
     ):
-        if (
-            not _gemma4_sdpa_fast_enabled()
-            or getattr(self.config, "_attn_implementation", None) != "sdpa"
-            or cache is not None
-            or kwargs.get("output_attentions", False)
-            or (self.training and float(getattr(self, "attention_dropout", 0.0)) > 0.0)
-            or not hidden_states.is_cuda
-        ):
+        if not hidden_states.is_cuda or getattr(self, "is_kv_shared_layer", False):
             return orig_attn_fwd(
                 self, hidden_states, position_embeddings, attention_mask, shared_kv_states, cache=cache, **kwargs
             )
 
+        fast_attn_ok = (
+            _gemma4_sdpa_fast_enabled()
+            and getattr(self.config, "_attn_implementation", None) == "sdpa"
+            and cache is None
+            and not kwargs.get("output_attentions", False)
+            and not (self.training and float(getattr(self, "attention_dropout", 0.0)) > 0.0)
+            and attention_mask is None
+        )
+        b_sz, seq_len = hidden_states.shape[0], hidden_states.shape[1]
         use_wide = (
-            not getattr(self, "is_sliding", False)
+            fast_attn_ok
+            and not getattr(self, "is_sliding", False)
             and int(getattr(self, "head_dim", 0)) == 512
             and wide_attention_kernel_enabled()
-            and (attention_mask is None or _GEMMA4_UNPADDED_CAUSAL)
+            and (b_sz * seq_len * seq_len >= 8_000_000)
         )
         use_fa2_sliding = (
-            bool(getattr(self, "is_sliding", False))
+            fast_attn_ok
+            and bool(getattr(self, "is_sliding", False))
             and _fa2_func is not None
             and getattr(self, "sliding_window", None) is not None
             and int(getattr(self, "head_dim", 0)) <= 256
-            and _GEMMA4_UNPADDED_CAUSAL
         )
-        if not (use_wide or use_fa2_sliding):
+
+        use_packed = _gemma4_packed_lora_enabled()
+        lq = _gemma4_extract_vanilla_lora(self.q_proj) if use_packed else None
+        lk = _gemma4_extract_vanilla_lora(self.k_proj) if use_packed else None
+        lv = _gemma4_extract_vanilla_lora(self.v_proj) if (use_packed and self.v_proj is not None) else None
+        lo = _gemma4_extract_vanilla_lora(self.o_proj) if use_packed else None
+
+        if not (use_wide or use_fa2_sliding or lq is not None or lo is not None):
             return orig_attn_fwd(
                 self, hidden_states, position_embeddings, attention_mask, shared_kv_states, cache=cache, **kwargs
             )
@@ -665,31 +928,61 @@ def _patch_gemma4_sdpa_attention() -> None:
         input_shape = hidden_states.shape[:-1]
         hidden_shape = (*input_shape, -1, self.head_dim)
         cos, sin = position_embeddings
-        query_states = self.q_proj(hidden_states).view(hidden_shape)
-        query_states = self.q_norm(query_states)
+
+        if self.v_proj is not None and lq is not None and lk is not None and lv is not None:
+            bq, aq, bq_b, sq = lq
+            bk, ak, bk_b, sk = lk
+            bv, av, bv_b, sv = lv
+            packed = _gemma4_pack_frozen_weights(self, "_halo_qkv_packed", (bq, bk, bv))
+            if packed is not None:
+                w_qkv, widths_qkv = packed
+                q_lin, k_lin, v_lin = _Gemma4Packed3ProjLinearLoRAFn.apply(
+                    hidden_states, w_qkv, widths_qkv, aq.weight, ak.weight, av.weight, bq_b.weight, bk_b.weight, bv_b.weight, sq, sk, sv
+                )
+            else:
+                q_lin = self.q_proj(hidden_states)
+                k_lin = self.k_proj(hidden_states)
+                v_lin = self.v_proj(hidden_states)
+        elif self.v_proj is None and lq is not None and lk is not None:
+            bq, aq, bq_b, sq = lq
+            bk, ak, bk_b, sk = lk
+            packed = _gemma4_pack_frozen_weights(self, "_halo_qk_packed", (bq, bk))
+            if packed is not None:
+                w_qk, widths_qk = packed
+                q_lin, k_lin = _Gemma4Packed2ProjLinearLoRAFn.apply(
+                    hidden_states, w_qk, widths_qk, aq.weight, ak.weight, bq_b.weight, bk_b.weight, sq, sk
+                )
+            else:
+                q_lin = self.q_proj(hidden_states)
+                k_lin = self.k_proj(hidden_states)
+            v_lin = None
+        else:
+            q_lin = self.q_proj(hidden_states)
+            k_lin = self.k_proj(hidden_states)
+            v_lin = self.v_proj(hidden_states) if self.v_proj is not None else None
+
+        query_states = self.q_norm(q_lin.view(hidden_shape))
         query_states = gemma4_modeling.apply_rotary_pos_emb(query_states, cos, sin, unsqueeze_dim=2)
-        query_states = query_states.transpose(1, 2)
+        key_raw = k_lin.view(hidden_shape)
+        value_raw = v_lin.view(hidden_shape) if v_lin is not None else key_raw
+        key_states = self.k_norm(key_raw)
+        key_states = gemma4_modeling.apply_rotary_pos_emb(key_states, cos, sin, unsqueeze_dim=2)
+        value_states = self.v_norm(value_raw)
 
-        if self.is_kv_shared_layer:
-            key_states, value_states = shared_kv_states[self.layer_type]
-        else:
-            key_states = self.k_proj(hidden_states).view(hidden_shape)
-            value_states = self.v_proj(hidden_states).view(hidden_shape) if self.v_proj is not None else key_states
-            key_states = self.k_norm(key_states)
-            key_states = gemma4_modeling.apply_rotary_pos_emb(key_states, cos, sin, unsqueeze_dim=2)
-            key_states = key_states.transpose(1, 2)
-            value_states = self.v_norm(value_states)
-            value_states = value_states.transpose(1, 2)
+        if self.store_full_length_kv or not use_fa2_sliding:
+            q_bhsd = query_states.transpose(1, 2)
+            k_bhsd = key_states.transpose(1, 2)
+            v_bhsd = value_states.transpose(1, 2)
+            if cache is not None:
+                k_bhsd, v_bhsd = cache.update(k_bhsd, v_bhsd, self.layer_idx, kwargs=kwargs)
+            if self.store_full_length_kv:
+                shared_kv_states[self.layer_type] = k_bhsd, v_bhsd
 
-        if self.store_full_length_kv:
-            shared_kv_states[self.layer_type] = key_states, value_states
-
+        attn_weights = None
         if use_wide:
-            attn_output = folded_gqa_causal_attention(query_states, key_states, value_states, float(self.scaling))
-        else:
-            q_fa = query_states.transpose(1, 2)
-            k_fa = key_states.transpose(1, 2)
-            v_fa = value_states.transpose(1, 2)
+            attn_output = folded_gqa_causal_attention(q_bhsd, k_bhsd, v_bhsd, float(self.scaling))
+        elif use_fa2_sliding:
+            q_fa, k_fa, v_fa = query_states, key_states, value_states
             if q_fa.dtype not in (torch.bfloat16, torch.float16):
                 q_fa = q_fa.to(torch.bfloat16)
                 k_fa = k_fa.to(torch.bfloat16)
@@ -706,10 +999,29 @@ def _patch_gemma4_sdpa_attention() -> None:
             )
             if attn_output.dtype != hidden_states.dtype:
                 attn_output = attn_output.to(hidden_states.dtype)
+        else:
+            attention_interface = gemma4_modeling.ALL_ATTENTION_FUNCTIONS.get_interface(
+                self.config._attn_implementation, gemma4_modeling.eager_attention_forward
+            )
+            attn_output, attn_weights = attention_interface(
+                self,
+                q_bhsd,
+                k_bhsd,
+                v_bhsd,
+                attention_mask,
+                dropout=self.attention_dropout if self.training else 0.0,
+                scaling=self.scaling,
+                sliding_window=self.sliding_window,
+                **kwargs,
+            )
 
         attn_output = attn_output.reshape(*input_shape, -1).contiguous()
-        attn_output = self.o_proj(attn_output)
-        return attn_output, None
+        if lo is not None:
+            bo, ao, bo_b, so = lo
+            attn_output = _Gemma4Packed1ProjLinearLoRAFn.apply(attn_output, bo.weight, ao.weight, bo_b.weight, so)
+        else:
+            attn_output = self.o_proj(attn_output)
+        return attn_output, attn_weights
 
     fast_attn_forward._halo_gemma4_sdpa_fast = True
     attn_cls.forward = fast_attn_forward
