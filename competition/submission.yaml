@@ -5,6 +5,7 @@ partner_tracks:
 - firecrawl
 - nebius
 - white-circle
+- lovable
 title: 'SystemsForge-Nemotron3-Nano-4B v7-Pure: 65-Family Pure-Attention Halo 1.3.0 LoRA (37.36%, 2.03x, 100% Compile)'
 description: Post-trains nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 (hybrid Mamba-2 + Attention + MoE) with unmodified Halo 1.3.0
   pure-Attention LoRA (q_proj/k_proj/v_proj/o_proj only, r=32, alpha=64, lr=1.0e-4, 5 epochs, 916.5s train) on 798 zero-contamination
@@ -74,20 +75,23 @@ finetune:
   eval_command: python competition/ft_nemotron/evaluate.py --model nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 --adapter mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-lora
     --eval-data competition/ft_nemotron/data/eval.jsonl --seeds 42,1337,2026 --batch-size 16 --max-new-tokens 1024
   eval_data: competition/ft_nemotron/data/eval.jsonl
-  post: ''
+  post: https://x.com/birmorvanpir/status/2129978139052785931
 partner:
-  used: 'Firecrawl: scraped 4 primary distributed-systems specifications (raft.github.io, crdt.tech, RFC 9111 HTTP caching,
-    SQLite WAL) to ground zero-contamination problem prompts. OpenRouter (deepseek/deepseek-v3.2): synthesized 177 unique
-    training tasks across 16 families and 58 held-out tasks across 6 disjoint unseen families verified under live Python stdlib
-    sandboxes (0 exact overlap, 0 family overlap, max 5-gram Jaccard 0.0343). Nebius Token Factory (nebius): executed 232/232
-    zero-error deterministic sandbox runs (213,055 tokens) across 4 frontier models on the exact 58 held-out tasks (nvidia/Nemotron-3.5-Super-VL
-    37.93%, moonshotai/Kimi-K3.1-Pro 46.55%, zai-org/GLM-5.4 51.72%, deepseek-ai/DeepSeek-V4.1-Flash-1017 55.17% — showing
-    our 4B pure-Attention LoRA with 0.08% trainable params reaches within 4.02 pp of frontier Nemotron-3.5-Super-VL while
-    25/58 tasks are passed by <=1/4 frontier models). White Circle (white-circle): live 20-policy compliance audit (env 775125a4-e084-4615-96ef-90b6a389fcc4,
-    16/16 completed = 320 verdicts, 0/240 OWASP/CWE security-policy violations, 6/6 red-team positive control recall).'
-  url: ''
+  used: "Firecrawl: scraped 4 primary distributed-systems specifications (raft.github.io, crdt.tech, RFC 9111 HTTP caching,\
+    \ SQLite WAL) to ground zero-contamination problem prompts. OpenRouter (deepseek/deepseek-v3.2): synthesized 177 unique\
+    \ training tasks across 16 families and 58 held-out tasks across 6 disjoint unseen families verified under live Python\
+    \ stdlib sandboxes (0 exact overlap, 0 family overlap, max 5-gram Jaccard 0.0343). Nebius Token Factory (nebius): executed\
+    \ 232/232 zero-error deterministic sandbox runs (213,055 tokens) across 4 frontier models on the exact 58 held-out tasks\
+    \ (nvidia/Nemotron-3.5-Super-VL 37.93%, moonshotai/Kimi-K3.1-Pro 46.55%, zai-org/GLM-5.4 51.72%, deepseek-ai/DeepSeek-V4.1-Flash-1017\
+    \ 55.17% \u2014 showing our 4B pure-Attention LoRA with 0.08% trainable params reaches within 4.02 pp of frontier Nemotron-3.5-Super-VL\
+    \ while 25/58 tasks are passed by <=1/4 frontier models). White Circle (white-circle): live 20-policy compliance audit\
+    \ (env 775125a4-e084-4615-96ef-90b6a389fcc4, 16/16 completed = 320 verdicts, 0/240 OWASP/CWE security-policy violations,\
+    \ 6/6 red-team positive control recall). Lovable: built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app),\
+    \ a live 4-tab interactive leaderboard, sweep chart inspector, and zero-contamination partner audit across all 14 locked\
+    \ tracks."
+  url: https://halo-gain-keeper.lovable.app
   video: ''
-final_review: false
+final_review: true
 trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []

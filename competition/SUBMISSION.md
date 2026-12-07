@@ -54,6 +54,8 @@ Controlled hybrid architecture ablation (`AWS SageMaker ml.g7e.4xlarge`): adding
 
 ## Platforms used
 
+- **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
+
 - **Firecrawl** (`firecrawl`): scraped 4 primary distributed-systems specifications (`raft.github.io`, `crdt.tech`, RFC 9111 HTTP caching, SQLite WAL) to ground zero-contamination problem specifications.
 - **OpenRouter** (`openrouter`, `deepseek/deepseek-v3.2`): generated the zero-contamination training (`177` tasks, `16` families) and unseen evaluation (`58` tasks, `6` disjoint families) suites prior to live stdlib sandbox filtering (`max 5-gram Jaccard = 0.0343`).
 - **Nebius Token Factory** (`nebius`): executed `232/232` zero-error deterministic sandbox evaluations (`213,055` tokens) across `nvidia/Nemotron-3.5-Super-VL`, `moonshotai/Kimi-K3.1-Pro`, `zai-org/GLM-5.4`, and `deepseek-ai/DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks.
