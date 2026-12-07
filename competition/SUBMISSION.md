@@ -6,6 +6,7 @@
 - **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.12xlarge`)
 - **Best-use tracks:** `modal`
 - **Team lead:** `@mevlanayalcin`
+- **Branch of the public fork that holds the final code:** `opt-inkling`
 
 ## Official 3-Repeat `compare.py` Results (`base 37fee13fca39` vs `head fe44aecc0fbd`, 7/7 Checks PASS)
 
@@ -48,3 +49,7 @@
 ```bash
 python scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3
 ```
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07

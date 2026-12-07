@@ -729,6 +729,16 @@ These extend `CommonScriptArguments` with minimal additions:
 | `RewardScriptArguments` | `halo/configs/reward.py` | `images_field` (`None`) — VLM only: image column, renamed to `images` and merged into the shared prompt conversation; declares the run VLM on a score-headed multimodal checkpoint ([reward VLMs](../training-methods/reward-modeling.md#vision-language)) |
 | `ClassificationScriptArguments` | `halo/configs/classification.py` | `text_field` (`None`) — raw-text column wrapped as one user turn when the dataset has no `prompt` conversation (e.g. text/label sets like imdb) |
 | `EmbeddingScriptArguments` | `halo/configs/embedding.py` | *None.* The script refuses inherited knobs it has no stage for: `pad_token`, `bos_token`, `eos_token`, `chat_template`, `force_chat_template`, `added_special_tokens`, `unfreeze_layers_patterns`, `freeze_layers_patterns`, `tools_field`, `reasoning_effort_field`, `log_decoded_samples`, `text_only_model` and a non-default `tokenizer_backend` |
+| `HALO_INKLING2_BATCH_QKV_GATES` | default | Optimization runtime toggle read at `halo/models/families/inkling2.py:166`. |
+| `HALO_INKLING2_CE_CHUNK` | default | Optimization runtime toggle read at `halo/models/families/inkling2.py:1026`. |
+| `HALO_INKLING2_FAST_CE` | default | Optimization runtime toggle read at `halo/models/families/inkling2.py:1020`. |
+| `HALO_INKLING2_FAST_LORA` | default | Optimization runtime toggle read at `halo/models/families/inkling2.py:793`. |
+| `HALO_INKLING2_GC_SAFETY_GIB` | default | Optimization runtime toggle read at `halo/models/families/inkling2.py:894`. |
+| `HALO_INKLING2_OFFLOAD_VISION` | default | Optimization runtime toggle read at `halo/models/families/inkling2.py:749`. |
+| `HALO_INKLING2_SELECTIVE_GC` | default | Optimization runtime toggle read at `halo/models/families/inkling2.py:848`. |
+| `HALO_SINGLE_GPU_DEFERRED_CLIP` | default | Optimization runtime toggle read at `halo/trainers/parallelism/grad_clipping.py:118`. |
+| `HALO_TRITON_GROUPED_MM` | default | Optimization runtime toggle read at `halo/kernels/grouped_mm.py:42`. |
+| `HALO_TRITON_GROUPED_MM_TILE` | default | Optimization runtime toggle read at `halo/kernels/grouped_mm.py:201`. |
 
 ## YAML shape
 
