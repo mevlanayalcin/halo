@@ -14,7 +14,7 @@ Accelerates Ministral-3-14B-Instruct-2512 LoRA SFT across 1k-32k sequences on 1x
 - **Geometric mean throughput (11 matched points `1k`–`32k`):** `2679.6 -> 4453.0 tok/s` (**`1.6618x`**, `+66.18%`, peak **`1.9981x`** at `seq 1k, batch 8`)
 - **Base-OOM unlock:** `seq 32k, batch 2` (`base OOM` -> **`2,610.0 tok/s` at `72.57 GiB`**, 3/3 zero-OOM)
 - **Numerical parity (all 11 matched points):** max step-1 relative diff `0.000803` (`0.0` on 9/11 points), max mean-loss relative diff `0.000451` (`0.0` on `2k b8` & `32k b1`)
-- **Peak VRAM delta:** up to **`-%s GiB`** (`88.49 -> 76.70 GiB` on `16k b2`, `88.49 -> 78.76 GiB` on `32k b1`)
+- **Peak VRAM delta:** up to **`-11.79 GiB`** (`88.49 -> 76.70 GiB` on `16k b2`, `88.49 -> 78.76 GiB` on `32k b1`)
 
 ## 3-Repeat Benchmark Results
 
