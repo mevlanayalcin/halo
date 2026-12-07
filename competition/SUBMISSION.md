@@ -53,6 +53,8 @@ Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks
 
 ## Platforms used
 
+- **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
+
 - **Firecrawl** (`firecrawl`): scraped 4 primary financial-infrastructure specifications (Python decimal, FIX Trading standards, SEC EDGAR API docs, Python hashlib/SHA specs) to ground zero-contamination task prompts.
 - **OpenRouter** (`openrouter`): synthesized `148` seed train and `58` held-out unseen financial-infrastructure tasks (`deepseek/deepseek-v3.2`).
 - **Nebius Token Factory** (`nebius`): executed `232/232` zero-error deterministic sandbox runs (`278,793` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks, confirming our v4 Offline GRPO model beats all 4/4 frontier models by `+5.74 pp` to `+22.98 pp`.
