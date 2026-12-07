@@ -1,3 +1,5 @@
+- **Branch of the public fork that holds the final code:** `opt-gpt-oss`
+
 # opt-gpt-oss: Zero-mask FA2 sliding/full attention, packed QKV/O BF16 LoRA, SM120 persistent grouped_mm, and chunked 201k-vocab CE for GPT-OSS-20B (2.232x geomean, 3.474x peak)
 
 **Branch (public fork target):** `opt-gpt-oss`
@@ -38,3 +40,7 @@ python competition/bench_opt_gpt_oss.py --base-commit 37fee13fca39a47b7ee4d3b357
 
 - **Nebius:** official 3-repeat interleaved `1x RTX 6000 PRO` benchmark sweeps on Nebius AI Cloud (`eu-south1`) using `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
 - **Modal:** iterative B200/RTX kernel profiling and numerical parity verification during development of `opt-gpt-oss`.
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
