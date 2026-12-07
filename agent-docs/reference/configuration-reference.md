@@ -729,6 +729,24 @@ These extend `CommonScriptArguments` with minimal additions:
 | `RewardScriptArguments` | `halo/configs/reward.py` | `images_field` (`None`) — VLM only: image column, renamed to `images` and merged into the shared prompt conversation; declares the run VLM on a score-headed multimodal checkpoint ([reward VLMs](../training-methods/reward-modeling.md#vision-language)) |
 | `ClassificationScriptArguments` | `halo/configs/classification.py` | `text_field` (`None`) — raw-text column wrapped as one user turn when the dataset has no `prompt` conversation (e.g. text/label sets like imdb) |
 | `EmbeddingScriptArguments` | `halo/configs/embedding.py` | *None.* The script refuses inherited knobs it has no stage for: `pad_token`, `bos_token`, `eos_token`, `chat_template`, `force_chat_template`, `added_special_tokens`, `unfreeze_layers_patterns`, `freeze_layers_patterns`, `tools_field`, `reasoning_effort_field`, `log_decoded_samples`, `text_only_model` and a non-default `tokenizer_backend` |
+| `HALO_HEAD_DENSE_LIMIT_GIB` | default | Optimization runtime toggle read at `halo/kernels/head_logprobs.py:626`. |
+| `HALO_HEAD_DENSE_LOGPROBS` | default | Optimization runtime toggle read at `halo/kernels/head_logprobs.py:618`. |
+| `HALO_HEAD_DENSE_SAFETY_GIB` | default | Optimization runtime toggle read at `halo/kernels/head_logprobs.py:635`. |
+| `HALO_HEAD_LOGPROBS_CACHE_GIB` | default | Optimization runtime toggle read at `halo/kernels/head_logprobs.py:387`. |
+| `HALO_OFFLINE_GRPO_PACK` | default | Optimization runtime toggle read at `halo/trainers/grpo/logprob_scoring.py:363`. |
+| `HALO_QWEN3_COMPACT_HEAD` | default | Optimization runtime toggle read at `halo/models/families/qwen3.py:648`. |
+| `HALO_QWEN3_CROSS_LAYER_FUSE` | default | Optimization runtime toggle read at `halo/models/families/qwen3.py:588`. |
+| `HALO_QWEN3_FUSED_QK_ROPE` | default | Optimization runtime toggle read at `halo/kernels/qwen3_fused.py:37`. |
+| `HALO_QWEN3_FUSED_RES_NORM` | default | Optimization runtime toggle read at `halo/kernels/qwen3_fused.py:41`. |
+| `HALO_QWEN3_GC_LAYER_SCALE` | default | Optimization runtime toggle read at `halo/models/families/qwen3.py:262`. |
+| `HALO_QWEN3_GC_SAFETY_GIB` | default | Optimization runtime toggle read at `halo/models/families/qwen3.py:255`. |
+| `HALO_QWEN3_OPT` | default | Optimization runtime toggle read at `halo/models/families/qwen3.py:47`. |
+| `HALO_QWEN3_PACKED_FULLFT_GU` | default | Optimization runtime toggle read at `halo/kernels/qwen3_fused.py:659`. |
+| `HALO_QWEN3_PACKED_FULLFT_QKV` | default | Optimization runtime toggle read at `halo/kernels/qwen3_fused.py:663`. |
+| `HALO_QWEN3_PACK_LORA_MLP` | default | Optimization runtime toggle read at `halo/models/families/qwen3.py:158`. |
+| `HALO_QWEN3_SELECTIVE_GC` | default | Optimization runtime toggle read at `halo/models/families/qwen3.py:189`. |
+| `HALO_QWEN3_UNCKPT_LAYERS` | default | Optimization runtime toggle read at `halo/models/families/qwen3.py:229`. |
+| `HALO_SINGLE_GPU_DEFERRED_CLIP` | default | Optimization runtime toggle read at `halo/trainers/parallelism/grad_clipping.py:118`. |
 
 ## YAML shape
 

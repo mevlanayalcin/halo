@@ -4,6 +4,7 @@
 - **Branch:** `opt-hf`
 - **Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
 - **Team lead:** `@mevlanayalcin`
+- **Branch of the public fork that holds the final code:** `opt-hf`
 
 ## Summary of Changes
 
@@ -68,3 +69,7 @@ Unit tests: 132 passed on CPU (`tests/cpu/data/` + `test_reference_preparation.p
 
 - **Modal** (`modal`): isolated CPU/GPU micro-benchmarking and bit-parity verification across all 6 model tokenizers (`Qwen3`, `GPT-OSS`, `Gemma 4`, `Mistral Small 4`, `Nemotron 3.5`, `Inkling 2`) during iterative profiling of v1–v6 prior to the full 12-row official sweeps.
 - **EuroHPC Vega** (`AMD EPYC 7H12`, 16 pinned CPUs): official 3-repeat `compare.py` sweeps across all 12 data-processing and tokenization reference rows.
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
