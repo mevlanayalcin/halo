@@ -2,6 +2,7 @@ schema: 1
 track: opt-inkling
 partner_tracks:
 - modal
+- lovable
 title: 'Loop-aware Inkling-2 optimization v6: 2.981x (+198.1%) official compare.py geomean, peak 4,992.1 tok/s (3.556x at
   1k b1), -5.9 GiB VRAM at 2k b5, and 16k context unlock on 1x RTX 6000 PRO'
 description: 'Eliminates the dominant MoE grouped-GEMM, LM-head, attention, message-gate, optimizer, recomputation, and memory
@@ -68,7 +69,7 @@ optimization:
   dataset: HuggingFaceFW/fineweb-edu
   subset: sample-10BT
   dataset_reason: ''
-  post: ''
+  post: https://x.com/birmorvanpir/status/2129978155188343181
 finetune:
   checkpoint: ''
   recipe: ''
@@ -80,10 +81,12 @@ finetune:
   eval_data: ''
   post: ''
 partner:
-  used: 'Modal: B200 GPU profiling and kernel parity verification across Weapons #1-#9 before official RTX 6000 PRO sweeps.'
-  url: ''
+  used: 'Modal: B200 GPU profiling and kernel parity verification across Weapons #1-#9 before official RTX 6000 PRO sweeps.
+    Lovable: built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard,
+    sweep chart inspector, and zero-contamination partner audit across all 14 locked tracks.'
+  url: https://halo-gain-keeper.lovable.app
   video: ''
-final_review: false
+final_review: true
 trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []

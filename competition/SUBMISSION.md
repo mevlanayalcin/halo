@@ -4,7 +4,7 @@
 - **Model:** `thinkingmachines/Inkling-2-Mini` (`24` layers, layers `6–17` looped `3x`)
 - **Reference row:** `inkling2-mini-sft-lora-1gpu`
 - **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.12xlarge`)
-- **Best-use tracks:** `modal`
+- **Best-use tracks:** `modal`, `lovable`
 - **Team lead:** `@mevlanayalcin`
 - **Branch of the public fork that holds the final code:** `opt-inkling`
 
@@ -43,6 +43,7 @@
 
 - **Modal** (`modal`): B200 Triton numerical parity verification and relative-attention kernel profiling.
 - **AWS SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge`)**: Full 9-point official 3-repeat interleaved `compare.py` sweep (`2.981x` geomean, `4,992.1 tok/s` peak, `3.556x` at `1k b1`, `7/7` checks PASS on every point, `16k` unlocked at `3,913.4 tok/s`).
+- **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## Reproduction
 
