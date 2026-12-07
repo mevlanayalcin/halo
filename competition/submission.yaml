@@ -16,7 +16,7 @@ description: 'Adds first-class Halo 1.3.0 training support and GPU optimization 
   deferred gradient clip scaling.'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python competition/bench_opt_meta.py --seqs 4096,8192 --repeats 3
+  command: python competition/bench_opt_meta.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 1024,2048,4096,8192,16384,32768 --repeats 3 --steps 12 --probe-max-batch
   config: competition/muse_glimmer_30b_sft_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO

@@ -539,7 +539,7 @@ def _apply_dynamic_selective_gc(model: nn.Module, batch_size: int, seq_len: int,
         else:
             total_bytes = torch.cuda.get_device_properties(device).total_memory
             base_alloc = torch.cuda.memory_allocated(device)
-            safety_gib = env_float("HALO_MUSE_GC_SAFETY_GIB", 3.6)
+            safety_gib = env_float("HALO_MUSE_GC_SAFETY_GIB", 5.0)
             safety_bytes = int(safety_gib * (1024**3))
             cfg = lm.config
             H = int(getattr(cfg, "hidden_size", 6656))
