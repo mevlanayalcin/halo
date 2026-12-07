@@ -14,6 +14,9 @@ from halo.models.introspection.config_access import get_config_field, text_confi
 from halo.models.introspection.model_classes import transformers_model_class
 from halo.models.introspection.module_tree import hidden_state_backbone, module_path
 from halo.models.introspection.unwrapping import base_transformers_model
+from liger_kernel.transformers.functional import liger_fused_linear_cross_entropy
+
+from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.subclass_registry import build_class_claim_map
 
 
@@ -256,3 +259,33 @@ def resolve_head_transform(model: nn.Module) -> HeadTransform:
     if base.get_output_embeddings() is None:
         return IDENTITY_HEAD_TRANSFORM
     return verify_head_transform(model_class, base.config)
+
+
+def fused_head_ce_sum(
+    head: nn.Linear,
+    transform: HeadTransform,
+    hidden: torch.Tensor,
+    targets: torch.Tensor,
+    *,
+    frozen_head: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The fp32 cross-entropy summed over the rows of ``hidden`` under ``transform.project(head, hidden)``, and each
+    supervised row's argmax (``-1`` when ignored), through Liger's fused linear cross-entropy."""
+    weight, bias = transform.kept_rows(head.weight, head.bias)
+    if frozen_head:
+        weight, bias = weight.detach(), None if bias is None else bias.detach()
+    fused_hidden = transform.scale_hidden(hidden)
+    if transform.logit_scale is not None:
+        fused_hidden = fused_hidden * transform.logit_scale
+    result = liger_fused_linear_cross_entropy(
+        fused_hidden,
+        weight,
+        targets,
+        bias,
+        ignore_index=LABEL_IGNORE_INDEX,
+        reduction="sum",
+        softcap=transform.softcap,
+        accum_dtype=torch.float32,
+        return_predicted_tokens=True,
+    )
+    return result.loss, result.predicted_tokens

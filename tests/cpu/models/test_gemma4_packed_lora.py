@@ -1,11 +1,12 @@
+import pytest
 import torch
 import torch.nn.functional as F
 
 from halo.models.families.gemma4 import (
+    _gemma4_pack_frozen_weights,
     _Gemma4Packed1ProjLinearLoRAFn,
     _Gemma4Packed2ProjLinearLoRAFn,
     _Gemma4Packed3ProjLinearLoRAFn,
-    _gemma4_pack_frozen_weights,
 )
 
 
@@ -45,7 +46,7 @@ def test_gemma4_packed_2proj_qk_lora_parity():
                 d = (yo.float() - yr.float()).abs().max().item()
                 rel = d / (yr.float().abs().max().item() + 1e-8)
                 assert d <= tol or rel <= tol
-            for go, gr_t in zip(g_opt, g_ref):
+            for go, gr_t in zip(g_opt, g_ref, strict=True):
                 if go is None:
                     assert gr_t is None
                 else:
@@ -106,3 +107,7 @@ def test_gemma4_packed_3proj_qkv_and_1proj_o_parity():
     assert (x1.grad - x1r.grad).abs().max().item() < 1e-10
     assert (wa.grad - war.grad).abs().max().item() < 1e-10
     assert (wb.grad - wbr.grad).abs().max().item() < 1e-10
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

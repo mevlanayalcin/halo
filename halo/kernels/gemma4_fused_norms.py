@@ -12,10 +12,11 @@ Disable with ``HALO_GEMMA4_FUSED_NORMS=0``.
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import torch
+
+from halo.env import env_flag
 
 try:
     import triton
@@ -27,7 +28,7 @@ except ImportError:
 
 
 def gemma4_fused_norms_enabled() -> bool:
-    return os.environ.get("HALO_GEMMA4_FUSED_NORMS", "0").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_GEMMA4_FUSED_NORMS", default=False)
 
 
 def _use_triton(x: torch.Tensor) -> bool:

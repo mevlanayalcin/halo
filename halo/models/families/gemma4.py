@@ -7,27 +7,26 @@
 
 from __future__ import annotations
 
-from halo.models.gradient_checkpointing import apply_distributed_selective_gc
-
 import functools
 import logging
-import os
 
 import torch
 import torch.nn.functional as F
 import transformers.models.gemma4.modeling_gemma4 as gemma4_modeling
+import triton
+from liger_kernel.ops import cross_entropy as _liger_ce
+from liger_kernel.transformers import LigerCrossEntropyLoss
 
-from halo.distributed.expert_parallel.moe_layer.layer import EPMoELayerBase
+from halo.env import env_flag, env_int
 from halo.kernels.gemma4_fused_norms import (
     fused_gemma4_post_attn_res_pre_ffn,
     fused_gemma4_post_ffn_merge_res_scale,
     gemma4_fused_norms_enabled,
 )
-from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.kernels.gemma4_wide_attention import folded_gqa_causal_attention, wide_attention_kernel_enabled
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
-from liger_kernel.transformers import LigerCrossEntropyLoss
-from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
-from halo.models.head_transform import HeadTransform
+from halo.models.gradient_checkpointing import apply_distributed_selective_gc, patch_layer_forward
+from halo.models.head_transform import HeadTransform, fused_head_ce_sum
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
 from halo.runtime.ranks import is_global_main_process
 
@@ -37,7 +36,7 @@ _mlp_overlap_streams: dict[int, torch.cuda.Stream] = {}
 
 
 def gemma4_mlp_moe_overlap_enabled() -> bool:
-    return os.environ.get("HALO_GEMMA4_MLP_MOE_OVERLAP", "0").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_GEMMA4_MLP_MOE_OVERLAP", default=False)
 
 
 def _norm_weight_eps(norm_module) -> tuple[torch.Tensor, float] | None:
@@ -75,8 +74,7 @@ def _patch_gemma4_decoder_layer() -> None:
             self.enable_moe_block
             and gemma4_mlp_moe_overlap_enabled()
             and hidden_states.is_cuda
-            and isinstance(self.experts, EPMoELayerBase)
-            and self.experts.ep_size > 1
+            and getattr(self.experts, "ep_size", 1) > 1
             and (hidden_states.shape[0] * hidden_states.shape[1]) >= 2048
         )
         if not (fuse_norms or do_overlap):
@@ -207,21 +205,21 @@ def _patch_gemma4_decoder_layer() -> None:
 
 
 
-_COMPACT_DENSE_CE_CACHE: dict[float | None, LigerCrossEntropyLoss] = {}
+_compact_dense_ce_cache: dict[float | None, LigerCrossEntropyLoss] = {}
 
 
 def _head_dense_max_bytes() -> int:
-    return int(os.environ.get("HALO_HEAD_DENSE_MAX_BYTES", str(1_500_000_000)))
+    return env_int("HALO_HEAD_DENSE_MAX_BYTES", 1_500_000_000)
 
 
 def _get_liger_ce_sum(softcap: float | None) -> LigerCrossEntropyLoss:
-    ce = _COMPACT_DENSE_CE_CACHE.get(softcap)
+    ce = _compact_dense_ce_cache.get(softcap)
     if ce is None:
         if softcap is not None:
             ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none", softcap=softcap)
         else:
             ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none")
-        _COMPACT_DENSE_CE_CACHE[softcap] = ce
+        _compact_dense_ce_cache[softcap] = ce
     return ce
 
 
@@ -232,17 +230,14 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, h_valid, weight, targets_valid, softcap, ignore_index, chunk_size):
-        import triton
-        from liger_kernel.ops import cross_entropy as _lce
-
-        liger_cross_entropy_kernel = _lce.liger_cross_entropy_kernel
-        max_fused_size = getattr(_lce, "MAX_FUSED_SIZE", 65536 // 2)
+        liger_cross_entropy_kernel = _liger_ce.liger_cross_entropy_kernel
+        max_fused_size = getattr(_liger_ce, "MAX_FUSED_SIZE", 65536 // 2)
         infer_device_arch = getattr(
-            _lce,
+            _liger_ce,
             "infer_device_arch",
             lambda: "blackwell" if torch.cuda.get_device_capability()[0] >= 10 else "hopper",
         )
-        is_hip = getattr(_lce, "is_hip", lambda: False)
+        is_hip = getattr(_liger_ce, "is_hip", lambda: False)
 
         M, _H = h_valid.shape
         V = weight.shape[0]
@@ -324,7 +319,7 @@ def _fast_chunked_frozen_ce_sum(head, transform, kept_hidden, kept_targets, *, f
         and kept_hidden.is_cuda
         and getattr(head, "bias", None) is None
         and transform.vocab_size is None
-        and os.environ.get("HALO_FAST_FROZEN_CE", "1").strip().lower() not in ("0", "false", "no", "off")
+        and env_flag("HALO_FAST_FROZEN_CE", default=True)
     ):
         return None
     M = int(kept_hidden.shape[0])
@@ -409,7 +404,7 @@ def _compact_adaptive_head_ce_sum(
 
 
 def gemma4_fused_head_enabled() -> bool:
-    return os.environ.get("HALO_GEMMA4_FUSED_HEAD_LOSS", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_GEMMA4_FUSED_HEAD_LOSS", default=True)
 
 
 def _can_use_fused_gemma4_head(model, labels, shift_labels, logits_to_keep) -> bool:
@@ -588,21 +583,21 @@ def _patch_gemma4_fused_head() -> None:
         return out
 
     forward._halo_gemma4_fused_head = True
-    cls.forward = forward
+    patch_layer_forward(cls, forward)
 
 
 
 def _gemma4_sdpa_fast_enabled() -> bool:
-    return os.environ.get("HALO_GEMMA4_SDPA_FAST", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_GEMMA4_SDPA_FAST", default=True)
 
 
 def _gemma4_packed_lora_enabled() -> bool:
-    return os.environ.get("HALO_GEMMA4_PACKED_LORA", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_GEMMA4_PACKED_LORA", default=True)
 
 
 def _gemma4_has_fa2() -> bool:
     try:
-        from flash_attn import flash_attn_func  # noqa: F401
+        from flash_attn import flash_attn_func  # noqa: F401, PLC0415
         return True
     except Exception:
         return False
@@ -668,7 +663,7 @@ def _gemma4_pack_frozen_weights(owner, attr: str, bases: tuple[torch.nn.Linear, 
     with torch.no_grad():
         packed = torch.cat([b.weight.data for b in bases], dim=0).contiguous()
         off = 0
-        for b, w in zip(bases, widths):
+        for b, w in zip(bases, widths, strict=True):
             b.weight.data = packed[off : off + w]
             off += w
         setattr(owner, attr, packed)
@@ -869,11 +864,9 @@ def _patch_gemma4_sdpa_attention() -> None:
         return
 
     try:
-        from flash_attn import flash_attn_func as _fa2_func
+        from flash_attn import flash_attn_func as _fa2_func  # noqa: PLC0415
     except Exception:
         _fa2_func = None
-
-    from halo.kernels.gemma4_wide_attention import folded_gqa_causal_attention, wide_attention_kernel_enabled
 
     @functools.wraps(orig_attn_fwd)
     def fast_attn_forward(
@@ -996,6 +989,7 @@ def _patch_gemma4_sdpa_attention() -> None:
                 softmax_scale=float(self.scaling),
                 causal=True,
                 window_size=(w - 1, 0),
+                deterministic=True,
             )
             if attn_output.dtype != hidden_states.dtype:
                 attn_output = attn_output.to(hidden_states.dtype)
@@ -1024,7 +1018,7 @@ def _patch_gemma4_sdpa_attention() -> None:
         return attn_output, attn_weights
 
     fast_attn_forward._halo_gemma4_sdpa_fast = True
-    attn_cls.forward = fast_attn_forward
+    patch_layer_forward(attn_cls, fast_attn_forward)
 
 
 def apply_gemma4_patches() -> None:
