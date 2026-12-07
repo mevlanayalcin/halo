@@ -332,7 +332,7 @@ def apply_distributed_selective_gc(
                 base_alloc = torch.cuda.memory_allocated(device)
                 p_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
                 opt_reserve = (p_train * 10) if (p_train > 200_000_000 and base_alloc < p_train * 8) else 0
-                default_s_gib = min(float(safety_gib), (total_bytes / (1024**3)) * 0.14)
+                default_s_gib = max(18.0, (total_bytes / (1024**3)) * 0.22)
                 s_gib = float(os.environ.get("HALO_SELECTIVE_GC_SAFETY_GIB", str(default_s_gib)))
                 avail = max(0, int(total_bytes - base_alloc - opt_reserve - int(s_gib * (1024**3))))
                 if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
