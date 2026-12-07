@@ -1,3 +1,4 @@
+- **Team lead:** `@mevlanayalcin`
 - **Branch of the public fork that holds the final code:** `ft-gemma`
 
 # ft-gemma: SQLProof-Gemma4-E4B on NVIDIA B200
@@ -5,7 +6,7 @@
 - **Track:** `ft-gemma`
 - **Base model:** `google/gemma-4-E4B-it` (`4ecc2ba63bcac23ba4a767fc87025b1450f84c9c`)
 - **Hardware:** `1x NVIDIA B200` (`public.ecr.aws/whitecircle/halo:blackwell-1.3.0`)
-- **Best-use tracks:** `modal`
+- **Best-use tracks:** `modal`, `lovable`
 - **Private HF checkpoint:** `https://huggingface.co/mevlanayalcin/halo-sqlproof-gemma4-e4b-lora`
 - **Private HF dataset:** `https://huggingface.co/datasets/mevlanayalcin/halo-sqlproof-gemma4-e4b-dataset`
 
@@ -53,6 +54,8 @@ Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thi
 | Platform | Role in this track |
 | :--- | :--- |
 | **Modal** | Ran full official Halo 1.3.0 SFT training on `1x NVIDIA B200` (`219.3s`), 3-seed multi-fixture SQLite3 evaluation (`444/444` pass), parallel 39-container RLVR verifier validation (`148/148` in `3.77s`), and 4-pillar general capability retention benchmarking. |
+
+- **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## How to reproduce
 
