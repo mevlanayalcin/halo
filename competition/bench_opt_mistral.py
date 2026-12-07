@@ -101,15 +101,29 @@ def run_one_launch(
     for k, v in SHARED_ENV.items():
         env.setdefault(k, v)
 
-    cmd = [sys.executable, "-u", str(repo_dir / "scripts/training/sft.py"), str(cfg_path)]
-    proc = subprocess.run(cmd, cwd=str(repo_dir), env=env, capture_output=True, text=True, timeout=timeout_s)
-    log = proc.stdout + "\n" + proc.stderr
-    (out_dir / "launch.log").write_text(log)
-    if proc.returncode != 0:
-        oom = "OutOfMemoryError" in log or "CUDA out of memory" in log
-        tb_idx = log.rfind("Traceback (most recent call last):")
-        err_snip = log[tb_idx:tb_idx + 2400] if tb_idx >= 0 else log[-2400:]
-        return {"ok": False, "oom": oom, "rc": proc.returncode, "tail": err_snip}
+    log_file = out_dir / "launch.log"
+    reuse = os.environ.get("HALO_BENCH_REUSE_LOGS", "1").strip().lower() not in ("0", "false", "no", "off")
+    log = None
+    if reuse and log_file.is_file():
+        cached_log = log_file.read_text(errors="replace")
+        if "'train_runtime':" in cached_log and "Traceback (most recent call last):" not in cached_log:
+            log = cached_log
+            print(f"  [reuse launch.log] {out_dir}", flush=True)
+    if log is None:
+        cmd = [sys.executable, "-u", str(repo_dir / "scripts/training/sft.py"), str(cfg_path)]
+        try:
+            proc = subprocess.run(cmd, cwd=str(repo_dir), env=env, capture_output=True, text=True, timeout=timeout_s)
+        except subprocess.TimeoutExpired as exc:
+            log = ((exc.stdout or "") if isinstance(exc.stdout, str) else "") + "\n" + ((exc.stderr or "") if isinstance(exc.stderr, str) else "")
+            log_file.write_text(log + f"\nTIMEOUT after {timeout_s}s\n")
+            return {"ok": False, "oom": False, "timeout": True, "rc": -1, "tail": f"TimeoutExpired after {timeout_s}s"}
+        log = proc.stdout + "\n" + proc.stderr
+        log_file.write_text(log)
+        if proc.returncode != 0:
+            oom = "OutOfMemoryError" in log or "CUDA out of memory" in log
+            tb_idx = log.rfind("Traceback (most recent call last):")
+            err_snip = log[tb_idx:tb_idx + 2400] if tb_idx >= 0 else log[-2400:]
+            return {"ok": False, "oom": oom, "rc": proc.returncode, "tail": err_snip}
 
     step_tps = [float(x) for x in re.findall(r"'step_tokens_per_second':\s*'?([0-9.eE+-]+)'?", log)]
     avg_tps = [float(x) for x in re.findall(r"'avg_tokens_per_second':\s*'?([0-9.eE+-]+)'?", log)]
@@ -139,7 +153,7 @@ def run_one_launch(
 def probe_max_batch(repo_dir: Path, cfg_tpl: Path, ds_dir: Path, seq: int, root: Path, tag: str, cands: list[int]) -> int:
     for b in cands:
         out_dir = root / "probe" / f"{seq}x{b}_{tag}"
-        res = run_one_launch(repo_dir, cfg_tpl, ds_dir, seq, b, 3, out_dir, timeout_s=420)
+        res = run_one_launch(repo_dir, cfg_tpl, ds_dir, seq, b, 3, out_dir, timeout_s=720)
         print(f"[probe {tag}] seq={seq} b={b} ok={res['ok']} oom={res['oom']} peak={res.get('peak_gb')}", flush=True)
         if res["ok"]:
             return b
