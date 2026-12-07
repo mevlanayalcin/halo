@@ -1,32 +1,40 @@
-# opt-mistral: Fused Triton MLA RoPE+Scale+KVExpand, Mistral3 FLCE (-23.62 GiB), DeepEP Shared-Expert Overlap, and Fused Residual+RMSNorm
+# opt-mistral: Fused packed base+LoRA BF16 Tensor-Core addmm, zero-copy strided RoPE+Llama4Scale, fused RMSNorm/ResAdd/SwiGLU, chunked CE, and vision offload for Ministral-3-14B (1.473x geomean, 1.848x peak)
 
-- **Track:** `opt-mistral` (`sft-step-time`)
-- **Model:** `mistralai/Mistral-Small-4-119B-2603`
-- **Category:** `sft-step-time`
-- **Reference row:** `mistral-small-4-sft-ep8`
-- **Best-use tracks:** `modal`
-- **Team lead:** `@mevlanayalcin`
-- **Branch:** `opt-mistral`
+**Branch (public fork target):** `opt-mistral`
+**Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
+**Hardware:** `1x RTX 6000 PRO`
 
-## What changed and why
+## Summary
 
-`Mistral-Small-4` pairs Multi-head Latent Attention (MLA) projection/RoPE/scaling preparation with 36 MoE layers featuring a 12,288-wide shared expert. Our changes in `halo/kernels/mistral4_mla.py`, `halo/models/families/mistral4.py`, and `halo/model_loading/parallel/expert_parallel/families/mistral4.py` (`0` edits to `scripts/benchmarks/reference/`) eliminate four bottlenecks:
+Accelerates Ministral-3-14B-Instruct-2512 LoRA SFT across 1k-32k sequences on 1x RTX 6000 PRO via (1) single-buffer packed base+LoRA BF16 Tensor-Core addmm autograd functions (_M3Packed{1,2,3}ProjLinearLoRAFn) eliminating 4x redundant [M, 2I] buffers and FP32 CUDA-core LoRA GEMMs, (2) zero-copy strided Triton RoPE+Llama4Scale (eliminating 160+ Q/K contiguous copies per step) with per-step scale caching, (3) fused Triton RMSNorm, ResidualAdd+RMSNorm, and packed SiLU-Mul kernels, (4) frozen-vision text-only offload, chunked frozen-head Liger CE, SM120 AdamWBF16, and calibrated selective GC.
 
-1. **Fused Triton MLA `RoPE + Llama4Scale + KVExpand`:** Fuses interleaved/non-interleaved RoPE, Llama4 attention scaling, and KV head expansion into a single kernel (`2.56x` at `S=8,192`, `2.47x` at `S=16,384`, `2.41x` at `S=32,768`; FP32 parity `1.19e-7`, BF16 `3.91e-3`).
-2. **Mistral-3 Fused Linear Cross-Entropy (FLCE):** Avoids materializing `[S, 131072]` logits (`30.71 GiB -> 7.08 GiB`, **-23.62 GiB** at `S=16,384`; `loss_rel=0.000000`, `dh_rel=0.00056`).
-3. **Default side-stream shared-expert DeepEP overlap (`Weapon #3`):** Runs the 12,288-wide shared expert on a side CUDA stream overlapped with `EPMistral4MoELayer` all-to-all tokens.
-4. **Fused Triton `residual_add + Mistral4RMSNorm` (`Weapon #4`):** Eliminates intermediate residual tensor traffic and skips `dw` when norm weights are frozen under LoRA (`61/61` CPU+catalogue tests pass).
+- **Geometric mean throughput:** `2651.6 -> 3906.2 tok/s` (**`1.4731x`**, `+47.31%`, peak **`1.8479x`**)
+- **Numerical parity (all matched points):** max step-1 relative diff `0.000496`, max mean-loss relative diff `0.000232`
+- **Peak VRAM delta:** up to `-28.84 GiB`
 
-## Verified Kernel Results (B200 GPU parity & microbenchmarks)
+## 3-Repeat Benchmark Results
 
-- `MLA Prep S=8192 (H=32)`: `1.73 ms -> 0.67 ms` (**2.56x**)
-- `MLA Prep S=16384 (H=32)`: `3.26 ms -> 1.32 ms` (**2.47x**)
-- `MLA Prep S=32768 (H=32)`: `6.29 ms -> 2.61 ms` (**2.41x**)
-- `Mistral3 FLCE (S=16384, H=4096, V=131072)`: `30.71 GiB -> 7.08 GiB` (**-23.62 GiB**)
-- Full 8-GPU `compare.py run mistral-small-4-sft-ep8 --repeats 3` pending 8x B200/H200 allocation.
+| Point | Base (tok/s) | Head (tok/s) | Speedup | Peak VRAM | Step-1 Rel Diff |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `seq 1k, batch 1` | 2708.0 | 5004.0 | 1.8479x | 29.26 -> 34.95 GiB | 0.0 |
+| `seq 1k, batch 8` | 2958.5 | 4490.0 | 1.5177x | 42.63 -> 50.9 GiB | 0.000469 |
+| `seq 2k, batch 1` | 3074.0 | 5562.0 | 1.8094x | 31.17 -> 43.0 GiB | 0.0 |
+| `seq 2k, batch 8` | 2848.0 | 4098.5 | 1.4391x | 57.92 -> 52.87 GiB | 0.0 |
+| `seq 4k, batch 1` | 2956.5 | 4676.0 | 1.5816x | 35.0 -> 48.64 GiB | 0.0 |
+| `seq 4k, batch 8` | 2768.0 | 3858.5 | 1.3940x | 88.48 -> 59.65 GiB | 0.0 |
+| `seq 8k, batch 1` | 2672.0 | 3889.0 | 1.4555x | 42.64 -> 50.82 GiB | 0.000496 |
+| `seq 8k, batch 4` | 2626.0 | 3577.5 | 1.3623x | 88.48 -> 59.65 GiB | 0.0 |
+| `seq 16k, batch 1` | 2374.0 | 3185.5 | 1.3418x | 57.92 -> 52.72 GiB | 0.0 |
+| `seq 16k, batch 2` | 2392.0 | 3154.0 | 1.3186x | 88.49 -> 59.65 GiB | 0.0 |
+| `seq 32k, batch 1` | 1992.0 | 2501.0 | 1.2555x | 88.49 -> 59.66 GiB | 0.0 |
 
-## How to reproduce
+## Reproduce
 
 ```bash
-python scripts/benchmarks/reference/compare.py run mistral-small-4-sft-ep8   --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3
+python competition/bench_opt_mistral.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3 --steps 12 --probe-max-batch
 ```
+
+## Platforms used
+
+- **Nebius:** official 3-repeat interleaved `1x RTX 6000 PRO` benchmark sweeps on Nebius AI Cloud (`eu-south1`) using `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
+- **Modal:** iterative B200/RTX kernel profiling and numerical parity verification during development of `opt-mistral`.
