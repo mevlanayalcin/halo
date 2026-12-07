@@ -3,6 +3,7 @@
 - **Track:** `ft-gpt-oss` (`openai/gpt-oss-20b`, `20.92B` MoE with per-head attention sinks)
 - **Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
 - **Team lead:** `@mevlanayalcin`
+- **Branch of the public fork that holds the final code:** `ft-gpt-oss`
 
 ## Method Summary
 
@@ -65,3 +66,7 @@ python scripts/training/sft.py competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml -
 python scripts/training/grpo/offline.py competition/ft_gpt_oss/offline_grpo_gptoss_20b_lora.yaml --seed=42
 python competition/ft_gpt_oss/evaluate.py --model openai/gpt-oss-20b --adapter mevlanayalcin/halo-quantcore-gptoss-20b-lora --eval-data competition/ft_gpt_oss/data/eval.jsonl --seeds 42,1337,2026 --batch-size 8 --max-new-tokens 1024
 ```
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
