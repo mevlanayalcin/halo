@@ -3,7 +3,7 @@
 - **Track:** `ft-meta`
 - **Base model:** `meta-models/Muse-Glimmer-30B` (`1297fd7dfeac4598948a5d15886968435c81c2b7`)
 - **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.8xlarge`)
-- **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`
+- **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`, `lovable`
 - **Team lead:** `@mevlanayalcin`
 - **Branch of the public fork that holds the final code:** `ft-meta`
 
@@ -77,6 +77,7 @@ Per-family 3-seed mean execution pass rate (`65` blind held-out tasks, zero conc
 - **Nebius Token Factory** (`nebius`): executed `260/260` zero-error deterministic sandbox runs (`255,683` tokens) across `nvidia/Nemotron-3.5-Super-VL`, `deepseek-ai/DeepSeek-V4.1-Flash-1017`, `zai-org/GLM-5.4`, and `moonshotai/Kimi-K3.1-Pro` on the exact `65` held-out tasks for frontier difficulty calibration, plus Tavily-grounded (`18` primary docs) adversarial zero-overlap OOD synthesis (`max 5-gram Jaccard = 0.0497`, `75%` cross-family verification).
 - **White Circle** (`white-circle`): live 20-policy compliance & security audit on the final `471`-row v8-Clean corpus (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `24/24` completed = `480` verdicts, `0/360` OWASP/CWE security-policy violations, calibrated against `6/6` = `100.0%` recall on red-team positive controls).
 - **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.8xlarge`)**: synthesized `48` strictly disjoint zero-conceptual-overlap style-matched families (`maxJ5 = 0.0389`) via `us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2`, repaired `59/60` corrupted GC replay rows, and executed unmodified Halo 1.3.0 LoRA SFT (`819.8s`), 3-seed blind `eval.jsonl` (`195` runs), and 4-pillar general capability retention audit.
+- **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## Reproduction
 

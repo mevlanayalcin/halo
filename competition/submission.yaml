@@ -5,6 +5,7 @@ partner_tracks:
 - firecrawl
 - nebius
 - white-circle
+- lovable
 title: 'CompilerForge-MuseGlimmer-30B v8-Clean: Full-Linear LoRA (r=32) + Clean Zero-Overlap Corpus (56.41% Blind, 7.34x,
   100% Compile, GC 57.31% [+32.19 pp])'
 description: Post-trains meta-models/Muse-Glimmer-30B with unmodified Halo 1.3.0 full-linear LoRA SFT (q/k/v/o/gate/up/down,
@@ -68,7 +69,7 @@ finetune:
   eval_command: python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora
     --eval-data competition/ft_meta/data/eval.jsonl --seeds 42,1337,2026 --batch-size 4 --max-new-tokens 1280
   eval_data: competition/ft_meta/data/eval.jsonl
-  post: ''
+  post: https://x.com/birmorvanpir/status/2129978131083600090
 partner:
   used: 'Firecrawl: scraped 4 primary compiler/IR specifications (16,000 chars: WebAssembly Core Spec, LLVM LangRef, Python
     dis, Python ast) to ground zero-contamination prompts. OpenRouter: 236 paid synthesis calls producing 124 unique train
@@ -79,10 +80,12 @@ partner:
     +8.72 pp and confirming 24/65 tasks are passed by <=1/4 frontier models), plus Tavily-grounded adversarial OOD synthesis
     (0 overlap, maxJ5 0.0497). White Circle (white-circle): live 20-policy compliance audit on the final 471-row v8-clean
     corpus (env 775125a4-e084-4615-96ef-90b6a389fcc4, 24/24 completed = 480 verdicts, 0/360 OWASP/CWE security-policy violations,
-    calibrated against 6/6 = 100% recall on OWASP/CWE red-team positive controls).'
-  url: ''
+    calibrated against 6/6 = 100% recall on OWASP/CWE red-team positive controls). Lovable: built and published Halo Telemetry
+    Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, sweep chart inspector, and zero-contamination
+    partner audit across all 14 locked tracks.'
+  url: https://halo-gain-keeper.lovable.app
   video: ''
-final_review: false
+final_review: true
 trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
