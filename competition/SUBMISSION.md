@@ -5,6 +5,7 @@
 - **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.12xlarge`)
 - **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`
 - **Team lead:** `@mevlanayalcin`
+- **Branch of the public fork that holds the final code:** `ft-hf`
 
 ## Method Summary
 
@@ -71,3 +72,7 @@ python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=4
 python scripts/training/grpo/offline.py competition/ft_hf/offline_grpo_qwen3_4b_lora.yaml --seed=42
 python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507 --adapter mevlanayalcin/halo-kernelforge-qwen3-4b-lora --eval-data competition/ft_hf/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1536
 ```
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
