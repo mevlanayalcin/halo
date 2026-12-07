@@ -8,15 +8,15 @@ split + ``k_rot`` RoPE + expand + ``new_empty``/``copy_`` assembly with a single
 
 from __future__ import annotations
 
-import os
-
 import torch
 import triton
 import triton.language as tl
 
+from halo.env import env_flag
+
 
 def mistral4_mla_kernel_enabled() -> bool:
-    return os.environ.get("HALO_MISTRAL4_MLA_KERNEL", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_MISTRAL4_MLA_KERNEL", default=True)
 
 
 @triton.jit
@@ -719,7 +719,7 @@ def fused_mistral4_res_add_rmsnorm(
     x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor, eps: float
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Computes ``mid = residual + x`` and ``out = weight * (mid_f32 * rsqrt(mean(mid_f32^2) + eps)).to(x.dtype)``."""
-    res_norm_on = os.environ.get("HALO_MISTRAL4_RES_NORM", "0").strip().lower() not in ("0", "false", "no", "off")
+    res_norm_on = env_flag("HALO_MISTRAL4_RES_NORM", default=False)
     if res_norm_on and x.is_cuda and x.shape[-1] <= 16384:
         return _FusedMistral4ResAddRMSNormFn.apply(x, residual, weight, float(eps))
     mid = residual + x

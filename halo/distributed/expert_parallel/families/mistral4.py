@@ -3,11 +3,10 @@ and default side-stream shared-expert overlap beside DeepEP dispatch/combine."""
 
 from __future__ import annotations
 
-import os
-
 import torch
 
 from halo.distributed.expert_parallel.moe_layer.shared_experts_layer import EPGroupLimitedMoELayerBase
+from halo.env import env_flag
 from halo.models.moe.family_specs import MISTRAL4
 
 
@@ -26,7 +25,7 @@ class EPMistral4MoELayer(EPGroupLimitedMoELayerBase):
             shared_fn is not None
             and self.ep_size > 1
             and flat.is_cuda
-            and os.environ.get("HALO_EP_SHARED_OVERLAP", "1").strip().lower() not in ("0", "false", "no", "off")
+            and env_flag("HALO_EP_SHARED_OVERLAP", default=True)
         ):
             from halo.distributed.expert_parallel.moe_layer.layer import _shared_overlap_streams  # noqa: PLC0415
 

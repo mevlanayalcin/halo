@@ -5,14 +5,15 @@
 """
 from __future__ import annotations
 
-import os
 import torch
 import triton
 import triton.language as tl
 
+from halo.env import env_flag
+
 
 def ministral3_fused_enabled() -> bool:
-    return os.environ.get("HALO_MINISTRAL3_FUSED", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_MINISTRAL3_FUSED", default=True)
 
 
 def _use_triton(x: torch.Tensor) -> bool:
@@ -185,59 +186,59 @@ def fused_ministral3_res_add_rmsnorm(
 
 
 @triton.jit
-def _packed_silu_mul_fwd_kernel(GU_ptr, Y_ptr, stride_gu, stride_y, I, BLOCK: tl.constexpr):
+def _packed_silu_mul_fwd_kernel(GU_ptr, Y_ptr, stride_gu, stride_y, inter_dim, BLOCK: tl.constexpr):
     row = tl.program_id(0).to(tl.int64)
     blk = tl.program_id(1).to(tl.int64)
     offs = blk * BLOCK + tl.arange(0, BLOCK)
-    mask = offs < I
+    mask = offs < inter_dim
     g = tl.load(GU_ptr + row * stride_gu + offs, mask=mask, other=0.0).to(tl.float32)
-    u = tl.load(GU_ptr + row * stride_gu + I + offs, mask=mask, other=0.0).to(tl.float32)
+    u = tl.load(GU_ptr + row * stride_gu + inter_dim + offs, mask=mask, other=0.0).to(tl.float32)
     y = (g * tl.sigmoid(g)) * u
     tl.store(Y_ptr + row * stride_y + offs, y, mask=mask)
 
 
 @triton.jit
-def _packed_silu_mul_bwd_kernel(DY_ptr, GU_ptr, DGU_ptr, stride_dy, stride_gu, stride_dgu, I, BLOCK: tl.constexpr):
+def _packed_silu_mul_bwd_kernel(DY_ptr, GU_ptr, DGU_ptr, stride_dy, stride_gu, stride_dgu, inter_dim, BLOCK: tl.constexpr):
     row = tl.program_id(0).to(tl.int64)
     blk = tl.program_id(1).to(tl.int64)
     offs = blk * BLOCK + tl.arange(0, BLOCK)
-    mask = offs < I
+    mask = offs < inter_dim
     dy = tl.load(DY_ptr + row * stride_dy + offs, mask=mask, other=0.0).to(tl.float32)
     g = tl.load(GU_ptr + row * stride_gu + offs, mask=mask, other=0.0).to(tl.float32)
-    u = tl.load(GU_ptr + row * stride_gu + I + offs, mask=mask, other=0.0).to(tl.float32)
+    u = tl.load(GU_ptr + row * stride_gu + inter_dim + offs, mask=mask, other=0.0).to(tl.float32)
     sig = tl.sigmoid(g)
     silu_g = g * sig
     dg = dy * u * (sig * (1.0 + g * (1.0 - sig)))
     du = dy * silu_g
     tl.store(DGU_ptr + row * stride_dgu + offs, dg, mask=mask)
-    tl.store(DGU_ptr + row * stride_dgu + I + offs, du, mask=mask)
+    tl.store(DGU_ptr + row * stride_dgu + inter_dim + offs, du, mask=mask)
 
 
 class _FusedPackedSiLUMulFn(torch.autograd.Function):
     @staticmethod
     def forward(ctx, gu: torch.Tensor):
         orig_shape = gu.shape
-        I = orig_shape[-1] // 2
-        gu2 = gu.reshape(-1, 2 * I).contiguous()
+        inter_dim = orig_shape[-1] // 2
+        gu2 = gu.reshape(-1, 2 * inter_dim).contiguous()
         M = gu2.shape[0]
-        y = torch.empty((M, I), device=gu2.device, dtype=gu2.dtype)
+        y = torch.empty((M, inter_dim), device=gu2.device, dtype=gu2.dtype)
         BLOCK = 1024
-        grid = (M, triton.cdiv(I, BLOCK))
-        _packed_silu_mul_fwd_kernel[grid](gu2, y, gu2.stride(0), y.stride(0), I, BLOCK=BLOCK, num_warps=4)
+        grid = (M, triton.cdiv(inter_dim, BLOCK))
+        _packed_silu_mul_fwd_kernel[grid](gu2, y, gu2.stride(0), y.stride(0), inter_dim, BLOCK=BLOCK, num_warps=4)
         ctx.save_for_backward(gu2)
-        return y.view(*orig_shape[:-1], I)
+        return y.view(*orig_shape[:-1], inter_dim)
 
     @staticmethod
     def backward(ctx, dy: torch.Tensor):
         (gu2,) = ctx.saved_tensors
-        I = gu2.shape[-1] // 2
+        inter_dim = gu2.shape[-1] // 2
         M = gu2.shape[0]
-        dy2 = dy.reshape(-1, I).contiguous()
+        dy2 = dy.reshape(-1, inter_dim).contiguous()
         dgu = torch.empty_like(gu2)
         BLOCK = 1024
-        grid = (M, triton.cdiv(I, BLOCK))
-        _packed_silu_mul_bwd_kernel[grid](dy2, gu2, dgu, dy2.stride(0), gu2.stride(0), dgu.stride(0), I, BLOCK=BLOCK, num_warps=4)
-        return dgu.view(*dy.shape[:-1], 2 * I)
+        grid = (M, triton.cdiv(inter_dim, BLOCK))
+        _packed_silu_mul_bwd_kernel[grid](dy2, gu2, dgu, dy2.stride(0), gu2.stride(0), dgu.stride(0), inter_dim, BLOCK=BLOCK, num_warps=4)
+        return dgu.view(*dy.shape[:-1], 2 * inter_dim)
 
 
 def fused_packed_silu_mul(gu: torch.Tensor) -> torch.Tensor:
@@ -308,7 +309,15 @@ def _rope_llama4_kernel(
 
 class _FusedRopeLlama4Fn(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q: torch.Tensor, k: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, scale: torch.Tensor | None):
+    def forward(
+        ctx,
+        q: torch.Tensor,
+        k: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        scale: torch.Tensor | None,
+        out_bshd: bool = False,
+    ):
         B, Hq, S, D = q.shape
         Hk = k.shape[1]
         half_d = D // 2
@@ -317,8 +326,14 @@ class _FusedRopeLlama4Fn(torch.autograd.Function):
         k_in = k if k.stride(-1) == 1 else k.contiguous()
         cos_c = cos if cos.stride(-1) == 1 else cos.contiguous()
         sin_c = sin if sin.stride(-1) == 1 else sin.contiguous()
-        qo = torch.empty((B, Hq, S, D), device=q.device, dtype=q.dtype)
-        ko = torch.empty((B, Hk, S, D), device=k.device, dtype=k.dtype)
+        # When out_bshd=True (FA2), allocate [B, S, H, D] contiguous storage and view as [B, H, S, D] so
+        # kernel writes directly in FA2's native [B, S, H, D] layout with zero transpose copies.
+        if out_bshd:
+            qo = torch.empty((B, S, Hq, D), device=q.device, dtype=q.dtype).transpose(1, 2)
+            ko = torch.empty((B, S, Hk, D), device=k.device, dtype=k.dtype).transpose(1, 2)
+        else:
+            qo = torch.empty((B, Hq, S, D), device=q.device, dtype=q.dtype)
+            ko = torch.empty((B, Hk, S, D), device=k.device, dtype=k.dtype)
         has_scale = scale is not None
         if has_scale:
             sc2 = scale.reshape(-1, S)
@@ -383,7 +398,7 @@ class _FusedRopeLlama4Fn(torch.autograd.Function):
             HAS_SCALE=ctx.has_scale, BACKWARD=True, HALF_D=half_d,
             num_warps=4,
         )
-        return dqo, dko, None, None, None
+        return dqo, dko, None, None, None, None
 
 
 def fused_ministral3_rope_scale(
@@ -392,10 +407,12 @@ def fused_ministral3_rope_scale(
     cos: torch.Tensor,
     sin: torch.Tensor,
     scale: torch.Tensor | None,
+    *,
+    out_bshd: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     D = q.shape[-1]
     if _use_triton(q) and (D % 2 == 0) and ((D // 2) & ((D // 2) - 1) == 0) and D <= 512:
-        return _FusedRopeLlama4Fn.apply(q, k, cos, sin, scale)
+        return _FusedRopeLlama4Fn.apply(q, k, cos, sin, scale, out_bshd)
     c = cos.unsqueeze(1)
     s = sin.unsqueeze(1)
     half = D // 2
@@ -406,3 +423,85 @@ def fused_ministral3_rope_scale(
     if scale is not None:
         qo = qo * scale.to(qo.dtype)
     return qo, ko
+
+
+@triton.jit
+def _packed_silu_mul_bwd_act_kernel(
+    DY_ptr,
+    GU_ptr,
+    DGU_ptr,
+    ACT_ptr,
+    stride_dy,
+    stride_gu,
+    stride_dgu,
+    stride_act,
+    inter_dim,
+    BLOCK: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    blk = tl.program_id(1).to(tl.int64)
+    offs = blk * BLOCK + tl.arange(0, BLOCK)
+    mask = offs < inter_dim
+    dy = tl.load(DY_ptr + row * stride_dy + offs, mask=mask, other=0.0).to(tl.float32)
+    g = tl.load(GU_ptr + row * stride_gu + offs, mask=mask, other=0.0).to(tl.float32)
+    u = tl.load(GU_ptr + row * stride_gu + inter_dim + offs, mask=mask, other=0.0).to(tl.float32)
+    sig = tl.sigmoid(g)
+    silu_g = g * sig
+    act = silu_g * u
+    dg = dy * u * (sig * (1.0 + g * (1.0 - sig)))
+    du = dy * silu_g
+    tl.store(ACT_ptr + row * stride_act + offs, act, mask=mask)
+    tl.store(DGU_ptr + row * stride_dgu + offs, dg, mask=mask)
+    tl.store(DGU_ptr + row * stride_dgu + inter_dim + offs, du, mask=mask)
+
+
+def fused_packed_silu_mul_fwd_raw(gu2: torch.Tensor) -> torch.Tensor:
+    """Raw (non-autograd) forward ``silu(g) * u`` on 2D ``[M, 2*I]`` packed tensor."""
+    inter_dim = gu2.shape[-1] // 2
+    if _use_triton(gu2):
+        gu_c = gu2 if gu2.is_contiguous() else gu2.contiguous()
+        M = gu_c.shape[0]
+        y = torch.empty((M, inter_dim), device=gu_c.device, dtype=gu_c.dtype)
+        BLOCK = 1024
+        grid = (M, triton.cdiv(inter_dim, BLOCK))
+        _packed_silu_mul_fwd_kernel[grid](gu_c, y, gu_c.stride(0), y.stride(0), inter_dim, BLOCK=BLOCK, num_warps=4)
+        return y
+    g, u = gu2.chunk(2, dim=-1)
+    return torch.nn.functional.silu(g) * u
+
+
+def fused_packed_silu_mul_bwd_with_act(dy2: torch.Tensor, gu2: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Single-pass backward returning ``(d_gu [M, 2*I], act [M, I])`` so MLP LoRA avoids saving ``act``."""
+    inter_dim = gu2.shape[-1] // 2
+    if _use_triton(gu2):
+        gu_c = gu2 if gu2.is_contiguous() else gu2.contiguous()
+        dy_c = dy2 if dy2.is_contiguous() else dy2.contiguous()
+        M = gu_c.shape[0]
+        dgu = torch.empty_like(gu_c)
+        act = torch.empty((M, inter_dim), device=gu_c.device, dtype=gu_c.dtype)
+        BLOCK = 1024
+        grid = (M, triton.cdiv(inter_dim, BLOCK))
+        _packed_silu_mul_bwd_act_kernel[grid](
+            dy_c,
+            gu_c,
+            dgu,
+            act,
+            dy_c.stride(0),
+            gu_c.stride(0),
+            dgu.stride(0),
+            act.stride(0),
+            inter_dim,
+            BLOCK=BLOCK,
+            num_warps=4,
+        )
+        return dgu, act
+    g, u = gu2.chunk(2, dim=-1)
+    g32 = g.float()
+    u32 = u.float()
+    dy32 = dy2.float()
+    sig = torch.sigmoid(g32)
+    silu_g = g32 * sig
+    act = (silu_g * u32).to(gu2.dtype)
+    dg = (dy32 * u32 * (sig * (1.0 + g32 * (1.0 - sig)))).to(gu2.dtype)
+    du = (dy32 * silu_g).to(gu2.dtype)
+    return torch.cat((dg, du), dim=-1), act

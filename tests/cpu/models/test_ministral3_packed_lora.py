@@ -1,11 +1,13 @@
+import pytest
 import torch
 import torch.nn.functional as F
 
 from halo.models.families.mistral4 import (
+    _cached_llama4_attn_scale,
+    _M3FusedPackedLoRAMLPFn,
     _M3Packed1ProjLinearLoRAFn,
     _M3Packed2ProjLinearLoRAFn,
     _M3Packed3ProjLinearLoRAFn,
-    _cached_llama4_attn_scale,
 )
 
 
@@ -46,7 +48,7 @@ def test_packed_2proj_linear_lora_parity():
             yd = (y_opt.float() - y_ref.float()).abs().max().item()
             yrel = yd / (y_ref.float().abs().max().item() + 1e-8)
             assert yd <= tol or yrel <= tol
-            for go, gr_t in zip(g_opt, g_ref):
+            for go, gr_t in zip(g_opt, g_ref, strict=True):
                 if go is None:
                     assert gr_t is None
                 else:
@@ -124,3 +126,67 @@ def test_cached_llama4_attn_scale():
     pos.add_(1)
     v3 = _cached_llama4_attn_scale(_FakeMod, pos, 0.1, 16384)
     assert calls == 2 and not torch.equal(v1, v3)
+
+
+@pytest.mark.parametrize("save_gu", [True, False])
+@pytest.mark.parametrize("with_dropout", [False, True])
+def test_m3_fused_packed_lora_mlp_parity(save_gu: bool, with_dropout: bool):
+    torch.manual_seed(17)
+    B, S, H, inter, r = 2, 5, 16, 24, 4
+    sg, su, sd = 0.5, 0.75, 0.25
+    w_g = torch.randn(inter, H)
+    w_u = torch.randn(inter, H)
+    w_gu = torch.cat((w_g, w_u), dim=0).contiguous()
+    w_d = torch.randn(H, inter)
+    wa_g0 = torch.randn(r, H)
+    wa_u0 = torch.randn(r, H)
+    wb_g0 = torch.randn(inter, r)
+    wb_u0 = torch.randn(inter, r)
+    wa_d0 = torch.randn(r, inter)
+    wb_d0 = torch.randn(H, r)
+    x0 = torch.randn(B, S, H)
+    xl0 = torch.randn(B, S, H) if with_dropout else None
+    gy = torch.randn(B, S, H)
+
+    # Reference
+    xr = x0.clone().requires_grad_(True)
+    xlr = xl0.clone().requires_grad_(True) if with_dropout else None
+    xl_in = xlr if with_dropout else xr
+    wag_r, wau_r = wa_g0.clone().requires_grad_(True), wa_u0.clone().requires_grad_(True)
+    wbg_r, wbu_r = wb_g0.clone().requires_grad_(True), wb_u0.clone().requires_grad_(True)
+    wad_r, wbd_r = wa_d0.clone().requires_grad_(True), wb_d0.clone().requires_grad_(True)
+    g_r = F.linear(xr, w_g) + F.linear(F.linear(xl_in, wag_r), wbg_r) * sg
+    u_r = F.linear(xr, w_u) + F.linear(F.linear(xl_in, wau_r), wbu_r) * su
+    act_r = F.silu(g_r) * u_r
+    y_r = F.linear(act_r, w_d) + F.linear(F.linear(act_r, wad_r), wbd_r) * sd
+    y_r.backward(gy)
+
+    # Optimized fused MLP
+    xo = x0.clone().requires_grad_(True)
+    xlo = xl0.clone().requires_grad_(True) if with_dropout else None
+    wag_o, wau_o = wa_g0.clone().requires_grad_(True), wa_u0.clone().requires_grad_(True)
+    wbg_o, wbu_o = wb_g0.clone().requires_grad_(True), wb_u0.clone().requires_grad_(True)
+    wad_o, wbd_o = wa_d0.clone().requires_grad_(True), wb_d0.clone().requires_grad_(True)
+    y_o = _M3FusedPackedLoRAMLPFn.apply(
+        xo, w_gu, (inter, inter), w_d, wag_o, wau_o, wbg_o, wbu_o, wad_o, wbd_o, sg, su, sd, xlo, save_gu
+    )
+    y_o.backward(gy)
+
+    assert torch.allclose(y_o, y_r, atol=1e-4, rtol=1e-4)
+    pairs = [
+        (xo.grad, xr.grad),
+        (wag_o.grad, wag_r.grad),
+        (wau_o.grad, wau_r.grad),
+        (wbg_o.grad, wbg_r.grad),
+        (wbu_o.grad, wbu_r.grad),
+        (wad_o.grad, wad_r.grad),
+        (wbd_o.grad, wbd_r.grad),
+    ]
+    if with_dropout:
+        pairs.append((xlo.grad, xlr.grad))
+    for go, gr in pairs:
+        assert torch.allclose(go, gr, atol=1e-4, rtol=1e-4)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

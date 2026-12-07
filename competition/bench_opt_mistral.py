@@ -1,3 +1,4 @@
+# ruff: noqa: PLC0415, T201
 #!/usr/bin/env python3
 """Reproducible 12-point SFT step-time benchmark for opt-mistral (mistralai/Ministral-3-14B-Instruct-2512-BF16).
 
@@ -33,6 +34,7 @@ def build_fixed_dataset(repo_dir: Path, data_root: Path, seq_len: int, n_rows: i
         sys.path.insert(0, str(repo_dir))
     from datasets import Dataset, DatasetDict, load_dataset
     from transformers import AutoTokenizer
+
     from halo.data.preprocessed.metadata import PreprocessedDatasetMetadata
     from halo.data.preprocessed.shard_index import write_stamped_sidecar
 
@@ -311,14 +313,14 @@ def main() -> None:
         summary["points"].append(p1)
         _flush()
 
-        if args.probe_max_batch and seq <= 16384:
+        if args.probe_max_batch and seq <= 32768:
             if seq in done_max_by_seq:
                 pm = done_max_by_seq[seq]
                 print(f"[resume] Skipping completed (seq={seq}, batch={pm.get('batch')}): speedup={pm.get('speedup')}", flush=True)
                 summary["points"].append(pm)
                 _flush()
             else:
-                max_tok = 32768
+                max_tok = 65536 if seq == 32768 else 32768
                 cands = [b for b in [8, 6, 4, 2] if b * seq <= max_tok]
                 if cands and not p1["base_oom"]:
                     b_base = probe_max_batch(repo_base, cfg_tpl, ds_dir, seq, root, "base", cands)
