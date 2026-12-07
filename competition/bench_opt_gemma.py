@@ -25,7 +25,7 @@ SHARED_ENV = {"HALO_FLEX_SLIDING": "0"}
 
 
 def build_fixed_dataset(repo_dir: Path, data_root: Path, seq_len: int, n_rows: int = 128) -> Path:
-    ds_dir = data_root / f"opt_gemma_fineweb_seq{seq_len}_n{n_rows}"
+    ds_dir = data_root / f"opt_gemma_fineweb_bos_seq{seq_len}_n{n_rows}"
     if (ds_dir / "metadata.json").is_file():
         return ds_dir
     ds_dir.mkdir(parents=True, exist_ok=True)
@@ -39,8 +39,10 @@ def build_fixed_dataset(repo_dir: Path, data_root: Path, seq_len: int, n_rows: i
     tok = AutoTokenizer.from_pretrained(MODEL_ID, revision=MODEL_REV)
     stream = load_dataset("HuggingFaceFW/fineweb-edu", name="sample-10BT", split="train", streaming=True)
     buf: list[int] = []
-    need = seq_len * n_rows
-    eos_id = tok.eos_token_id if tok.eos_token_id is not None else 2
+    bos_id = tok.bos_token_id
+    eos_id = tok.eos_token_id if tok.eos_token_id is not None else 1
+    body_len = seq_len - 1 if bos_id is not None else seq_len
+    need = body_len * n_rows
     for ex in stream:
         ids = tok.encode(ex["text"], add_special_tokens=False)
         if ids:
@@ -48,7 +50,10 @@ def build_fixed_dataset(repo_dir: Path, data_root: Path, seq_len: int, n_rows: i
             buf.append(eos_id)
         if len(buf) >= need:
             break
-    rows = {"input_ids": [buf[i * seq_len : (i + 1) * seq_len] for i in range(n_rows)]}
+    if bos_id is not None:
+        rows = {"input_ids": [[bos_id] + buf[i * body_len : (i + 1) * body_len] for i in range(n_rows)]}
+    else:
+        rows = {"input_ids": [buf[i * seq_len : (i + 1) * seq_len] for i in range(n_rows)]}
     dd = DatasetDict({"train": Dataset.from_dict(rows)})
     dd.save_to_disk(str(ds_dir))
     meta = PreprocessedDatasetMetadata(
