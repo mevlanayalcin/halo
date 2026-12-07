@@ -3,6 +3,7 @@
 - **Track:** `ft-inkling` (`thinkingmachines/Inkling-2-Mini`)
 - **Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
 - **Team lead:** `@mevlanayalcin`
+- **Branch of the public fork that holds the final code:** `ft-inkling`
 
 ## Method Summary
 
@@ -67,3 +68,7 @@ Per-family 3-seed mean execution pass rate (`48` blind held-out tasks, zero conc
 python scripts/training/sft.py competition/ft_inkling/sft_inkling2_mini_lora.yaml --seed=42
 python competition/ft_inkling/evaluate.py --model thinkingmachines/Inkling-2-Mini --adapter mevlanayalcin/halo-looplogic-inkling2-mini-lora --eval-data competition/ft_inkling/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1024
 ```
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
