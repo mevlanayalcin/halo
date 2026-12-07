@@ -550,8 +550,10 @@ def _m3_extract_vanilla_lora(mod):
         return None
     drop_dict = getattr(mod, "lora_dropout", None)
     drop = drop_dict[name] if (drop_dict is not None and name in drop_dict) else None
-    if drop is not None and not isinstance(drop, torch.nn.Identity) and float(getattr(drop, "p", 0.0)) > 0.0:
-        return None
+    if drop is not None and isinstance(drop, torch.nn.Identity):
+        drop = None
+    elif drop is not None and float(getattr(drop, "p", 0.0)) == 0.0:
+        drop = None
     base = mod.base_layer
     if not _m3_is_plain_frozen_linear(base):
         return None
@@ -560,42 +562,44 @@ def _m3_extract_vanilla_lora(mod):
     if type(a) is not torch.nn.Linear or type(b) is not torch.nn.Linear or a.bias is not None or b.bias is not None:
         return None
     s = float(mod.scaling[name])
-    return base, a, b, s
+    return base, a, b, s, drop
 
 
 class _M3Packed2ProjLinearLoRAFn(torch.autograd.Function):
-    """Fused frozen packed 2-proj GEMM + BF16 Tensor-Core in-place LoRA addmm (zero extra [M, 2*I] or FP32 buffers)."""
+    """Fused frozen packed 2-proj GEMM + BF16 Tensor-Core in-place LoRA addmm (supports optional x_lora dropout)."""
 
     @staticmethod
-    def forward(ctx, x, w_packed, widths, wa1, wa2, wb1, wb2, s1, s2):
+    def forward(ctx, x, w_packed, widths, wa1, wa2, wb1, wb2, s1, s2, x_lora=None):
         orig_shape = x.shape
         x2 = x.reshape(-1, orig_shape[-1])
+        xl2 = x2 if x_lora is None else x_lora.reshape(-1, orig_shape[-1])
         x_dt = x2.dtype
         wg, wu = widths
         y2 = F.linear(x2, w_packed)
         w_a = torch.cat((wa1, wa2), dim=0)
         w_a_c = w_a if w_a.dtype == x_dt else w_a.to(x_dt)
         r1, r2 = wa1.shape[0], wa2.shape[0]
-        h1, h2 = F.linear(x2, w_a_c).split((r1, r2), dim=-1)
+        h1, h2 = F.linear(xl2, w_a_c).split((r1, r2), dim=-1)
         wb1_c = wb1 if wb1.dtype == x_dt else wb1.to(x_dt)
         wb2_c = wb2 if wb2.dtype == x_dt else wb2.to(x_dt)
         torch.addmm(y2[:, :wg], h1, wb1_c.T, alpha=s1, out=y2[:, :wg])
         torch.addmm(y2[:, wg:], h2, wb2_c.T, alpha=s2, out=y2[:, wg:])
+        ctx.has_sep_xl = x_lora is not None
         ctx.scales = (s1, s2)
         ctx.ranks = (r1, r2)
         ctx.widths = (wg, wu)
         ctx.w_dtypes = (wa1.dtype, wa2.dtype, wb1.dtype, wb2.dtype)
-        ctx.save_for_backward(x2, h1, h2, w_packed, w_a_c, wb1_c, wb2_c)
+        ctx.save_for_backward(xl2, h1, h2, w_packed, w_a_c, wb1_c, wb2_c)
         return y2.view(*orig_shape[:-1], wg + wu)
 
     @staticmethod
     def backward(ctx, gy):
-        x2, h1, h2, w_packed, w_a_c, wb1_c, wb2_c = ctx.saved_tensors
+        xl2, h1, h2, w_packed, w_a_c, wb1_c, wb2_c = ctx.saved_tensors
         s1, s2 = ctx.scales
         r1, r2 = ctx.ranks
         wg, wu = ctx.widths
         dt_a1, dt_a2, dt_b1, dt_b2 = ctx.w_dtypes
-        x_dt = x2.dtype
+        x_dt = xl2.dtype
         gy2 = gy.reshape(-1, wg + wu)
         if gy2.dtype != x_dt:
             gy2 = gy2.to(x_dt)
@@ -607,47 +611,61 @@ class _M3Packed2ProjLinearLoRAFn(torch.autograd.Function):
         if dwb2.dtype != dt_b2:
             dwb2 = dwb2.to(dt_b2)
         dha = torch.cat(((g1 @ wb1_c) * s1, (g2 @ wb2_c) * s2), dim=-1)
-        dwa = dha.T @ x2
+        dwa = dha.T @ xl2
         dwa1, dwa2 = dwa.split((r1, r2), dim=0)
         if dwa1.dtype != dt_a1:
             dwa1 = dwa1.to(dt_a1)
         if dwa2.dtype != dt_a2:
             dwa2 = dwa2.to(dt_a2)
         dx = None
-        if ctx.needs_input_grad[0]:
+        dxl = None
+        if ctx.has_sep_xl:
+            if ctx.needs_input_grad[0]:
+                dx2 = F.linear(gy2, w_packed.T)
+                dx = dx2.view(*gy.shape[:-1], xl2.shape[-1])
+                if dx.dtype != gy.dtype:
+                    dx = dx.to(gy.dtype)
+            if ctx.needs_input_grad[9]:
+                dxl2 = dha @ w_a_c
+                dxl = dxl2.view(*gy.shape[:-1], xl2.shape[-1])
+                if dxl.dtype != gy.dtype:
+                    dxl = dxl.to(gy.dtype)
+        elif ctx.needs_input_grad[0]:
             dx2 = F.linear(gy2, w_packed.T)
             torch.addmm(dx2, dha, w_a_c, out=dx2)
-            dx = dx2.view(*gy.shape[:-1], x2.shape[-1])
+            dx = dx2.view(*gy.shape[:-1], xl2.shape[-1])
             if dx.dtype != gy.dtype:
                 dx = dx.to(gy.dtype)
-        return dx, None, None, dwa1, dwa2, dwb1, dwb2, None, None
+        return dx, None, None, dwa1, dwa2, dwb1, dwb2, None, None, dxl
 
 
 class _M3Packed3ProjLinearLoRAFn(torch.autograd.Function):
     """Fused frozen packed QKV GEMM + BF16 Tensor-Core in-place LoRA addmm (single buffer, single x save)."""
 
     @staticmethod
-    def forward(ctx, x, w_packed, widths, wa1, wa2, wa3, wb1, wb2, wb3, s1, s2, s3):
+    def forward(ctx, x, w_packed, widths, wa1, wa2, wa3, wb1, wb2, wb3, s1, s2, s3, x_lora=None):
         orig_shape = x.shape
         x2 = x.reshape(-1, orig_shape[-1])
+        xl2 = x2 if x_lora is None else x_lora.reshape(-1, orig_shape[-1])
         x_dt = x2.dtype
         w1, w2, w3 = widths
         y2 = F.linear(x2, w_packed)
         w_a = torch.cat((wa1, wa2, wa3), dim=0)
         w_a_c = w_a if w_a.dtype == x_dt else w_a.to(x_dt)
         r1, r2, r3 = wa1.shape[0], wa2.shape[0], wa3.shape[0]
-        h1, h2, h3 = F.linear(x2, w_a_c).split((r1, r2, r3), dim=-1)
+        h1, h2, h3 = F.linear(xl2, w_a_c).split((r1, r2, r3), dim=-1)
         wb1_c = wb1 if wb1.dtype == x_dt else wb1.to(x_dt)
         wb2_c = wb2 if wb2.dtype == x_dt else wb2.to(x_dt)
         wb3_c = wb3 if wb3.dtype == x_dt else wb3.to(x_dt)
         torch.addmm(y2[:, :w1], h1, wb1_c.T, alpha=s1, out=y2[:, :w1])
         torch.addmm(y2[:, w1 : w1 + w2], h2, wb2_c.T, alpha=s2, out=y2[:, w1 : w1 + w2])
         torch.addmm(y2[:, w1 + w2 :], h3, wb3_c.T, alpha=s3, out=y2[:, w1 + w2 :])
+        ctx.has_sep_xl = x_lora is not None
         ctx.scales = (s1, s2, s3)
         ctx.ranks = (r1, r2, r3)
         ctx.widths = (w1, w2, w3)
         ctx.w_dtypes = (wa1.dtype, wa2.dtype, wa3.dtype, wb1.dtype, wb2.dtype, wb3.dtype)
-        ctx.save_for_backward(x2, h1, h2, h3, w_packed, w_a_c, wb1_c, wb2_c, wb3_c)
+        ctx.save_for_backward(xl2, h1, h2, h3, w_packed, w_a_c, wb1_c, wb2_c, wb3_c)
         y = y2.view(*orig_shape[:-1], w1 + w2 + w3)
         return y.split((w1, w2, w3), dim=-1)
 
@@ -683,40 +701,55 @@ class _M3Packed3ProjLinearLoRAFn(torch.autograd.Function):
         if dwa3.dtype != dt_a3:
             dwa3 = dwa3.to(dt_a3)
         dx = None
-        if ctx.needs_input_grad[0]:
+        dxl = None
+        if ctx.has_sep_xl:
+            if ctx.needs_input_grad[0]:
+                gy2 = torch.cat((g1, g2, g3), dim=-1)
+                dx2 = F.linear(gy2, w_packed.T)
+                dx = dx2.view(*gd1.shape[:-1], x2.shape[-1])
+                if dx.dtype != gd1.dtype:
+                    dx = dx.to(gd1.dtype)
+            if ctx.needs_input_grad[12]:
+                dxl2 = dha @ w_a_c
+                dxl = dxl2.view(*gd1.shape[:-1], x2.shape[-1])
+                if dxl.dtype != gd1.dtype:
+                    dxl = dxl.to(gd1.dtype)
+        elif ctx.needs_input_grad[0]:
             gy2 = torch.cat((g1, g2, g3), dim=-1)
             dx2 = F.linear(gy2, w_packed.T)
             torch.addmm(dx2, dha, w_a_c, out=dx2)
             dx = dx2.view(*gd1.shape[:-1], x2.shape[-1])
             if dx.dtype != gd1.dtype:
                 dx = dx.to(gd1.dtype)
-        return dx, None, None, dwa1, dwa2, dwa3, dwb1, dwb2, dwb3, None, None, None
+        return dx, None, None, dwa1, dwa2, dwa3, dwb1, dwb2, dwb3, None, None, None, dxl
 
 
 class _M3Packed1ProjLinearLoRAFn(torch.autograd.Function):
-    """Fused frozen 1-proj GEMM + BF16 Tensor-Core in-place LoRA addmm (single buffer, single x save)."""
+    """Fused frozen single-proj GEMM + BF16 Tensor-Core in-place LoRA addmm (supports optional x_lora dropout)."""
 
     @staticmethod
-    def forward(ctx, x, w_base, wa, wb, s):
+    def forward(ctx, x, w_base, wa, wb, scale, x_lora=None):
         orig_shape = x.shape
         x2 = x.reshape(-1, orig_shape[-1])
+        xl2 = x2 if x_lora is None else x_lora.reshape(-1, orig_shape[-1])
         x_dt = x2.dtype
         y2 = F.linear(x2, w_base)
         wa_c = wa if wa.dtype == x_dt else wa.to(x_dt)
         wb_c = wb if wb.dtype == x_dt else wb.to(x_dt)
-        ha = F.linear(x2, wa_c)
-        torch.addmm(y2, ha, wb_c.T, alpha=s, out=y2)
-        ctx.scale = s
+        ha = F.linear(xl2, wa_c)
+        torch.addmm(y2, ha, wb_c.T, alpha=scale, out=y2)
+        ctx.has_sep_xl = x_lora is not None
+        ctx.scale = scale
         ctx.w_dtypes = (wa.dtype, wb.dtype)
-        ctx.save_for_backward(x2, ha, w_base, wa_c, wb_c)
+        ctx.save_for_backward(xl2, ha, w_base, wa_c, wb_c)
         return y2.view(*orig_shape[:-1], w_base.shape[0])
 
     @staticmethod
     def backward(ctx, gy):
-        x2, ha, w_base, wa_c, wb_c = ctx.saved_tensors
+        xl2, ha, w_base, wa_c, wb_c = ctx.saved_tensors
         s = ctx.scale
         dt_a, dt_b = ctx.w_dtypes
-        x_dt = x2.dtype
+        x_dt = xl2.dtype
         gy2 = gy.reshape(-1, w_base.shape[0])
         if gy2.dtype != x_dt:
             gy2 = gy2.to(x_dt)
@@ -724,17 +757,29 @@ class _M3Packed1ProjLinearLoRAFn(torch.autograd.Function):
         if dwb.dtype != dt_b:
             dwb = dwb.to(dt_b)
         dha = (gy2 @ wb_c) * s
-        dwa = dha.T @ x2
+        dwa = dha.T @ xl2
         if dwa.dtype != dt_a:
             dwa = dwa.to(dt_a)
         dx = None
-        if ctx.needs_input_grad[0]:
+        dxl = None
+        if ctx.has_sep_xl:
+            if ctx.needs_input_grad[0]:
+                dx2 = F.linear(gy2, w_base.T)
+                dx = dx2.view(*gy.shape[:-1], xl2.shape[-1])
+                if dx.dtype != gy.dtype:
+                    dx = dx.to(gy.dtype)
+            if ctx.needs_input_grad[5]:
+                dxl2 = dha @ wa_c
+                dxl = dxl2.view(*gy.shape[:-1], xl2.shape[-1])
+                if dxl.dtype != gy.dtype:
+                    dxl = dxl.to(gy.dtype)
+        elif ctx.needs_input_grad[0]:
             dx2 = F.linear(gy2, w_base.T)
             torch.addmm(dx2, dha, wa_c, out=dx2)
-            dx = dx2.view(*gy.shape[:-1], x2.shape[-1])
+            dx = dx2.view(*gy.shape[:-1], xl2.shape[-1])
             if dx.dtype != gy.dtype:
                 dx = dx.to(gy.dtype)
-        return dx, None, dwa, dwb, None
+        return dx, None, dwa, dwb, None, dxl
 
 
 _M3_ATTN_SCALE_CACHE: tuple | None = None
@@ -856,18 +901,20 @@ def apply_ministral3_patches() -> None:
                 lu = _m3_extract_vanilla_lora(self.up_proj)
                 ld = _m3_extract_vanilla_lora(self.down_proj)
                 if lg is not None and lu is not None:
-                    bg, ag, bg_b, sg = lg
-                    bu, au, bu_b, su = lu
+                    bg, ag, bg_b, sg, dg = lg
+                    bu, au, bu_b, su, du = lu
                     pk = _m3_pack_frozen_weights(self, "_halo_packed_gu", (bg, bu))
                     if pk is not None:
                         w_gu, widths_gu = pk
+                        xl_gu = dg(x) if (dg is not None and self.training) else None
                         gu = _M3Packed2ProjLinearLoRAFn.apply(
-                            x, w_gu, widths_gu, ag.weight, au.weight, bg_b.weight, bu_b.weight, sg, su
+                            x, w_gu, widths_gu, ag.weight, au.weight, bg_b.weight, bu_b.weight, sg, su, xl_gu
                         )
                         act = fused_packed_silu_mul(gu)
                         if ld is not None:
-                            bd, ad, bd_b, sd = ld
-                            return _M3Packed1ProjLinearLoRAFn.apply(act, bd.weight, ad.weight, bd_b.weight, sd)
+                            bd, ad, bd_b, sd, dd = ld
+                            xl_d = dd(act) if (dd is not None and self.training) else None
+                            return _M3Packed1ProjLinearLoRAFn.apply(act, bd.weight, ad.weight, bd_b.weight, sd, xl_d)
                         return self.down_proj(act)
                 elif _m3_is_plain_frozen_linear(self.gate_proj) and _m3_is_plain_frozen_linear(self.up_proj):
                     pk = _m3_pack_frozen_weights(self, "_halo_packed_gu", (self.gate_proj, self.up_proj))
@@ -896,14 +943,15 @@ def apply_ministral3_patches() -> None:
             lo = _m3_extract_vanilla_lora(self.o_proj)
 
             if lq is not None and lk is not None and lv is not None:
-                bq, aq, bq_b, sq = lq
-                bk, ak, bk_b, sk = lk
-                bv, av, bv_b, sv = lv
+                bq, aq, bq_b, sq, dq = lq
+                bk, ak, bk_b, sk, dk = lk
+                bv, av, bv_b, sv, dv = lv
                 pk = _m3_pack_frozen_weights(self, "_halo_packed_qkv", (bq, bk, bv))
                 if pk is not None:
                     w_qkv, widths_qkv = pk
+                    xl_qkv = dq(hidden_states) if (dq is not None and self.training) else None
                     q_lin, k_lin, v_lin = _M3Packed3ProjLinearLoRAFn.apply(
-                        hidden_states, w_qkv, widths_qkv, aq.weight, ak.weight, av.weight, bq_b.weight, bk_b.weight, bv_b.weight, sq, sk, sv
+                        hidden_states, w_qkv, widths_qkv, aq.weight, ak.weight, av.weight, bq_b.weight, bk_b.weight, bv_b.weight, sq, sk, sv, xl_qkv
                     )
                     query_states = q_lin.view(hidden_shape).transpose(1, 2)
                     key_states = k_lin.view(hidden_shape).transpose(1, 2)
@@ -943,8 +991,9 @@ def apply_ministral3_patches() -> None:
             )
             attn_output = attn_output.reshape(*input_shape, -1).contiguous()
             if lo is not None:
-                bo, ao, bo_b, so = lo
-                attn_output = _M3Packed1ProjLinearLoRAFn.apply(attn_output, bo.weight, ao.weight, bo_b.weight, so)
+                bo, ao, bo_b, so, do_drop = lo
+                xl_o = do_drop(attn_output) if (do_drop is not None and self.training) else None
+                attn_output = _M3Packed1ProjLinearLoRAFn.apply(attn_output, bo.weight, ao.weight, bo_b.weight, so, xl_o)
             else:
                 attn_output = self.o_proj(attn_output)
             return attn_output, attn_weights
@@ -977,7 +1026,7 @@ def apply_ministral3_patches() -> None:
             return residual + hidden_states
 
         fast_layer._halo_m3_fused = True
-        m3_modeling.Ministral3DecoderLayer.forward = fast_layer
+        patch_layer_forward(m3_modeling.Ministral3DecoderLayer, fast_layer)
 
     if is_global_main_process():
         logger.info("Patched Ministral3/Mistral3 with fused RMSNorm/ResAdd, RoPE+Llama4Scale, packed QKV/SwiGLU LoRA, and chunked frozen-head CE")
