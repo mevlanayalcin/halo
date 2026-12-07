@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 
 import torch
@@ -10,6 +9,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from halo.distributed.expert_parallel.moe_layer.shared_experts_layer import EPGroupLimitedMoELayerBase
+from halo.env import env_flag
 from halo.kernels.relu2 import fused_relu2
 from halo.models.moe.family_specs import NEMOTRON_H
 
@@ -60,7 +60,7 @@ class EPNemotronHMoELayer(EPGroupLimitedMoELayerBase):
             shared_fn is not None
             and self.ep_size > 1
             and flat.is_cuda
-            and os.environ.get("HALO_EP_SHARED_OVERLAP", "1").strip().lower() not in ("0", "false", "no", "off")
+            and env_flag("HALO_EP_SHARED_OVERLAP", default=True)
         ):
             from halo.distributed.expert_parallel.moe_layer.layer import _shared_overlap_streams  # noqa: PLC0415
 

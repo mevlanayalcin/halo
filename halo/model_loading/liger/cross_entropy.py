@@ -16,7 +16,7 @@ from liger_kernel.transformers.model.output_classes import LigerMoeCausalLMOutpu
 from transformers.loss import loss_utils
 
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX, chunked_token_sum, cross_entropy_sum, logit_chunk_rows
-from halo.models.head_transform import HeadTransform, resolve_head_transform, resolve_head_transform_spec
+from halo.models.head_transform import HeadTransform, fused_head_ce_sum, resolve_head_transform, resolve_head_transform_spec
 from halo.models.introspection.config_access import get_config_field
 from halo.models.introspection.unwrapping import base_transformers_model
 from halo.models.upstream.upstream_guard import resolve_cache_name, takes_legacy_cache_names
@@ -233,39 +233,6 @@ def build_lce_forward(router_aux_loss_in_head: bool = False, fp32_logits: bool =
 
 class FusedHeadLossUnavailable(ValueError):
     """Liger's fused linear cross-entropy cannot reproduce a model's head path; the message says why."""
-
-
-def fused_head_ce_sum(
-    head: nn.Linear,
-    transform: HeadTransform,
-    hidden: torch.Tensor,
-    targets: torch.Tensor,
-    *,
-    frozen_head: bool = False,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """The fp32 cross-entropy summed over the rows of ``hidden`` under ``transform.project(head, hidden)``, and each
-    supervised row's argmax (``-1`` when ignored), through Liger's fused linear cross-entropy: a loop over row chunks,
-    each a head GEMM and a Triton cross-entropy kernel that writes the gradients in the forward, so no ``[N, V]`` logits
-    plane exists. A logit scale needs a bias-free head; the softcap runs in the cross-entropy kernel. ``frozen_head``
-    leaves the head out of the graph, as Liger keys the weight gradient on the weight's ``requires_grad``."""
-    weight, bias = transform.kept_rows(head.weight, head.bias)
-    if frozen_head:
-        weight, bias = weight.detach(), None if bias is None else bias.detach()
-    fused_hidden = transform.scale_hidden(hidden)
-    if transform.logit_scale is not None:
-        fused_hidden = fused_hidden * transform.logit_scale
-    result = liger_fused_linear_cross_entropy(
-        fused_hidden,
-        weight,
-        targets,
-        bias,
-        ignore_index=LABEL_IGNORE_INDEX,
-        reduction="sum",
-        softcap=transform.softcap,
-        accum_dtype=torch.float32,
-        return_predicted_tokens=True,
-    )
-    return result.loss, result.predicted_tokens
 
 
 def fused_head_loss(model: nn.Module) -> Callable[[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]]:

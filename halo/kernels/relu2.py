@@ -4,17 +4,17 @@ output materialization under autocast. Disable with ``HALO_NEMOTRON_RELU2_KERNEL
 
 from __future__ import annotations
 
-import os
-
 import torch
 import triton
 import triton.language as tl
+
+from halo.env import env_flag
 
 _BLOCK = 1024
 
 
 def nemotron_relu2_kernel_enabled() -> bool:
-    return os.environ.get("HALO_NEMOTRON_RELU2_KERNEL", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_NEMOTRON_RELU2_KERNEL", default=True)
 
 
 @triton.jit(do_not_specialize=["n_elements"])

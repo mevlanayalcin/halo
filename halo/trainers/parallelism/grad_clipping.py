@@ -4,7 +4,6 @@ EP/TP/FSDP/PP shards, and the primitives every clip path shares."""
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Callable
 
 import torch
@@ -13,6 +12,7 @@ import torch.nn as nn
 from torch.distributed.tensor import DTensor
 
 from halo.distributed.mesh import MeshDim, dp_group, mesh_dim_names, tp_group
+from halo.env import env_flag
 from halo.hardware import current_device
 from halo.trainers.parallelism.ep_layers import require_ep_config
 
@@ -115,7 +115,7 @@ class GradientClippingMixin:
     def _install_single_gpu_deferred_clip(self) -> None:
         """Single-GPU fast path: keep ``AdamWBF16`` gradient clipping device-resident and defer the scale into
         ``_adam_bf16_sr_kernel`` (eliminating the full-model ``aten::_foreach_mul_`` pass bit-for-bit)."""
-        if os.environ.get("HALO_SINGLE_GPU_DEFERRED_CLIP", "1").strip().lower() in ("0", "false", "no", "off"):
+        if not env_flag("HALO_SINGLE_GPU_DEFERRED_CLIP", default=True):
             return
         base_clip = self.accelerator.clip_grad_norm_
 

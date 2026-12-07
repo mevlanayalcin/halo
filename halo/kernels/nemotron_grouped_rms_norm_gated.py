@@ -9,17 +9,17 @@ atomic-free backward kernel. Disable with ``HALO_NEMOTRON_NORM_KERNEL=0``.
 
 from __future__ import annotations
 
-import os
-
 import torch
 import triton
 import triton.language as tl
+
+from halo.env import env_flag
 
 _MAX_GROUP_BLOCK = 8192
 
 
 def nemotron_norm_kernel_enabled() -> bool:
-    return os.environ.get("HALO_NEMOTRON_NORM_KERNEL", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_NEMOTRON_NORM_KERNEL", default=True)
 
 
 @triton.jit

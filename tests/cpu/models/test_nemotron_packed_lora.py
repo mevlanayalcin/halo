@@ -1,11 +1,12 @@
+import pytest
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from halo.models.families.nemotron_h import (
+    _nemotron_pack_frozen_weights,
     _NemotronPacked1ProjLinearLoRAFn,
     _NemotronPacked3ProjLinearLoRAFn,
-    _nemotron_pack_frozen_weights,
 )
 
 
@@ -55,7 +56,7 @@ def test_nemotron_packed_3proj_and_1proj_lora_parity():
                 d = (yo.float() - yr.float()).abs().max().item()
                 rel = d / (yr.float().abs().max().item() + 1e-8)
                 assert d <= tol or rel <= tol
-            for go, gr_t in zip(g_opt, g_ref):
+            for go, gr_t in zip(g_opt, g_ref, strict=True):
                 if go is None:
                     assert gr_t is None
                 else:
@@ -85,3 +86,7 @@ def test_nemotron_packed_3proj_and_1proj_lora_parity():
     w_ref = lq.weight.clone()
     wp, widths = _nemotron_pack_frozen_weights(owner, "_pk", (lq, lk, lv))
     assert widths == (32, 8, 8) and torch.equal(lq.weight, w_ref)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

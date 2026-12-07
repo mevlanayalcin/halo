@@ -1,11 +1,10 @@
-from halo.models.gradient_checkpointing import apply_distributed_selective_gc
+
 """Toolkit patches for upstream Nemotron-H and its Radio vision tower: the Mamba scan rewritten per group and per
 document, and the two values no serving engine reads the way upstream's trainer does. Idempotent; a moved upstream
 signature fails loud. The composite's head accessors, which change no forward, are set at import."""
 
 import functools
 import logging
-import os
 from types import ModuleType
 from typing import NamedTuple
 
@@ -15,20 +14,23 @@ import torch.nn.functional as F
 import transformers.models.nemotron_h.modeling_nemotron_h as nemotron_modeling
 import transformers.models.nemotron_h_omni.modeling_nemotron_h_omni as omni_modeling
 import transformers.models.radio.modeling_radio as radio_modeling
+import triton
+from liger_kernel.ops import cross_entropy as _liger_ce
+from liger_kernel.transformers import LigerCrossEntropyLoss
 from torch import nn
+from transformers.modeling_outputs import MoeCausalLMOutputWithPast
 
+from halo.env import env_flag, env_int
+from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.kernels.mamba2_ssd import hybrid_mamba2_chunk_scan
-from halo.kernels.relu2 import fused_relu2
 from halo.kernels.nemotron_grouped_rms_norm_gated import fused_nemotron_grouped_rms_norm_gated
+from halo.kernels.relu2 import fused_relu2
 from halo.models.attention.tensor_memo import TensorMemo
-from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.gradient_checkpointing import apply_distributed_selective_gc, patch_layer_forward
+from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM, HeadTransform, fused_head_ce_sum
 from halo.models.row_documents import row_documents
 from halo.models.upstream.conversion_overrides import NEMOTRON_H_COMPOSITE_CLASS
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
-from liger_kernel.transformers import LigerCrossEntropyLoss
-from halo.kernels.logprobs import LABEL_IGNORE_INDEX
-from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
-from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM, HeadTransform
 from halo.runtime.ranks import is_global_main_process
 
 logger = logging.getLogger(__name__)
@@ -348,21 +350,21 @@ set_composite_head_accessors(omni_modeling)
 
 _IDENTITY_HEAD = IDENTITY_HEAD_TRANSFORM
 
-_COMPACT_DENSE_CE_CACHE: dict[float | None, LigerCrossEntropyLoss] = {}
+_compact_dense_ce_cache: dict[float | None, LigerCrossEntropyLoss] = {}
 
 
 def _head_dense_max_bytes() -> int:
-    return int(os.environ.get("HALO_HEAD_DENSE_MAX_BYTES", str(1_500_000_000)))
+    return env_int("HALO_HEAD_DENSE_MAX_BYTES", 1_500_000_000)
 
 
 def _get_liger_ce_sum(softcap: float | None) -> LigerCrossEntropyLoss:
-    ce = _COMPACT_DENSE_CE_CACHE.get(softcap)
+    ce = _compact_dense_ce_cache.get(softcap)
     if ce is None:
         if softcap is not None:
             ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none", softcap=softcap)
         else:
             ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none")
-        _COMPACT_DENSE_CE_CACHE[softcap] = ce
+        _compact_dense_ce_cache[softcap] = ce
     return ce
 
 
@@ -373,17 +375,15 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, h_valid, weight, targets_valid, softcap, ignore_index, chunk_size):
-        import triton
-        from liger_kernel.ops import cross_entropy as _lce
 
-        liger_cross_entropy_kernel = _lce.liger_cross_entropy_kernel
-        max_fused_size = getattr(_lce, "MAX_FUSED_SIZE", 65536 // 2)
+        liger_cross_entropy_kernel = _liger_ce.liger_cross_entropy_kernel
+        max_fused_size = getattr(_liger_ce, "MAX_FUSED_SIZE", 65536 // 2)
         infer_device_arch = getattr(
-            _lce,
+            _liger_ce,
             "infer_device_arch",
             lambda: "blackwell" if torch.cuda.get_device_capability()[0] >= 10 else "hopper",
         )
-        is_hip = getattr(_lce, "is_hip", lambda: False)
+        is_hip = getattr(_liger_ce, "is_hip", lambda: False)
 
         M, _H = h_valid.shape
         V = weight.shape[0]
@@ -465,7 +465,7 @@ def _fast_chunked_frozen_ce_sum(head, transform, kept_hidden, kept_targets, *, f
         and kept_hidden.is_cuda
         and getattr(head, "bias", None) is None
         and transform.vocab_size is None
-        and os.environ.get("HALO_FAST_FROZEN_CE", "1").strip().lower() not in ("0", "false", "no", "off")
+        and env_flag("HALO_FAST_FROZEN_CE", default=True)
     ):
         return None
     M = int(kept_hidden.shape[0])
@@ -550,7 +550,7 @@ def _compact_adaptive_head_ce_sum(
 
 
 def nemotron_fused_head_enabled() -> bool:
-    return os.environ.get("HALO_NEMOTRON_FUSED_HEAD_LOSS", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_NEMOTRON_FUSED_HEAD_LOSS", default=True)
 
 
 def _can_use_fused_nemotron_head(model, labels, shift_labels, logits_to_keep) -> bool:
@@ -649,7 +649,6 @@ def _patch_nemotron_fused_head() -> None:
         else:
             loss = loss_sum / max(valid_count, 1)
 
-        from transformers.modeling_outputs import MoeCausalLMOutputWithPast
         out = MoeCausalLMOutputWithPast(
             loss=loss,
             logits=None,
@@ -662,11 +661,11 @@ def _patch_nemotron_fused_head() -> None:
         return out
 
     forward._halo_nemotron_fused_head = True
-    cls.forward = forward
+    patch_layer_forward(cls, forward)
 
 
 def _nemotron_packed_lora_enabled() -> bool:
-    return os.environ.get("HALO_NEMOTRON_PACKED_LORA", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_NEMOTRON_PACKED_LORA", default=True)
 
 
 def _nemotron_is_plain_frozen_linear(mod) -> bool:
@@ -729,7 +728,7 @@ def _nemotron_pack_frozen_weights(owner, attr: str, bases: tuple[torch.nn.Linear
     with torch.no_grad():
         packed = torch.cat([b.weight.data for b in bases], dim=0).contiguous()
         off = 0
-        for b, w in zip(bases, widths):
+        for b, w in zip(bases, widths, strict=True):
             b.weight.data = packed[off : off + w]
             off += w
         setattr(owner, attr, packed)
@@ -882,9 +881,9 @@ class _NemotronPacked1ProjLinearLoRAFn(torch.autograd.Function):
 
 def _call_nemotron_1proj(mod: nn.Module, x: torch.Tensor) -> torch.Tensor:
     if x.is_cuda:
-        l = _nemotron_extract_vanilla_lora(mod)
-        if l is not None:
-            base, a, b, s, drop = l
+        lora_info = _nemotron_extract_vanilla_lora(mod)
+        if lora_info is not None:
+            base, a, b, s, drop = lora_info
             xl = drop(x) if (drop is not None and mod.training) else None
             return _NemotronPacked1ProjLinearLoRAFn.apply(x, base.weight, base.bias, a.weight, b.weight, s, xl)
     return mod(x)
@@ -899,14 +898,15 @@ def _maybe_wrap_fast_lora_1proj(mod: nn.Module) -> None:
 
     def fast_fwd(x: torch.Tensor, *args, **kwargs):
         if not args and not kwargs and x.is_cuda and _nemotron_packed_lora_enabled():
-            l = _nemotron_extract_vanilla_lora(mod)
-            if l is not None:
-                base, a, b, s, drop = l
+            lora_info = _nemotron_extract_vanilla_lora(mod)
+            if lora_info is not None:
+                base, a, b, s, drop = lora_info
                 xl = drop(x) if (drop is not None and mod.training) else None
                 return _NemotronPacked1ProjLinearLoRAFn.apply(x, base.weight, base.bias, a.weight, b.weight, s, xl)
         return orig_fwd(x, *args, **kwargs)
 
-    mod.forward = fast_fwd
+    module = mod
+    module.forward = fast_fwd
     mod._halo_fast_lora_1proj_wrapped = True
 
 
@@ -975,7 +975,7 @@ def _patch_nemotron_attention() -> None:
         return attn_output, attn_weights
 
     fast_attn._halo_nemotron_packed_attn = True
-    attn_cls.forward = fast_attn
+    patch_layer_forward(attn_cls, fast_attn)
 
 
 def apply_nemotron_h_patches() -> None:

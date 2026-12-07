@@ -16,6 +16,8 @@ import torch.nn as nn
 from torch.utils._pytree import tree_leaves
 from transformers.modeling_layers import GradientCheckpointingLayer
 
+from halo.env import env_flag, env_float, env_int
+
 logger = logging.getLogger(__name__)
 
 _local = threading.local()
@@ -274,11 +276,9 @@ def apply_distributed_selective_gc(
     """Bypass gradient checkpointing on the tail K layers that fit safely inside unused GPU VRAM.
     Synchronizes ``avail`` across all distributed ranks via a one-time ``all_reduce(MIN)`` per ``n_tokens``
     (zero per-step syncs in scored steps) and reserves step-1 AdamW/gradient memory before step 1."""
-    import os
-
     if device.type != "cuda":
         return
-    if os.environ.get("HALO_SELECTIVE_GC", "1").strip().lower() in ("0", "false", "no", "off"):
+    if not env_flag("HALO_SELECTIVE_GC", default=True):
         return
 
     base = getattr(model, "model", model)
@@ -289,15 +289,15 @@ def apply_distributed_selective_gc(
 
     orig_gc = getattr(model, "_halo_orig_layer_gc", None)
     if orig_gc is None:
-        cur = [bool(getattr(l, "gradient_checkpointing", False)) for l in layers]
+        cur = [bool(getattr(layer, "gradient_checkpointing", False)) for layer in layers]
         if not any(cur):
             return
         orig_gc = cur
         model._halo_orig_layer_gc = orig_gc
 
     if not (model.training and torch.is_grad_enabled()):
-        for l, flag in zip(layers, orig_gc):
-            l.gradient_checkpointing = flag
+        for layer, flag in zip(layers, orig_gc, strict=False):
+            layer.gradient_checkpointing = flag
         return
 
     if getattr(model, "_halo_dist_avail_bytes", None) is None:
@@ -307,7 +307,7 @@ def apply_distributed_selective_gc(
         opt_reserve = (p_train * 10) if (p_train > 200_000_000 and base_alloc < p_train * 8) else 0
         is_frozen_lora = (p_train <= 200_000_000)
         default_s_gib = min(float(safety_gib), 7.0 if is_frozen_lora else (total_bytes / (1024**3)) * 0.14)
-        s_gib = float(os.environ.get("HALO_SELECTIVE_GC_SAFETY_GIB", str(default_s_gib)))
+        s_gib = env_float("HALO_SELECTIVE_GC_SAFETY_GIB", default_s_gib)
         _av = max(0, int(total_bytes - base_alloc - opt_reserve - int(s_gib * (1024**3))))
         if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
             _t = torch.tensor([_av], device=device, dtype=torch.int64)
@@ -322,9 +322,9 @@ def apply_distributed_selective_gc(
 
     k_unckpt = cache.get(n_tokens)
     if k_unckpt is None:
-        override = os.environ.get("HALO_SELECTIVE_GC_UNCKPT_LAYERS")
-        if override is not None and override.strip() != "":
-            k_unckpt = max(0, min(len(layers), int(override.strip())))
+        override = env_int("HALO_SELECTIVE_GC_UNCKPT_LAYERS", None)
+        if override is not None:
+            k_unckpt = max(0, min(len(layers), override))
         else:
             avail = getattr(model, "_halo_dist_avail_bytes", None)
             if avail is None:
@@ -333,7 +333,7 @@ def apply_distributed_selective_gc(
                 p_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
                 opt_reserve = (p_train * 10) if (p_train > 200_000_000 and base_alloc < p_train * 8) else 0
                 default_s_gib = max(18.0, (total_bytes / (1024**3)) * 0.22)
-                s_gib = float(os.environ.get("HALO_SELECTIVE_GC_SAFETY_GIB", str(default_s_gib)))
+                s_gib = env_float("HALO_SELECTIVE_GC_SAFETY_GIB", default_s_gib)
                 avail = max(0, int(total_bytes - base_alloc - opt_reserve - int(s_gib * (1024**3))))
                 if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
                     t_avail = torch.tensor([avail], device=device, dtype=torch.int64)
@@ -344,8 +344,8 @@ def apply_distributed_selective_gc(
             cfg = getattr(lm, "config", getattr(model, "config", None))
             text_cfg = getattr(cfg, "text_config", cfg)
             H = int(getattr(text_cfg, "hidden_size", 4096))
-            I = int(getattr(text_cfg, "intermediate_size", getattr(text_cfg, "moe_intermediate_size", H * 2)))
-            moe_i = int(getattr(text_cfg, "moe_intermediate_size", I))
+            inter_dim = int(getattr(text_cfg, "intermediate_size", getattr(text_cfg, "moe_intermediate_size", H * 2)))
+            moe_i = int(getattr(text_cfg, "moe_intermediate_size", inter_dim))
             top_k = int(getattr(text_cfg, "num_experts_per_tok", getattr(text_cfg, "top_k", 1)))
             head_dim = int(getattr(text_cfg, "head_dim", 128))
             Dq = int(getattr(text_cfg, "num_attention_heads", 32)) * head_dim
@@ -357,18 +357,18 @@ def apply_distributed_selective_gc(
                 n_a = pattern.count("*")
                 avg_layer_floats = (
                     n_m * (10 * H)
-                    + n_e * (4 * H + 3 * top_k * moe_i + 2 * I)
+                    + n_e * (4 * H + 3 * top_k * moe_i + 2 * inter_dim)
                     + n_a * (4 * H + 4 * Dq + 2 * Dkv)
                 ) / max(1, len(layers))
                 per_layer = int(1.25 * n_tokens * 2 * avg_layer_floats)
             else:
-                ff_term = max(3 * I, 4 * top_k * moe_i)
+                ff_term = max(3 * inter_dim, 4 * top_k * moe_i)
                 per_layer = int(1.35 * n_tokens * 2 * (8 * H + 4 * Dq + 2 * Dkv + ff_term))
             k_unckpt = min(len(layers), avail // max(1, per_layer))
         cache[n_tokens] = k_unckpt
         logger.info("selective GC: tokens=%d -> uncheckpointing tail %d/%d layers", n_tokens, k_unckpt, len(layers))
 
     cutoff = len(layers) - k_unckpt
-    for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc)):
+    for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc, strict=False)):
         if orig_flag:
             layer.gradient_checkpointing = idx < cutoff
