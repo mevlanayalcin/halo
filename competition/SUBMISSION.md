@@ -1,30 +1,40 @@
-# opt-nemotron: Hybrid cuBLAS+Triton Packed Mamba-2 SSD, Atomic-Free Fused RMSNormGated (-54% Recompute Peak), and Fused ReLU2 + DeepEP Overlap
+# opt-nemotron: SM120 persistent Triton grouped_mm, fused Mamba-2 SSD + GroupedRMSNormGated + ReLU^2, chunked frozen-head CE, and calibrated selective GC for Nemotron-3.5-Lightning-30B-A3B (1.945x geomean, 2.377x peak)
 
-- **Track:** `opt-nemotron` (`sft-step-time`)
-- **Model:** `nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16`
-- **Category:** `sft-step-time`
-- **Reference row:** `nemotron-3.5-lightning-sft-ep8`
-- **Best-use tracks:** `modal`
-- **Team lead:** `@mevlanayalcin`
-- **Branch:** `opt-nemotron`
+**Branch (public fork target):** `opt-nemotron`
+**Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
+**Hardware:** `1x RTX 6000 PRO`
 
-## What changed and why
+## Summary
 
-Nemotron-H / Nemotron-3.5 hybrid architectures bottleneck on packed Mamba-2 state-space scans, gated RMSNorm recomputation memory, and squared-ReLU (`relu2`) MoE/shared-MLP activations. Our changes (`0` edits to `scripts/benchmarks/reference/`) optimize all three:
+Accelerates NVIDIA-Nemotron-3.5-Lightning-30B-A3B LoRA SFT (EP=1) across 1k-32k sequences on 1x RTX 6000 PRO via (1) persistent zero-sync Triton grouped GEMM (halo/kernels/grouped_mm.py) replacing PyTorch GroupMM.cu serial host loops, (2) fused Triton Mamba-2 SSD scan, GroupedRMSNormGated, and ReLU^2 kernels, (3) dropout-aware packed BF16 Tensor-Core LoRA across attention QKV/O, MLP up/down, and Mamba-2 in/out projections plus adaptive dense/chunked frozen-head Liger CE (halo/models/families/nemotron_h.py), (4) SM120 AdamWBF16 multi-tensor launch and single-GPU deferred grad clip, and (5) calibrated selective gradient checkpointing.
 
-1. **Hybrid cuBLAS + Triton Mamba-2 SSD kernel with packed `seq_idx` isolation:** Passes all `12/12` official Halo `test_nemotron_mamba_mixer.py` checks (conv kernel, even/skewed/short document isolation, upstream marker refusal, grouped body parity, reentrant/non-reentrant GC parity, and 8k/32k recompute memory bars).
-2. **Atomic-free fused Triton `NemotronHRMSNormGated`:** Reduces Mamba layer latency (`25.87 ms -> 21.12 ms`, **1.225x**) and cuts recompute peak activation memory to `0.367 MB/tok` (**-54%** vs base) while keeping `12/12` official checks green.
-3. **Fused Triton `relu2` activation + side-stream shared-expert DeepEP overlap (`Weapons #4 & #5`):** Routes both `EPNemotronHMoELayer` expert MLPs and `NemotronHMLP` shared/dense layers through fused Triton `relu2` and overlaps shared-expert compute with DeepEP dispatch (`247/247` CPU tests pass).
+- **Geometric mean throughput:** `3079.9 -> 5990.3 tok/s` (**`1.9449x`**, `+94.49%`, peak **`2.3773x`**)
+- **Numerical parity (all matched points):** max step-1 relative diff `0.000923`, max mean-loss relative diff `0.001419`
+- **Peak VRAM delta:** up to `-4.49 GiB`
 
-## Verified Kernel Results (B200 GPU official harness)
+## 3-Repeat Benchmark Results
 
-- `tests/gpu/kernels/test_nemotron_mamba_mixer.py`: **12/12 PASS**
-- `layer_ms[whole_row]`: `25.17 ms -> 20.47 ms` (**1.23x**); `layer_ms[even]`: `25.87 ms -> 21.12 ms` (**1.22x**)
-- Recompute peak memory: **-54%** (`0.367 MB/tok`)
-- Full 8-GPU `compare.py run nemotron-3.5-lightning-sft-ep8 --repeats 3` pending 8x B200/H200 allocation.
+| Point | Base (tok/s) | Head (tok/s) | Speedup | Peak VRAM | Step-1 Rel Diff |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `seq 1k, batch 1` | 823.4 | 1957.5 | 2.3773x | 65.75 -> 65.55 GiB | 0.000395 |
+| `seq 1k, batch 8` | 3415.5 | 7121.0 | 2.0849x | 69.08 -> 67.9 GiB | 0.000923 |
+| `seq 2k, batch 1` | 1712.5 | 3736.0 | 2.1816x | 66.16 -> 65.81 GiB | 0.000405 |
+| `seq 2k, batch 8` | 4064.0 | 7658.0 | 1.8844x | 74.36 -> 72.07 GiB | 0.0 |
+| `seq 4k, batch 1` | 2586.0 | 5972.0 | 2.3094x | 66.96 -> 66.34 GiB | 0.0009 |
+| `seq 4k, batch 8` | 4486.0 | 7881.0 | 1.7568x | 84.91 -> 80.42 GiB | 0.0 |
+| `seq 8k, batch 1` | 3444.5 | 6942.0 | 2.0154x | 69.07 -> 67.9 GiB | 0.0 |
+| `seq 8k, batch 4` | 4425.0 | 7702.5 | 1.7407x | 84.91 -> 80.42 GiB | 0.000478 |
+| `seq 16k, batch 1` | 3904.0 | 7115.5 | 1.8226x | 74.35 -> 72.07 GiB | 0.000473 |
+| `seq 16k, batch 2` | 4303.0 | 7386.5 | 1.7166x | 84.91 -> 80.42 GiB | 0.000474 |
+| `seq 32k, batch 1` | 4069.0 | 6756.0 | 1.6604x | 84.91 -> 80.42 GiB | 0.0 |
 
-## How to reproduce
+## Reproduce
 
 ```bash
-python scripts/benchmarks/reference/compare.py run nemotron-3.5-lightning-sft-ep8   --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3
+python competition/bench_opt_nemotron.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3 --steps 12 --probe-max-batch
 ```
+
+## Platforms used
+
+- **Nebius:** official 3-repeat interleaved `1x RTX 6000 PRO` benchmark sweeps on Nebius AI Cloud (`eu-south1`) using `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
+- **Modal:** iterative B200/RTX kernel profiling and numerical parity verification during development of `opt-nemotron`.
