@@ -25,6 +25,7 @@ from halo.kernels.gemma4_fused_norms import (
 )
 from halo.kernels.gemma4_wide_attention import folded_gqa_causal_attention, wide_attention_kernel_enabled
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
+from halo.models.attention.selection import flash_attention_deterministic
 from halo.models.gradient_checkpointing import apply_distributed_selective_gc, patch_layer_forward
 from halo.models.head_transform import HeadTransform, fused_head_ce_sum
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
@@ -989,7 +990,7 @@ def _patch_gemma4_sdpa_attention() -> None:
                 softmax_scale=float(self.scaling),
                 causal=True,
                 window_size=(w - 1, 0),
-                deterministic=True,
+                deterministic=flash_attention_deterministic(),
             )
             if attn_output.dtype != hidden_states.dtype:
                 attn_output = attn_output.to(hidden_states.dtype)
