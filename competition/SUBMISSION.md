@@ -56,6 +56,8 @@ Per-family 3-seed mean execution pass rate (`48` blind held-out tasks, zero conc
 
 ## Platforms used
 
+- **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
+
 - **Firecrawl** (`firecrawl`): scraped 4 primary cp-algorithms specification pages (`16,000` chars) to ground zero-contamination prompts.
 - **OpenRouter** (`openrouter`): executed `218` synthesis calls generating `130` seed train and `48` held-out iterative algorithm tasks (`deepseek/deepseek-v3.2`).
 - **Nebius Token Factory** (`nebius`): executed `192/192` zero-error live sandbox evaluations (`205,570` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `48` held-out tasks, plus Tavily-grounded adversarial OOD synthesis (`maxJ5 = 0.0497`).

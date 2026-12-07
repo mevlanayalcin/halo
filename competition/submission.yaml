@@ -5,6 +5,7 @@ partner_tracks:
 - firecrawl
 - nebius
 - white-circle
+- lovable
 title: 'LoopLogic-Inkling2-Mini v4-Pure: Zero-Conceptual-Overlap Halo 1.3.0 LoRA SFT (62.50%, 6.92x, GC +9.61 pp)'
 description: Post-trains thinkingmachines/Inkling-2-Mini (24 layers, layers 6-17 looped 3x) with unmodified Halo 1.3.0 LoRA
   SFT (r=32, lr=1e-4, 4 epochs, packing=false, max_length=4096) on a strictly audited 769-row zero-contamination iterative
@@ -74,7 +75,7 @@ finetune:
   eval_command: python competition/ft_inkling/evaluate.py --model thinkingmachines/Inkling-2-Mini --adapter mevlanayalcin/halo-looplogic-inkling2-mini-lora
     --eval-data competition/ft_inkling/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1024
   eval_data: competition/ft_inkling/data/eval.jsonl
-  post: ''
+  post: https://x.com/birmorvanpir/status/2129978114847515047
 partner:
   used: 'Firecrawl: scraped 4 primary cp-algorithms specification pages (16,000 chars: Aho-Corasick, SCC, Edmonds-Karp, DP)
     to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 218 paid synthesis calls generating 130
@@ -87,10 +88,12 @@ partner:
     pp), and Kimi-K3.1-Pro (+2.08 pp)), plus Tavily-grounded adversarial OOD synthesis (0 overlap, maxJ5 0.0497). White Circle
     (white-circle): live 20-policy compliance audit on the final 769-row v4-pure corpus (env 775125a4-e084-4615-96ef-90b6a389fcc4,
     24/24 completed = 480 verdicts, 0/360 OWASP/CWE security-policy violations, calibrated against 6/6 = 100% recall on OWASP/CWE
-    red-team positive controls).'
-  url: ''
+    red-team positive controls). Lovable: built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app),
+    a live 4-tab interactive leaderboard, sweep chart inspector, and zero-contamination partner audit across all 14 locked
+    tracks.'
+  url: https://halo-gain-keeper.lovable.app
   video: ''
-final_review: false
+final_review: true
 trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
