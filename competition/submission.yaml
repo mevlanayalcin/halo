@@ -3,6 +3,7 @@ track: opt-gpt-oss
 partner_tracks:
 - nebius
 - modal
+- lovable
 title: Zero-mask FA2 sliding/full attention, packed QKV/O BF16 LoRA, SM120 persistent grouped_mm, and chunked 201k-vocab CE
   for GPT-OSS-20B (2.232x geomean, 3.474x peak)
 description: Accelerates GPT-OSS-20B-BF16 LoRA SFT (EP=1) across 1k-32k sequences on 1x RTX 6000 PRO via (1) GC-recompute-safe
@@ -68,7 +69,7 @@ optimization:
   dataset: HuggingFaceFW/fineweb-edu
   subset: sample-10BT
   dataset_reason: ''
-  post: ''
+  post: https://x.com/birmorvanpir/status/2129978155188343181
 finetune:
   checkpoint: ''
   recipe: ''
@@ -81,10 +82,12 @@ finetune:
   post: ''
 partner:
   used: 'Nebius: official 3-repeat interleaved 1x RTX 6000 PRO benchmark sweeps on Nebius AI Cloud (eu-south1) in halo:blackwell-1.3.0.
-    Modal: iterative kernel profiling and numerical parity verification during development of opt-gpt-oss.'
-  url: ''
+    Modal: iterative kernel profiling and numerical parity verification during development of opt-gpt-oss. Lovable: built
+    and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, sweep
+    chart inspector, and zero-contamination partner audit across all 14 locked tracks.'
+  url: https://halo-gain-keeper.lovable.app
   video: ''
-final_review: false
+final_review: true
 trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
