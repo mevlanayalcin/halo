@@ -7,42 +7,42 @@ never materialize the 13-26 GiB logits plane. Preserves exact MoE ``load_balanci
 
 from __future__ import annotations
 
-from halo.models.gradient_checkpointing import apply_distributed_selective_gc
-
 import functools
 import logging
-import os
 
 import torch
 import torch.nn.functional as F
 import transformers.models.gpt_oss.modeling_gpt_oss as gpt_oss_modeling
+import triton
+from liger_kernel.ops import cross_entropy as _liger_ce
 from liger_kernel.transformers import LigerCrossEntropyLoss
 
+from halo.env import env_flag, env_int
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
-from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
 from halo.models.attention.gpt_oss_sinks import SinksPolicy, stamped_sinks_policy
-from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM, HeadTransform
+from halo.models.gradient_checkpointing import apply_distributed_selective_gc, patch_layer_forward
+from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM, HeadTransform, fused_head_ce_sum
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
 from halo.runtime.ranks import is_global_main_process
 
 logger = logging.getLogger(__name__)
 _IDENTITY_HEAD = IDENTITY_HEAD_TRANSFORM
 
-_COMPACT_DENSE_CE_CACHE: dict[float | None, LigerCrossEntropyLoss] = {}
+_compact_dense_ce_cache: dict[float | None, LigerCrossEntropyLoss] = {}
 
 
 def _head_dense_max_bytes() -> int:
-    return int(os.environ.get("HALO_HEAD_DENSE_MAX_BYTES", str(1_500_000_000)))
+    return env_int("HALO_HEAD_DENSE_MAX_BYTES", 1_500_000_000)
 
 
 def _get_liger_ce_sum(softcap: float | None) -> LigerCrossEntropyLoss:
-    ce = _COMPACT_DENSE_CE_CACHE.get(softcap)
+    ce = _compact_dense_ce_cache.get(softcap)
     if ce is None:
         if softcap is not None:
             ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none", softcap=softcap)
         else:
             ce = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none")
-        _COMPACT_DENSE_CE_CACHE[softcap] = ce
+        _compact_dense_ce_cache[softcap] = ce
     return ce
 
 
@@ -51,17 +51,15 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, h_valid, weight, targets_valid, softcap, ignore_index, chunk_size):
-        import triton
-        from liger_kernel.ops import cross_entropy as _lce
 
-        liger_cross_entropy_kernel = _lce.liger_cross_entropy_kernel
-        max_fused_size = getattr(_lce, "MAX_FUSED_SIZE", 65536 // 2)
+        liger_cross_entropy_kernel = _liger_ce.liger_cross_entropy_kernel
+        max_fused_size = getattr(_liger_ce, "MAX_FUSED_SIZE", 65536 // 2)
         infer_device_arch = getattr(
-            _lce,
+            _liger_ce,
             "infer_device_arch",
             lambda: "blackwell" if torch.cuda.get_device_capability()[0] >= 10 else "hopper",
         )
-        is_hip = getattr(_lce, "is_hip", lambda: False)
+        is_hip = getattr(_liger_ce, "is_hip", lambda: False)
 
         M, _H = h_valid.shape
         V = weight.shape[0]
@@ -143,7 +141,7 @@ def _fast_chunked_frozen_ce_sum(head, transform, kept_hidden, kept_targets, *, f
         and kept_hidden.is_cuda
         and getattr(head, "bias", None) is None
         and transform.vocab_size is None
-        and os.environ.get("HALO_FAST_FROZEN_CE", "1").strip().lower() not in ("0", "false", "no", "off")
+        and env_flag("HALO_FAST_FROZEN_CE", default=True)
     ):
         return None
     M = int(kept_hidden.shape[0])
@@ -228,7 +226,7 @@ def _compact_adaptive_head_ce_sum(
 
 
 def gptoss_fused_head_enabled() -> bool:
-    return os.environ.get("HALO_GPTOSS_FUSED_HEAD_LOSS", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_GPTOSS_FUSED_HEAD_LOSS", default=True)
 
 
 def _can_use_fused_gptoss_head(model, labels, shift_labels, logits_to_keep) -> bool:
@@ -394,16 +392,16 @@ def _patch_gpt_oss_fused_head() -> None:
         return out
 
     forward._halo_gptoss_fused_head = True
-    cls.forward = forward
+    patch_layer_forward(cls, forward)
 
 
 def gptoss_fast_attn_enabled() -> bool:
-    return os.environ.get("HALO_GPTOSS_FAST_ATTN", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_GPTOSS_FAST_ATTN", default=True)
 
 
 def _gptoss_has_fa2() -> bool:
     try:
-        from flash_attn import flash_attn_func  # noqa: F401
+        from flash_attn import flash_attn_func  # noqa: F401, PLC0415
         return True
     except Exception:
         return False
@@ -487,13 +485,13 @@ def _gptoss_pack_frozen_weights(owner, attr: str, bases: tuple[torch.nn.Linear, 
     with torch.no_grad():
         packed_w = torch.cat([b.weight.data for b in bases], dim=0).contiguous()
         off = 0
-        for b, w in zip(bases, widths):
+        for b, w in zip(bases, widths, strict=True):
             b.weight.data = packed_w[off : off + w]
             off += w
         if all(has_bias):
             packed_b = torch.cat([b.bias.data for b in bases], dim=0).contiguous()
             off = 0
-            for b, w in zip(bases, widths):
+            for b, w in zip(bases, widths, strict=True):
                 b.bias.data = packed_b[off : off + w]
                 off += w
         else:
@@ -630,7 +628,7 @@ def _patch_gpt_oss_attention() -> None:
         return
 
     try:
-        from flash_attn import flash_attn_func as _fa2_func
+        from flash_attn import flash_attn_func as _fa2_func  # noqa: PLC0415
     except Exception:
         _fa2_func = None
 
@@ -756,7 +754,7 @@ def _patch_gpt_oss_attention() -> None:
         return attn_output, attn_weights
 
     fast_attn_forward._halo_gptoss_fast_attn = True
-    attn_cls.forward = fast_attn_forward
+    patch_layer_forward(attn_cls, fast_attn_forward)
 
 
 def apply_gpt_oss_patches() -> None:

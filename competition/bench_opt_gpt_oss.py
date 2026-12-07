@@ -1,3 +1,4 @@
+# ruff: noqa: PLC0415, T201
 #!/usr/bin/env python3
 """Reproducible 12-point SFT step-time benchmark for opt-gpt-oss (unsloth/gpt-oss-20b-BF16).
 
@@ -33,6 +34,7 @@ def build_fixed_dataset(repo_dir: Path, data_root: Path, seq_len: int, n_rows: i
         sys.path.insert(0, str(repo_dir))
     from datasets import Dataset, DatasetDict, load_dataset
     from transformers import AutoTokenizer
+
     from halo.data.preprocessed.metadata import PreprocessedDatasetMetadata
     from halo.data.preprocessed.shard_index import write_stamped_sidecar
 

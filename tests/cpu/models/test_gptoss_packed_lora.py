@@ -1,11 +1,12 @@
+import pytest
 import torch
 import torch.nn.functional as F
 import transformers.models.gpt_oss.modeling_gpt_oss as gpt_oss_modeling
 
 from halo.models.families.gpt_oss import (
+    _gptoss_pack_frozen_weights,
     _GptOssPacked1ProjLinearLoRAFn,
     _GptOssPacked3ProjLinearLoRAFn,
-    _gptoss_pack_frozen_weights,
 )
 
 
@@ -63,7 +64,7 @@ def test_gptoss_packed_3proj_lora_parity_with_and_without_bias():
                     d = (y_o.float() - y_r.float()).abs().max().item()
                     rel = d / (y_r.float().abs().max().item() + 1e-8)
                     assert d <= tol or rel <= tol
-                for go, gr_t in zip(g_opt, g_ref):
+                for go, gr_t in zip(g_opt, g_ref, strict=True):
                     if go is None:
                         assert gr_t is None
                     else:
@@ -102,7 +103,7 @@ def test_gptoss_packed_1proj_lora_parity_with_and_without_bias():
                 d = (y.float() - yr.float()).abs().max().item()
                 rel = d / (yr.float().abs().max().item() + 1e-8)
                 assert d <= tol or rel <= tol
-                for go, gr_t in zip(g_opt, g_ref):
+                for go, gr_t in zip(g_opt, g_ref, strict=True):
                     if go is None:
                         assert gr_t is None
                     else:
@@ -135,3 +136,7 @@ def test_gptoss_pack_frozen_weights_and_bshd_rope_exact():
     q_bhsd, k_bhsd = gpt_oss_modeling.apply_rotary_pos_emb(q.transpose(1, 2), k.transpose(1, 2), cos, sin, unsqueeze_dim=1)
     assert torch.equal(q_bshd, q_bhsd.transpose(1, 2))
     assert torch.equal(k_bshd, k_bhsd.transpose(1, 2))
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
