@@ -5,10 +5,11 @@ and otherwise falls back to a serial per-expert host loop with D2H offset syncs.
 
 from __future__ import annotations
 
-import os
 import torch
 import torch.nn.functional as F
 from torch.autograd import Function
+
+from halo.env import env_str
 
 try:
     import triton
@@ -24,8 +25,8 @@ GROUPED_MM_STRIDE_ALIGNMENT_BYTES = 16
 # weight gradient, the weight's input width) or the output width is at most this, else a large one: two per layout.
 GROUPED_MM_SMALL_TILE_DIM = 128
 
-_SM_COUNT_CACHE: dict[int, int] = {}
-_CAP_CACHE: dict[int, tuple[int, int]] = {}
+_sm_count_cache: dict[int, int] = {}
+_cap_cache: dict[int, tuple[int, int]] = {}
 
 
 def _triton_grouped_mm_enabled(mat_a: torch.Tensor, mat_b: torch.Tensor, offs: torch.Tensor | None) -> bool:
@@ -39,16 +40,16 @@ def _triton_grouped_mm_enabled(mat_a: torch.Tensor, mat_b: torch.Tensor, offs: t
         return False
     if mat_b.shape[0] != offs.shape[0] or mat_a.shape[1] != mat_b.shape[1]:
         return False
-    flag = os.environ.get("HALO_TRITON_GROUPED_MM", "auto").strip().lower()
+    flag = (env_str("HALO_TRITON_GROUPED_MM") or "auto").strip().lower()
     if flag in ("0", "false", "no", "off"):
         return False
     if flag in ("1", "true", "yes", "on", "force"):
         return True
     dev_idx = mat_a.device.index or 0
-    cap = _CAP_CACHE.get(dev_idx)
+    cap = _cap_cache.get(dev_idx)
     if cap is None:
         cap = torch.cuda.get_device_capability(mat_a.device)
-        _CAP_CACHE[dev_idx] = cap
+        _cap_cache[dev_idx] = cap
     # PyTorch GroupMM.cu ships CUTLASS kernels for SM 9.x and 10.x; SM 12.x (RTX 6000 PRO / Blackwell workstation)
     # falls back to a serial per-expert host loop with blocking D2H offset copies.
     return cap[0] >= 12
@@ -198,7 +199,7 @@ def _parse_one_spec(spec: str) -> tuple[int, int, int, int, int, int, int]:
 
 def _parse_tile_spec(avg_m: int) -> tuple[int, int, int, int, int, int, int]:
     """Return ``(block_m, block_n, block_k, num_warps, num_stages, group_m, cta_mult)``."""
-    spec = os.environ.get("HALO_TRITON_GROUPED_MM_TILE", "adaptive").strip().lower()
+    spec = (env_str("HALO_TRITON_GROUPED_MM_TILE") or "adaptive").strip().lower()
     if "|" in spec:
         s_lo, s_hi = spec.split("|", 1)
         return _parse_one_spec(s_lo if avg_m <= 96 else s_hi)
@@ -228,10 +229,10 @@ def _triton_grouped_mm_2d3d(mat_a: torch.Tensor, mat_b: torch.Tensor, offs: torc
     if offs.dtype != torch.int32 or not offs.is_contiguous():
         offs = offs.to(torch.int32).contiguous()
     dev_idx = mat_a.device.index or 0
-    num_sms = _SM_COUNT_CACHE.get(dev_idx)
+    num_sms = _sm_count_cache.get(dev_idx)
     if num_sms is None:
         num_sms = torch.cuda.get_device_properties(mat_a.device).multi_processor_count
-        _SM_COUNT_CACHE[dev_idx] = num_sms
+        _sm_count_cache[dev_idx] = num_sms
 
     avg_m = M_total // max(E, 1)
     block_m, block_n, block_k, num_warps, num_stages, group_m, cta_mult = _parse_tile_spec(avg_m)

@@ -5,8 +5,6 @@ stop at the start of each packed document, and the block and message attention r
 from __future__ import annotations
 
 import functools
-import os
-
 import math
 
 import torch
@@ -14,27 +12,28 @@ import torch.nn as nn
 import torch.nn.functional as F
 import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
+import triton
+from liger_kernel.ops import cross_entropy as _liger_ce
 
-from halo.env import env_flag
+from halo.env import env_flag, env_float, env_int
 from halo.kernels.block_attention_residual import fused_block_attention_residual
 from halo.kernels.dynamic_short_conv import fused_dynamic_short_conv, fused_static_short_conv
 from halo.kernels.inkling2_gates import (
     fused_dual_unweighted_rmsnorm_cat,
+    fused_dual_unweighted_rmsnorm_cat_3way,
     fused_gated_attn_output,
     fused_l2_clip,
-    fused_tanh_message_gate_blend,
-    fused_dual_unweighted_rmsnorm_cat_3way,
     fused_tanh_blend_rmsnorm_packed_3way,
+    fused_tanh_message_gate_blend,
     fused_tanh_message_gate_blend_rmsnorm,
     fused_unweighted_rmsnorm,
     fused_weighted_rmsnorm_cast,
     inkling2_fused_gates_enabled,
 )
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
-from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
 from halo.models.gradient_checkpointing import patch_layer_forward
-from halo.models.head_transform import resolve_head_transform_spec
+from halo.models.head_transform import fused_head_ce_sum, resolve_head_transform_spec
 from halo.models.introspection.param_roles import FP32_INTERLAYER_RESIDUAL_ATTR
 from halo.models.segment_markers import positions_restart
 from halo.models.upstream.upstream_guard import takes_legacy_cache_names, verify_upstream_parameters
@@ -478,7 +477,7 @@ def _decoder_layer_forward(upstream):
                 hidden_states = args[0]
                 block_states = args[1]
                 if is_loop:
-                    messages = args[2] if len(args) >= 3 else kwargs.get("messages", None)
+                    messages = args[2] if len(args) >= 3 else kwargs.get("messages")
                     cache_offset = kwargs.get("cache_offset", 0)
                     extra = {
                         k: v
@@ -839,7 +838,8 @@ def _maybe_patch_inkling2_lora_fastpath(model: nn.Module) -> None:
                 return base_out + F.linear(ha, b_lora.weight).to(base_out.dtype)
             return _fast_fwd
 
-        mod.forward = _make_fast(mod, base, la, lb, scale, orig_fwd, act)
+        module = mod
+        module.forward = _make_fast(module, base, la, lb, scale, orig_fwd, act)
 
 
 def _apply_inkling2_selective_gc(model: nn.Module, batch_size: int, seq_len: int, device: torch.device) -> None:
@@ -855,15 +855,15 @@ def _apply_inkling2_selective_gc(model: nn.Module, batch_size: int, seq_len: int
 
     orig_gc = getattr(model, "_halo_orig_layer_gc", None)
     if orig_gc is None:
-        cur = [bool(getattr(l, "gradient_checkpointing", False)) for l in layers]
+        cur = [bool(getattr(layer, "gradient_checkpointing", False)) for layer in layers]
         if not any(cur):
             return
         orig_gc = cur
         model._halo_orig_layer_gc = orig_gc
 
     if not (model.training and torch.is_grad_enabled()):
-        for l, flag in zip(layers, orig_gc):
-            l.gradient_checkpointing = flag
+        for layer, flag in zip(layers, orig_gc, strict=False):
+            layer.gradient_checkpointing = flag
         return
 
     cache = getattr(model, "_halo_sel_gc_cache", None)
@@ -891,7 +891,7 @@ def _apply_inkling2_selective_gc(model: nn.Module, batch_size: int, seq_len: int
 
         total_bytes = torch.cuda.get_device_properties(device).total_memory
         base_alloc = torch.cuda.memory_allocated(device)
-        safety_gib = float(os.environ.get("HALO_INKLING2_GC_SAFETY_GIB", "2.0"))
+        safety_gib = env_float("HALO_INKLING2_GC_SAFETY_GIB", 2.0)
         baseline_act_bytes = int(n_tokens * 1.56 * (1024**2))
         avail = max(0, total_bytes - base_alloc - int(safety_gib * (1024**3)) - baseline_act_bytes)
         if torch.distributed.is_available() and torch.distributed.is_initialized():
@@ -914,7 +914,7 @@ def _apply_inkling2_selective_gc(model: nn.Module, batch_size: int, seq_len: int
         cache[shape_key] = plan
 
     if getattr(model, "_halo_inkling2_last_gc_plan", None) != plan:
-        for layer, flag in zip(layers, plan):
+        for layer, flag in zip(layers, plan, strict=False):
             layer.gradient_checkpointing = flag
         model._halo_inkling2_last_gc_plan = plan
 
@@ -930,12 +930,10 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, h_valid, weight, targets_valid, softcap, ignore_index, chunk_size):
-        from liger_kernel.ops import cross_entropy as _lce
-        liger_cross_entropy_kernel = _lce.liger_cross_entropy_kernel
-        MAX_FUSED_SIZE = getattr(_lce, "MAX_FUSED_SIZE", 65536 // 2)
-        infer_device_arch = getattr(_lce, "infer_device_arch", lambda: "blackwell" if torch.cuda.get_device_capability()[0] >= 10 else "hopper")
-        is_hip = getattr(_lce, "is_hip", lambda: False)
-        import triton
+        liger_cross_entropy_kernel = _liger_ce.liger_cross_entropy_kernel
+        MAX_FUSED_SIZE = getattr(_liger_ce, "MAX_FUSED_SIZE", 65536 // 2)
+        infer_device_arch = getattr(_liger_ce, "infer_device_arch", lambda: "blackwell" if torch.cuda.get_device_capability()[0] >= 10 else "hopper")
+        is_hip = getattr(_liger_ce, "is_hip", lambda: False)
 
         M, H = h_valid.shape
         V = weight.shape[0]
@@ -1023,7 +1021,7 @@ def _fast_frozen_head_ce_sum(head, transform, h_valid, t_valid, frozen_head: boo
         if transform.logit_scale is not None:
             h_in = h_in * transform.logit_scale
         w_kept, _ = transform.kept_rows(head.weight, None)
-        chunk_sz = int(os.environ.get("HALO_INKLING2_CE_CHUNK", "1024"))
+        chunk_sz = env_int("HALO_INKLING2_CE_CHUNK", 1024)
         loss_sum = _ChunkedFrozenHeadCESumFn.apply(
             h_in, w_kept, t_valid, transform.softcap, LABEL_IGNORE_INDEX, chunk_sz
         )
@@ -1203,7 +1201,7 @@ def apply_inkling2_patches() -> None:
                 ("self", "attn_output", "hidden_states"),
                 "_gated_output_projection_forward",
             )
-            gated_cls.forward = _gated_output_projection_forward
+            patch_layer_forward(gated_cls, _gated_output_projection_forward)
     for mod, cls_name, out_name in (
         (inkling2_modeling, "Inkling2ForConditionalGeneration", "Inkling2CausalLMOutputWithPast"),
         (inkling2_loop_modeling, "Inkling2LoopForConditionalGeneration", "Inkling2LoopCausalLMOutputWithPast"),
@@ -1211,5 +1209,5 @@ def apply_inkling2_patches() -> None:
         cls = getattr(mod, cls_name, None)
         out_cls = getattr(mod, out_name, None)
         if cls is not None and out_cls is not None and not getattr(cls.forward, "_halo_inkling2_fused_head", False):
-            cls.forward = _build_fused_inkling2_causal_forward(cls.forward, out_cls)
+            patch_layer_forward(cls, _build_fused_inkling2_causal_forward(cls.forward, out_cls))
 

@@ -12,10 +12,11 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import torch
+
+from halo.env import env_flag
 
 try:
     import triton
@@ -30,7 +31,7 @@ except ImportError:
 
 def inkling2_fused_gates_enabled() -> bool:
     """Enabled by default; set ``HALO_INKLING2_FUSED_GATES=0`` to force stock eager gating."""
-    return os.environ.get("HALO_INKLING2_FUSED_GATES", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_INKLING2_FUSED_GATES", default=True)
 
 
 def _use_triton(tensor: torch.Tensor) -> bool:

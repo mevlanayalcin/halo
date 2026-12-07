@@ -13,14 +13,13 @@ from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from torch.autograd import Function
 
 from halo.kernels.grouped_mm import grouped_mm_grads, grouped_mm_raw
-from halo.models.gradient_checkpointing import active_recompute_scope, in_backward_pass
 from halo.kernels.lowp.dequant_triton import FUSED_DEQUANT_BLOCK, dequantize_bank_triton, supports_fused_dequant
 from halo.kernels.lowp.quantization import FORMAT_BLOCK_SIZE, BlockScaledTensor, dequantize
 from halo.kernels.lowp.spec import QuantFormat
+from halo.kernels.recompute_scope import active_recompute_scope, in_backward_pass
 from halo.log import warn_once
 
 logger = logging.getLogger(__name__)
