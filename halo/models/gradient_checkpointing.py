@@ -15,8 +15,6 @@ import torch.nn as nn
 from torch.utils._pytree import tree_leaves
 from transformers.modeling_layers import GradientCheckpointingLayer
 
-logger = logging.getLogger(__name__)
-
 from halo.kernels.recompute_scope import (  # noqa: F401
     RecomputeScope,
     active_recompute_scope,
@@ -24,6 +22,9 @@ from halo.kernels.recompute_scope import (  # noqa: F401
     current_graph_task,
     in_backward_pass,
 )
+
+logger = logging.getLogger(__name__)
+
 
 
 def scoped_checkpoint_func(inner: Callable) -> Callable:
