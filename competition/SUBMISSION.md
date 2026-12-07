@@ -1,3 +1,5 @@
+- **Branch of the public fork that holds the final code:** `opt-gemma`
+
 # opt-gemma: Folded-GQA wide-head (d=512) Triton FlashAttention, SM120 persistent grouped_mm, chunked softcap CE, and calibrated selective GC for Gemma-4-26B-A4B (2.747x geomean, 4.771x peak)
 
 **Branch (public fork target):** `opt-gemma`
@@ -38,3 +40,7 @@ python competition/bench_opt_gemma.py --base-commit 37fee13fca39a47b7ee4d3b357ec
 
 - **Nebius:** official 3-repeat interleaved `1x RTX 6000 PRO` benchmark sweeps on Nebius AI Cloud (`eu-south1`) using `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
 - **Modal:** iterative B200/RTX kernel profiling and numerical parity verification during development of `opt-gemma`.
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
