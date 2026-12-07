@@ -1,3 +1,5 @@
+- **Branch of the public fork that holds the final code:** `ft-gemma`
+
 # ft-gemma: SQLProof-Gemma4-E4B on NVIDIA B200
 
 - **Track:** `ft-gemma`
@@ -58,3 +60,7 @@ Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thi
 python scripts/training/sft.py competition/ft_gemma/sft_gemma4_e4b_lora.yaml --seed=42
 python competition/ft_gemma/evaluate.py --model google/gemma-4-E4B-it --adapter checkpoints/sqlproof-gemma4-e4b-lora --eval-data competition/ft_gemma/data/eval.jsonl --seeds 42,1337,2026 --out runs/eval_tuned.json
 ```
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
