@@ -236,6 +236,9 @@ def _patch_mamba_mixer() -> None:
                 f"Nemotron-H's Mamba mixer reads conv1d.weight directly, so the {type(self.conv1d).__name__} on it "
                 f"would be bypassed. Leave conv1d out of lora_target_modules; in_proj and out_proj take adapters."
             )
+        if _nemotron_packed_lora_enabled():
+            _maybe_wrap_fast_lora_1proj(self.in_proj)
+            _maybe_wrap_fast_lora_1proj(self.out_proj)
         return original_forward(self, *args, **kwargs)
 
     mixer_cls.__init__ = __init__
@@ -276,6 +279,10 @@ def _patch_nemotron_mlp() -> None:
         if x.is_cuda and (
             getattr(self.act_fn, "__name__", "") == "relu2" or type(self.act_fn).__name__ == "ReLUSquaredActivation"
         ):
+            if _nemotron_packed_lora_enabled():
+                up = _call_nemotron_1proj(self.up_proj, x)
+                act = fused_relu2(up)
+                return _call_nemotron_1proj(self.down_proj, act if act is not None else self.act_fn(up))
             up = self.up_proj(x)
             act = fused_relu2(up)
             if act is not None:
@@ -506,11 +513,6 @@ def _compact_adaptive_head_ce_sum(
 
     kept_hidden = flat_hidden.index_select(0, keep_idx)
     kept_targets = flat_targets.index_select(0, keep_idx)
-    fast_loss = _fast_chunked_frozen_ce_sum(
-        head, transform, kept_hidden, kept_targets, frozen_head=frozen_head, return_token_accuracy=return_token_accuracy
-    )
-    if fast_loss is not None:
-        return fast_loss, None, valid_count
     est_bytes = valid_count * head.out_features * kept_hidden.element_size()
 
     if est_bytes <= _head_dense_max_bytes():
@@ -527,6 +529,12 @@ def _compact_adaptive_head_ce_sum(
             tok_acc = (logits.detach().argmax(dim=-1) == kept_targets).sum().float() / valid_count
         loss_sum = _get_liger_ce_sum(transform.softcap)(logits, kept_targets).float().sum()
         return loss_sum, tok_acc, valid_count
+
+    fast_loss = _fast_chunked_frozen_ce_sum(
+        head, transform, kept_hidden, kept_targets, frozen_head=frozen_head, return_token_accuracy=return_token_accuracy
+    )
+    if fast_loss is not None:
+        return fast_loss, None, valid_count
 
     loss_sum, predicted = fused_head_ce_sum(
         head,
@@ -657,6 +665,290 @@ def _patch_nemotron_fused_head() -> None:
     cls.forward = forward
 
 
+def _nemotron_packed_lora_enabled() -> bool:
+    return os.environ.get("HALO_NEMOTRON_PACKED_LORA", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _nemotron_is_plain_frozen_linear(mod) -> bool:
+    return (
+        type(mod) is torch.nn.Linear
+        and not mod.weight.requires_grad
+        and (mod.bias is None or not mod.bias.requires_grad)
+        and mod.weight.is_cuda
+    )
+
+
+def _nemotron_extract_vanilla_lora(mod):
+    if mod is None or not hasattr(mod, "base_layer") or not hasattr(mod, "lora_A") or not hasattr(mod, "lora_B"):
+        return None
+    if getattr(mod, "merged", False) or getattr(mod, "disable_adapters", False):
+        return None
+    active = getattr(mod, "active_adapters", None)
+    if not active or len(active) != 1:
+        return None
+    name = active[0]
+    if name not in mod.lora_A or name not in mod.lora_B:
+        return None
+    dora_dict = getattr(mod, "use_dora", None)
+    if dora_dict is not None and name in dora_dict and dora_dict[name]:
+        return None
+    drop_dict = getattr(mod, "lora_dropout", None)
+    drop = drop_dict[name] if (drop_dict is not None and name in drop_dict) else None
+    if drop is not None and not isinstance(drop, torch.nn.Identity) and float(getattr(drop, "p", 0.0)) > 0.0:
+        return None
+    base = mod.base_layer
+    if not _nemotron_is_plain_frozen_linear(base):
+        return None
+    a = mod.lora_A[name]
+    b = mod.lora_B[name]
+    if type(a) is not torch.nn.Linear or type(b) is not torch.nn.Linear or a.bias is not None or b.bias is not None:
+        return None
+    s = float(mod.scaling[name])
+    return base, a, b, s
+
+
+def _nemotron_pack_frozen_weights(owner, attr: str, bases: tuple[torch.nn.Linear, ...]):
+    in_dim = bases[0].weight.shape[1]
+    dtype = bases[0].weight.dtype
+    device = bases[0].weight.device
+    if any(b.weight.shape[1] != in_dim or b.weight.dtype != dtype or b.weight.device != device or b.bias is not None for b in bases):
+        return None
+    widths = tuple(b.weight.shape[0] for b in bases)
+    total_out = sum(widths)
+    cached = getattr(owner, attr, None)
+    if (
+        cached is not None
+        and cached.shape == (total_out, in_dim)
+        and cached.data_ptr() == bases[0].weight.data_ptr()
+        and cached.dtype == dtype
+        and cached.device == device
+    ):
+        return cached, widths
+    if len({b.weight.data_ptr() for b in bases}) != len(bases):
+        return None
+    with torch.no_grad():
+        packed = torch.cat([b.weight.data for b in bases], dim=0).contiguous()
+        off = 0
+        for b, w in zip(bases, widths):
+            b.weight.data = packed[off : off + w]
+            off += w
+        setattr(owner, attr, packed)
+    return packed, widths
+
+
+class _NemotronPacked3ProjLinearLoRAFn(torch.autograd.Function):
+    """Fused frozen packed QKV GEMM + BF16 Tensor-Core in-place LoRA addmm (single x save)."""
+
+    @staticmethod
+    def forward(ctx, x, w_packed, widths, wa1, wa2, wa3, wb1, wb2, wb3, s1, s2, s3):
+        orig_shape = x.shape
+        x2 = x.reshape(-1, orig_shape[-1])
+        x_dt = x2.dtype
+        w1, w2, w3 = widths
+        y2 = F.linear(x2, w_packed)
+        w_a = torch.cat((wa1, wa2, wa3), dim=0)
+        w_a_c = w_a if w_a.dtype == x_dt else w_a.to(x_dt)
+        r1, r2, r3 = wa1.shape[0], wa2.shape[0], wa3.shape[0]
+        h1, h2, h3 = F.linear(x2, w_a_c).split((r1, r2, r3), dim=-1)
+        wb1_c = wb1 if wb1.dtype == x_dt else wb1.to(x_dt)
+        wb2_c = wb2 if wb2.dtype == x_dt else wb2.to(x_dt)
+        wb3_c = wb3 if wb3.dtype == x_dt else wb3.to(x_dt)
+        torch.addmm(y2[:, :w1], h1, wb1_c.T, alpha=s1, out=y2[:, :w1])
+        torch.addmm(y2[:, w1 : w1 + w2], h2, wb2_c.T, alpha=s2, out=y2[:, w1 : w1 + w2])
+        torch.addmm(y2[:, w1 + w2 :], h3, wb3_c.T, alpha=s3, out=y2[:, w1 + w2 :])
+        ctx.orig_shape = orig_shape
+        ctx.scales = (s1, s2, s3)
+        ctx.ranks = (r1, r2, r3)
+        ctx.widths = (w1, w2, w3)
+        ctx.w_dtypes = (wa1.dtype, wa2.dtype, wa3.dtype, wb1.dtype, wb2.dtype, wb3.dtype)
+        ctx.save_for_backward(x2, h1, h2, h3, w_packed, w_a_c, wb1_c, wb2_c, wb3_c)
+        y = y2.view(*orig_shape[:-1], w1 + w2 + w3)
+        return y.split((w1, w2, w3), dim=-1)
+
+    @staticmethod
+    def backward(ctx, gd1, gd2, gd3):
+        x2, h1, h2, h3, w_packed, w_a_c, wb1_c, wb2_c, wb3_c = ctx.saved_tensors
+        s1, s2, s3 = ctx.scales
+        r1, r2, r3 = ctx.ranks
+        w1, w2, w3 = ctx.widths
+        dt_a1, dt_a2, dt_a3, dt_b1, dt_b2, dt_b3 = ctx.w_dtypes
+        x_dt = x2.dtype
+        g1 = gd1.reshape(-1, w1)
+        g2 = gd2.reshape(-1, w2)
+        g3 = gd3.reshape(-1, w3)
+        if g1.dtype != x_dt:
+            g1 = g1.to(x_dt)
+        if g2.dtype != x_dt:
+            g2 = g2.to(x_dt)
+        if g3.dtype != x_dt:
+            g3 = g3.to(x_dt)
+        dwb1 = (g1.T @ h1) * s1
+        dwb2 = (g2.T @ h2) * s2
+        dwb3 = (g3.T @ h3) * s3
+        if dwb1.dtype != dt_b1:
+            dwb1 = dwb1.to(dt_b1)
+        if dwb2.dtype != dt_b2:
+            dwb2 = dwb2.to(dt_b2)
+        if dwb3.dtype != dt_b3:
+            dwb3 = dwb3.to(dt_b3)
+        dha = torch.cat(((g1 @ wb1_c) * s1, (g2 @ wb2_c) * s2, (g3 @ wb3_c) * s3), dim=-1)
+        dwa = dha.T @ x2
+        dwa1, dwa2, dwa3 = dwa.split((r1, r2, r3), dim=0)
+        if dwa1.dtype != dt_a1:
+            dwa1 = dwa1.to(dt_a1)
+        if dwa2.dtype != dt_a2:
+            dwa2 = dwa2.to(dt_a2)
+        if dwa3.dtype != dt_a3:
+            dwa3 = dwa3.to(dt_a3)
+        dx = None
+        if ctx.needs_input_grad[0]:
+            gy_all = torch.cat((g1, g2, g3), dim=-1)
+            dx2 = F.linear(gy_all, w_packed.T)
+            torch.addmm(dx2, dha, w_a_c, out=dx2)
+            dx = dx2.view(*ctx.orig_shape)
+            if dx.dtype != gd1.dtype:
+                dx = dx.to(gd1.dtype)
+        return dx, None, None, dwa1, dwa2, dwa3, dwb1, dwb2, dwb3, None, None, None
+
+
+class _NemotronPacked1ProjLinearLoRAFn(torch.autograd.Function):
+    """Fused frozen Linear (+ optional bias) GEMM + BF16 Tensor-Core in-place LoRA addmm."""
+
+    @staticmethod
+    def forward(ctx, x, w_base, b_base, wa, wb, scale):
+        orig_shape = x.shape
+        x2 = x.reshape(-1, orig_shape[-1])
+        x_dt = x2.dtype
+        y2 = F.linear(x2, w_base, b_base)
+        wa_c = wa if wa.dtype == x_dt else wa.to(x_dt)
+        wb_c = wb if wb.dtype == x_dt else wb.to(x_dt)
+        ha = F.linear(x2, wa_c)
+        torch.addmm(y2, ha, wb_c.T, alpha=scale, out=y2)
+        ctx.scale = scale
+        ctx.w_dtypes = (wa.dtype, wb.dtype)
+        ctx.save_for_backward(x2, ha, w_base, wa_c, wb_c)
+        return y2.view(*orig_shape[:-1], w_base.shape[0])
+
+    @staticmethod
+    def backward(ctx, gy):
+        x2, ha, w_base, wa_c, wb_c = ctx.saved_tensors
+        s = ctx.scale
+        dt_a, dt_b = ctx.w_dtypes
+        x_dt = x2.dtype
+        gy2 = gy.reshape(-1, w_base.shape[0])
+        if gy2.dtype != x_dt:
+            gy2 = gy2.to(x_dt)
+        dwb = (gy2.T @ ha) * s
+        if dwb.dtype != dt_b:
+            dwb = dwb.to(dt_b)
+        dha = (gy2 @ wb_c) * s
+        dwa = dha.T @ x2
+        if dwa.dtype != dt_a:
+            dwa = dwa.to(dt_a)
+        dx = None
+        if ctx.needs_input_grad[0]:
+            dx2 = F.linear(gy2, w_base.T)
+            torch.addmm(dx2, dha, wa_c, out=dx2)
+            dx = dx2.view(*gy.shape[:-1], x2.shape[-1])
+            if dx.dtype != gy.dtype:
+                dx = dx.to(gy.dtype)
+        return dx, None, None, dwa, dwb, None
+
+
+def _call_nemotron_1proj(mod: nn.Module, x: torch.Tensor) -> torch.Tensor:
+    if x.is_cuda:
+        l = _nemotron_extract_vanilla_lora(mod)
+        if l is not None:
+            base, a, b, s = l
+            return _NemotronPacked1ProjLinearLoRAFn.apply(x, base.weight, base.bias, a.weight, b.weight, s)
+    return mod(x)
+
+
+def _maybe_wrap_fast_lora_1proj(mod: nn.Module) -> None:
+    if getattr(mod, "_halo_fast_lora_1proj_wrapped", False):
+        return
+    if _nemotron_extract_vanilla_lora(mod) is None:
+        return
+    orig_fwd = mod.forward
+
+    def fast_fwd(x: torch.Tensor, *args, **kwargs):
+        if not args and not kwargs and x.is_cuda and _nemotron_packed_lora_enabled():
+            l = _nemotron_extract_vanilla_lora(mod)
+            if l is not None:
+                base, a, b, s = l
+                return _NemotronPacked1ProjLinearLoRAFn.apply(x, base.weight, base.bias, a.weight, b.weight, s)
+        return orig_fwd(x, *args, **kwargs)
+
+    mod.forward = fast_fwd
+    mod._halo_fast_lora_1proj_wrapped = True
+
+
+def _patch_nemotron_attention() -> None:
+    attn_cls = getattr(nemotron_modeling, "NemotronHAttention", None)
+    if attn_cls is None:
+        return
+    orig_fwd = attn_cls.forward
+    if getattr(orig_fwd, "_halo_nemotron_packed_attn", False):
+        return
+
+    @functools.wraps(orig_fwd)
+    def fast_attn(self, hidden_states, attention_mask=None, cache=None, **kwargs):
+        if not (_nemotron_packed_lora_enabled() and hidden_states.is_cuda):
+            return orig_fwd(self, hidden_states, attention_mask=attention_mask, cache=cache, **kwargs)
+        lq = _nemotron_extract_vanilla_lora(self.q_proj)
+        lk = _nemotron_extract_vanilla_lora(self.k_proj)
+        lv = _nemotron_extract_vanilla_lora(self.v_proj)
+        lo = _nemotron_extract_vanilla_lora(self.o_proj)
+        if lq is None and lo is None:
+            return orig_fwd(self, hidden_states, attention_mask=attention_mask, cache=cache, **kwargs)
+
+        input_shape = hidden_states.shape[:-1]
+        hidden_shape = (*input_shape, -1, self.head_dim)
+        if lq is not None and lk is not None and lv is not None:
+            bq, aq, bq_b, sq = lq
+            bk, ak, bk_b, sk = lk
+            bv, av, bv_b, sv = lv
+            packed = _nemotron_pack_frozen_weights(self, "_halo_qkv_packed", (bq, bk, bv))
+            if packed is not None:
+                w_qkv, widths_qkv = packed
+                q_lin, k_lin, v_lin = _NemotronPacked3ProjLinearLoRAFn.apply(
+                    hidden_states, w_qkv, widths_qkv, aq.weight, ak.weight, av.weight, bq_b.weight, bk_b.weight, bv_b.weight, sq, sk, sv
+                )
+            else:
+                q_lin, k_lin, v_lin = self.q_proj(hidden_states), self.k_proj(hidden_states), self.v_proj(hidden_states)
+        else:
+            q_lin, k_lin, v_lin = self.q_proj(hidden_states), self.k_proj(hidden_states), self.v_proj(hidden_states)
+
+        query_states = q_lin.view(hidden_shape).transpose(1, 2)
+        key_states = k_lin.view(hidden_shape).transpose(1, 2)
+        value_states = v_lin.view(hidden_shape).transpose(1, 2)
+        if cache is not None:
+            key_states, value_states = cache.update(key_states, value_states, self.layer_idx, kwargs=kwargs)
+        attention_interface = nemotron_modeling.ALL_ATTENTION_FUNCTIONS.get_interface(
+            self.config._attn_implementation, nemotron_modeling.eager_attention_forward
+        )
+        attn_output, attn_weights = attention_interface(
+            self,
+            query_states,
+            key_states,
+            value_states,
+            attention_mask,
+            dropout=0.0 if not self.training else self.attention_dropout,
+            scaling=self.scaling,
+            **kwargs,
+        )
+        attn_output = attn_output.reshape(*input_shape, -1).contiguous()
+        if lo is not None:
+            bo, ao, bo_b, so = lo
+            attn_output = _NemotronPacked1ProjLinearLoRAFn.apply(attn_output, bo.weight, bo.bias, ao.weight, bo_b.weight, so)
+        else:
+            attn_output = self.o_proj(attn_output)
+        return attn_output, attn_weights
+
+    fast_attn._halo_nemotron_packed_attn = True
+    attn_cls.forward = fast_attn
+
+
 def apply_nemotron_h_patches() -> None:
     if nemotron_modeling.mamba2_chunk_scan is _document_chunk_scan:
         return
@@ -696,6 +988,7 @@ def apply_nemotron_h_patches() -> None:
     _patch_mamba_mixer()
     _patch_grouped_rms_norm_gated()
     _patch_nemotron_mlp()
+    _patch_nemotron_attention()
     _patch_nemotron_fused_head()
     _patch_radio_layer_scale()
     _patch_peft_mamba_target_check(peft_mamba_check)
