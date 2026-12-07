@@ -236,5 +236,65 @@ def test_m3_fused_packed_lora_mlp_down_dropout_parity(save_gu: bool):
         assert torch.allclose(go, gr, atol=1e-4, rtol=1e-4)
 
 
+def test_m3_packed_3proj_1proj_philox_dropout_parity():
+    torch.manual_seed(37)
+    B, S, H, d1, d2, d3, r = 2, 4, 16, 12, 8, 8, 4
+    s1, s2, s3, dp, seed = 0.5, 0.25, 0.75, 0.25, 54321
+    w1, w2, w3 = torch.randn(d1, H), torch.randn(d2, H), torch.randn(d3, H)
+    wp = torch.cat((w1, w2, w3), dim=0).contiguous()
+    wa1, wa2, wa3 = torch.randn(r, H), torch.randn(r, H), torch.randn(r, H)
+    wb1, wb2, wb3 = torch.randn(d1, r), torch.randn(d2, r), torch.randn(d3, r)
+    x0 = torch.randn(B, S, H)
+    gq, gk, gv = torch.randn(B, S, d1), torch.randn(B, S, d2), torch.randn(B, S, d3)
+
+    gen = torch.Generator().manual_seed(seed)
+    keep = torch.rand((B * S, H), generator=gen, dtype=torch.float32) >= dp
+    xr = x0.clone().requires_grad_(True)
+    xdr = torch.where(keep.view(B, S, H), xr / (1.0 - dp), torch.zeros_like(xr))
+    wa1r, wa2r, wa3r = wa1.clone().requires_grad_(True), wa2.clone().requires_grad_(True), wa3.clone().requires_grad_(True)
+    wb1r, wb2r, wb3r = wb1.clone().requires_grad_(True), wb2.clone().requires_grad_(True), wb3.clone().requires_grad_(True)
+    qr = F.linear(xr, w1) + F.linear(F.linear(xdr, wa1r), wb1r) * s1
+    kr = F.linear(xr, w2) + F.linear(F.linear(xdr, wa2r), wb2r) * s2
+    vr = F.linear(xr, w3) + F.linear(F.linear(xdr, wa3r), wb3r) * s3
+    ((qr * gq).sum() + (kr * gk).sum() + (vr * gv).sum()).backward()
+
+    xo = x0.clone().requires_grad_(True)
+    wa1o, wa2o, wa3o = wa1.clone().requires_grad_(True), wa2.clone().requires_grad_(True), wa3.clone().requires_grad_(True)
+    wb1o, wb2o, wb3o = wb1.clone().requires_grad_(True), wb2.clone().requires_grad_(True), wb3.clone().requires_grad_(True)
+    qo, ko, vo = _M3Packed3ProjLinearLoRAFn.apply(
+        xo, wp, (d1, d2, d3), wa1o, wa2o, wa3o, wb1o, wb2o, wb3o, s1, s2, s3, None, dp, seed
+    )
+    ((qo * gq).sum() + (ko * gk).sum() + (vo * gv).sum()).backward()
+
+    assert torch.allclose(qo, qr, atol=1e-4, rtol=1e-4)
+    assert torch.allclose(ko, kr, atol=1e-4, rtol=1e-4)
+    assert torch.allclose(vo, vr, atol=1e-4, rtol=1e-4)
+    for go, gr in [
+        (xo.grad, xr.grad),
+        (wa1o.grad, wa1r.grad),
+        (wa2o.grad, wa2r.grad),
+        (wa3o.grad, wa3r.grad),
+        (wb1o.grad, wb1r.grad),
+        (wb2o.grad, wb2r.grad),
+        (wb3o.grad, wb3r.grad),
+    ]:
+        assert torch.allclose(go, gr, atol=1e-4, rtol=1e-4)
+
+    # Also test 1-proj Philox dropout
+    x1r = x0.clone().requires_grad_(True)
+    x1dr = torch.where(keep.view(B, S, H), x1r / (1.0 - dp), torch.zeros_like(x1r))
+    wa1r2, wb1r2 = wa1.clone().requires_grad_(True), wb1.clone().requires_grad_(True)
+    y1r = F.linear(x1r, w1) + F.linear(F.linear(x1dr, wa1r2), wb1r2) * s1
+    y1r.backward(gq)
+
+    x1o = x0.clone().requires_grad_(True)
+    wa1o2, wb1o2 = wa1.clone().requires_grad_(True), wb1.clone().requires_grad_(True)
+    y1o = _M3Packed1ProjLinearLoRAFn.apply(x1o, w1, wa1o2, wb1o2, s1, None, dp, seed)
+    y1o.backward(gq)
+    assert torch.allclose(y1o, y1r, atol=1e-4, rtol=1e-4)
+    for go, gr in [(x1o.grad, x1r.grad), (wa1o2.grad, wa1r2.grad), (wb1o2.grad, wb1r2.grad)]:
+        assert torch.allclose(go, gr, atol=1e-4, rtol=1e-4)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

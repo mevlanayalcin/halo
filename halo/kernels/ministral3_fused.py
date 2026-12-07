@@ -634,3 +634,59 @@ def fused_packed_silu_mul_bwd_with_act_drop(
     dg = (dy32 * u32 * (sig * (1.0 + g32 * (1.0 - sig)))).to(gu2.dtype)
     du = (dy32 * silu_g).to(gu2.dtype)
     return torch.cat((dg, du), dim=-1), act_d
+
+
+@triton.jit
+def _philox_dropout_fwd_kernel(X_ptr, Y_ptr, n_elements, seed, drop_p, inv_keep, BLOCK: tl.constexpr):
+    pid = tl.program_id(0).to(tl.int64)
+    offs = pid * BLOCK + tl.arange(0, BLOCK)
+    mask = offs < n_elements
+    x = tl.load(X_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    keep = tl.rand(seed, offs) >= drop_p
+    y = tl.where(keep, x * inv_keep, 0.0)
+    tl.store(Y_ptr + offs, y, mask=mask)
+
+
+@triton.jit
+def _philox_dropout_bwd_add_kernel(DST_ptr, SRC_ptr, n_elements, seed, drop_p, inv_keep, BLOCK: tl.constexpr):
+    pid = tl.program_id(0).to(tl.int64)
+    offs = pid * BLOCK + tl.arange(0, BLOCK)
+    mask = offs < n_elements
+    dst = tl.load(DST_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    src = tl.load(SRC_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    keep = tl.rand(seed, offs) >= drop_p
+    out = dst + tl.where(keep, src * inv_keep, 0.0)
+    tl.store(DST_ptr + offs, out, mask=mask)
+
+
+def fused_philox_dropout_raw(x2: torch.Tensor, seed: int, drop_p: float) -> torch.Tensor:
+    """Stateless Philox dropout returning a transient tensor (0 bytes of mask saved for backward)."""
+    inv_keep = 1.0 / (1.0 - drop_p)
+    if _use_triton(x2):
+        x_c = x2 if x2.is_contiguous() else x2.contiguous()
+        y = torch.empty_like(x_c)
+        n = x_c.numel()
+        BLOCK = 1024
+        _philox_dropout_fwd_kernel[(triton.cdiv(n, BLOCK),)](
+            x_c, y, n, int(seed), float(drop_p), float(inv_keep), BLOCK=BLOCK, num_warps=4
+        )
+        return y
+    gen = torch.Generator(device=x2.device).manual_seed(int(seed) & 0x7FFFFFFF)
+    keep = torch.rand(x2.shape, generator=gen, device=x2.device, dtype=torch.float32) >= drop_p
+    return torch.where(keep, (x2.float() * inv_keep).to(x2.dtype), torch.zeros_like(x2))
+
+
+def fused_philox_dropout_bwd_add_(dst: torch.Tensor, src: torch.Tensor, seed: int, drop_p: float) -> None:
+    """In-place ``dst += dropout_bwd(src, seed, drop_p)`` matching :func:`fused_philox_dropout_raw`."""
+    inv_keep = 1.0 / (1.0 - drop_p)
+    if _use_triton(dst) and dst.is_contiguous():
+        s_c = src if src.is_contiguous() else src.contiguous()
+        n = dst.numel()
+        BLOCK = 1024
+        _philox_dropout_bwd_add_kernel[(triton.cdiv(n, BLOCK),)](
+            dst, s_c, n, int(seed), float(drop_p), float(inv_keep), BLOCK=BLOCK, num_warps=4
+        )
+        return
+    gen = torch.Generator(device=dst.device).manual_seed(int(seed) & 0x7FFFFFFF)
+    keep = torch.rand(dst.shape, generator=gen, device=dst.device, dtype=torch.float32) >= drop_p
+    dst.add_(torch.where(keep, (src.float() * inv_keep).to(dst.dtype), torch.zeros_like(dst)))
