@@ -280,9 +280,9 @@ def _patch_mistral3_fused_head() -> None:
 
         _maybe_offload_frozen_mistral3_vision(self, pixel_values is None)
         if input_ids is not None:
-            _apply_ministral3_selective_gc(self, int(input_ids.numel()), input_ids.device)
+            _apply_ministral3_selective_gc(self, int(input_ids.numel()), input_ids.device, seq_len=int(input_ids.shape[-1]))
         elif inputs_embeds is not None:
-            _apply_ministral3_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
+            _apply_ministral3_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device, seq_len=int(inputs_embeds.shape[1]))
         outputs = self.model(
             input_ids=input_ids,
             pixel_values=pixel_values,
@@ -1061,7 +1061,7 @@ class _M3FusedPackedLoRAMLPFn(torch.autograd.Function):
         )
 
 
-def _apply_ministral3_selective_gc(model: torch.nn.Module, n_tokens: int, device: torch.device) -> None:
+def _apply_ministral3_selective_gc(model: torch.nn.Module, n_tokens: int, device: torch.device, *, seq_len: int = 0) -> None:
     """3-tier VRAM-calibrated selective GC for Ministral-3 dense layers:
     ``FULL_GC`` -> ``ATTN_LIVE + GU_REPLAY`` -> ``NO_GC`` (drops redundant ``act``).
     """
@@ -1098,7 +1098,7 @@ def _apply_ministral3_selective_gc(model: torch.nn.Module, n_tokens: int, device
         base_alloc = torch.cuda.memory_allocated(device)
         p_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
         opt_reserve = (p_train * 10) if (p_train > 200_000_000 and base_alloc < p_train * 8) else 0
-        s_gib = env_float("HALO_SELECTIVE_GC_SAFETY_GIB", 6.5)
+        s_gib = env_float("HALO_SELECTIVE_GC_SAFETY_GIB", 8.0)
         avail_bytes = max(0, int(total_bytes - base_alloc - opt_reserve - int(s_gib * (1024**3))))
         if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
             t_avail = torch.tensor([avail_bytes], device=device, dtype=torch.int64)
@@ -1106,12 +1106,13 @@ def _apply_ministral3_selective_gc(model: torch.nn.Module, n_tokens: int, device
             avail_bytes = int(t_avail.item())
         model._halo_m3_base_avail_bytes = avail_bytes
 
-    cache: dict[int, tuple[int, int]] = getattr(model, "_halo_m3_gc_plan", None)
+    cache: dict[tuple[int, int], tuple[int, int]] = getattr(model, "_halo_m3_gc_plan", None)
     if cache is None:
         cache = {}
         model._halo_m3_gc_plan = cache
 
-    plan = cache.get(n_tokens)
+    plan_key = (n_tokens, seq_len)
+    plan = cache.get(plan_key)
     if plan is None:
         num_layers = len(layers)
         override = env_int("HALO_SELECTIVE_GC_UNCKPT_LAYERS", None)
@@ -1127,7 +1128,8 @@ def _apply_ministral3_selective_gc(model: torch.nn.Module, n_tokens: int, device
             # Boundary activations across L layers + chunked CE workspace + single-layer backward transient
             baseline_act = int(n_tokens * 2 * (num_layers + 4) * hidden) + int(1.5 * (1024**3))
             transient_ws = int(n_tokens * 2 * (6 * inter))
-            avail = max(0, int(model._halo_m3_base_avail_bytes) - baseline_act - transient_ws)
+            long_ctx_ws = int(max(0, seq_len - 4096) * 0.45 * 1024 * 1024)
+            avail = max(0, int(model._halo_m3_base_avail_bytes) - baseline_act - transient_ws - long_ctx_ws)
             # All 4 LoRA dropouts use zero-memory stateless Philox replay: exact SM120 measured delta is 1.61 GiB @ 32k.
             per_replay = int(1.08 * n_tokens * 2 * (3.0 * hidden + 2.5 * dq + 2.0 * dkv))
             per_nogc_extra = int(1.06 * n_tokens * 2 * (2.0 * inter))
@@ -1142,7 +1144,7 @@ def _apply_ministral3_selective_gc(model: torch.nn.Module, n_tokens: int, device
                 n_nogc = min(num_layers, avail // max(1, per_full))
                 n_replay = 0
         plan = (n_replay, n_nogc)
-        cache[n_tokens] = plan
+        cache[plan_key] = plan
         if is_global_main_process():
             logger.info(
                 "Ministral3 selective GC: tokens=%d -> FULL_GC=%d, ATTN_LIVE+GU_REPLAY=%d, NO_GC=%d (of %d)",
