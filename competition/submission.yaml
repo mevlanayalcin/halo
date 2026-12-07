@@ -63,7 +63,7 @@ result:
     baseline: 4069.0
     value: 6756.0
 optimization:
-  category: sft-training
+  category: sft-step-time
   dataset: HuggingFaceFW/fineweb-edu
   subset: sample-10BT
   dataset_reason: ''
