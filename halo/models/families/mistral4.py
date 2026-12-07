@@ -33,6 +33,8 @@ from halo.kernels.ministral3_fused import (
     fused_ministral3_rope_scale,
     fused_packed_silu_mul,
     fused_packed_silu_mul_bwd_with_act,
+    fused_packed_silu_mul_bwd_with_act_drop,
+    fused_packed_silu_mul_fwd_drop_raw,
     fused_packed_silu_mul_fwd_raw,
     ministral3_fused_enabled,
 )
@@ -790,13 +792,22 @@ class _M3Packed1ProjLinearLoRAFn(torch.autograd.Function):
         return dx, None, dwa, dwb, None, dxl
 
 
-class _M3FusedPackedLoRAMLPFn(torch.autograd.Function):
-    """Fused frozen packed gate+up + SwiGLU + down LoRA autograd function.
+_m3_drop_counter: int = 0
 
-    - ``save_gu=True`` (NO_GC): drops ``act = silu(g)*u`` (saving 32 KB/tok = 1.0 GiB/layer @ 32k) and emits
-      ``(d_gu, act)`` in one Triton pass during backward.
-    - ``save_gu=False`` (GU_REPLAY): also drops ``gu`` (saving 96 KB/tok = 3.0 GiB/layer @ 32k) and replays only
-      the single packed ``gate+up`` GEMM in backward while keeping Attention and ``down_proj`` uncheckpointed.
+
+def _next_m3_drop_seed() -> int:
+    global _m3_drop_counter
+    _m3_drop_counter = (_m3_drop_counter + 1) & 0x7FFFFFFF
+    return ((int(torch.initial_seed()) ^ (_m3_drop_counter * 2654435761)) & 0x7FFFFFFF) or 1
+
+
+class _M3FusedPackedLoRAMLPFn(torch.autograd.Function):
+    """Fused frozen packed gate+up + SwiGLU + down LoRA autograd function (with zero-memory Philox down-dropout).
+
+    - ``save_gu=True`` (NO_GC): drops ``act``, ``act_drop``, and dropout mask (saving up to 2.5 GiB/layer @ 32k)
+      and replays them in a single Triton backward pass.
+    - ``save_gu=False`` (GU_REPLAY): also drops ``gu`` (saving up to 4.5 GiB/layer @ 32k) and replays only the
+      single packed ``gate+up`` GEMM in backward while keeping Attention and ``down_proj`` uncheckpointed.
     """
 
     @staticmethod
@@ -817,6 +828,8 @@ class _M3FusedPackedLoRAMLPFn(torch.autograd.Function):
         sd,
         x_lora=None,
         save_gu: bool = True,
+        down_drop_p: float = 0.0,
+        down_seed: int = 0,
     ):
         orig_shape = x.shape
         x2 = x.reshape(-1, orig_shape[-1])
@@ -832,15 +845,22 @@ class _M3FusedPackedLoRAMLPFn(torch.autograd.Function):
         wb_u_c = wb_u if wb_u.dtype == x_dt else wb_u.to(x_dt)
         torch.addmm(gu[:, :wg], hg, wb_g_c.T, alpha=sg, out=gu[:, :wg])
         torch.addmm(gu[:, wg:], hu, wb_u_c.T, alpha=su, out=gu[:, wg:])
-        act = fused_packed_silu_mul_fwd_raw(gu)
+        if down_drop_p > 0.0:
+            act, act_d = fused_packed_silu_mul_fwd_drop_raw(gu, down_seed, down_drop_p)
+        else:
+            act = fused_packed_silu_mul_fwd_raw(gu)
+            act_d = act
         y2 = F.linear(act, w_down)
         wa_d_c = wa_d if wa_d.dtype == x_dt else wa_d.to(x_dt)
         wb_d_c = wb_d if wb_d.dtype == x_dt else wb_d.to(x_dt)
-        hd = F.linear(act, wa_d_c)
+        hd = F.linear(act_d, wa_d_c)
+        del act, act_d
         torch.addmm(y2, hd, wb_d_c.T, alpha=sd, out=y2)
 
         ctx.has_sep_xl = x_lora is not None
         ctx.save_gu = bool(save_gu)
+        ctx.down_drop_p = float(down_drop_p)
+        ctx.down_seed = int(down_seed)
         ctx.scales = (sg, su, sd)
         ctx.ranks = (rg, ru)
         ctx.widths = (wg, wu)
@@ -879,18 +899,26 @@ class _M3FusedPackedLoRAMLPFn(torch.autograd.Function):
         if dwb_d.dtype != dt_bd:
             dwb_d = dwb_d.to(dt_bd)
         dhd = (gy2 @ wb_d_c) * sd
-        d_act = F.linear(gy2, w_down.T)
-        torch.addmm(d_act, dhd, wa_d_c, out=d_act)
+        d_act_base = F.linear(gy2, w_down.T)
 
         if gu is None:
             gu = F.linear(x2_for_replay, w_gu)
             torch.addmm(gu[:, :wg], hg, wb_g_c.T, alpha=sg, out=gu[:, :wg])
             torch.addmm(gu[:, wg:], hu, wb_u_c.T, alpha=su, out=gu[:, wg:])
 
-        d_gu, act = fused_packed_silu_mul_bwd_with_act(d_act, gu)
-        del d_act, gu
-        dwa_d = dhd.T @ act
-        del act, dhd
+        if ctx.down_drop_p > 0.0:
+            d_act_lora = dhd @ wa_d_c
+            d_gu, act_d = fused_packed_silu_mul_bwd_with_act_drop(
+                d_act_base, d_act_lora, gu, ctx.down_seed, ctx.down_drop_p
+            )
+            del d_act_base, d_act_lora, gu
+        else:
+            torch.addmm(d_act_base, dhd, wa_d_c, out=d_act_base)
+            d_gu, act_d = fused_packed_silu_mul_bwd_with_act(d_act_base, gu)
+            del d_act_base, gu
+
+        dwa_d = dhd.T @ act_d
+        del act_d, dhd
         if dwa_d.dtype != dt_ad:
             dwa_d = dwa_d.to(dt_ad)
 
@@ -945,6 +973,8 @@ class _M3FusedPackedLoRAMLPFn(torch.autograd.Function):
             None,
             dxl,
             None,
+            None,
+            None,
         )
 
 
@@ -985,7 +1015,7 @@ def _apply_ministral3_selective_gc(model: torch.nn.Module, n_tokens: int, device
         base_alloc = torch.cuda.memory_allocated(device)
         p_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
         opt_reserve = (p_train * 10) if (p_train > 200_000_000 and base_alloc < p_train * 8) else 0
-        s_gib = env_float("HALO_SELECTIVE_GC_SAFETY_GIB", 7.5)
+        s_gib = env_float("HALO_SELECTIVE_GC_SAFETY_GIB", 10.0)
         avail_bytes = max(0, int(total_bytes - base_alloc - opt_reserve - int(s_gib * (1024**3))))
         if torch.distributed.is_available() and torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
             t_avail = torch.tensor([avail_bytes], device=device, dtype=torch.int64)
@@ -1015,8 +1045,15 @@ def _apply_ministral3_selective_gc(model: torch.nn.Module, n_tokens: int, device
             baseline_act = int(n_tokens * 2 * (num_layers + 4) * hidden) + int(1.5 * (1024**3))
             transient_ws = int(n_tokens * 2 * (6 * inter))
             avail = max(0, int(model._halo_m3_base_avail_bytes) - baseline_act - transient_ws)
-            per_replay = int(1.12 * n_tokens * 2 * (3 * hidden + 3 * dq + 2 * dkv))
-            per_nogc_extra = int(1.08 * n_tokens * 2 * (2 * inter))
+            first_q = getattr(getattr(layers[0], "self_attn", None), "q_proj", None)
+            has_lora_drop = False
+            if first_q is not None:
+                linfo = _m3_extract_vanilla_lora(first_q)
+                has_lora_drop = linfo is not None and linfo[4] is not None
+            # Exact SM120 measured per-layer saved delta (~1.61 GiB @ 32k without dropout, ~2.96 GiB with dropout).
+            drop_extra = (3.0 * hidden + 1.5 * dq) if has_lora_drop else 0.0
+            per_replay = int(1.10 * n_tokens * 2 * (3.0 * hidden + 2.5 * dq + 2.0 * dkv + drop_extra))
+            per_nogc_extra = int(1.08 * n_tokens * 2 * (2.0 * inter))
             use_gu_replay = env_flag("HALO_MISTRAL3_GU_REPLAY", default=True) and ministral3_fused_enabled()
             if use_gu_replay:
                 n_active = min(num_layers, avail // max(1, per_replay))
@@ -1176,31 +1213,28 @@ def apply_ministral3_patches() -> None:
                         xl_gu = dg(x) if (dg is not None and self.training) else None
                         if ld is not None:
                             bd, ad, bd_b, sd, dd = ld
-                            if dd is None or not self.training:
-                                save_gu = not getattr(self, "_halo_mlp_gu_replay", False)
-                                return _M3FusedPackedLoRAMLPFn.apply(
-                                    x,
-                                    w_gu,
-                                    widths_gu,
-                                    bd.weight,
-                                    ag.weight,
-                                    au.weight,
-                                    bg_b.weight,
-                                    bu_b.weight,
-                                    ad.weight,
-                                    bd_b.weight,
-                                    sg,
-                                    su,
-                                    sd,
-                                    xl_gu,
-                                    save_gu,
-                                )
-                            gu = _M3Packed2ProjLinearLoRAFn.apply(
-                                x, w_gu, widths_gu, ag.weight, au.weight, bg_b.weight, bu_b.weight, sg, su, xl_gu
+                            save_gu = not getattr(self, "_halo_mlp_gu_replay", False)
+                            down_drop_p = float(getattr(dd, "p", 0.0)) if (dd is not None and self.training) else 0.0
+                            down_seed = _next_m3_drop_seed() if down_drop_p > 0.0 else 0
+                            return _M3FusedPackedLoRAMLPFn.apply(
+                                x,
+                                w_gu,
+                                widths_gu,
+                                bd.weight,
+                                ag.weight,
+                                au.weight,
+                                bg_b.weight,
+                                bu_b.weight,
+                                ad.weight,
+                                bd_b.weight,
+                                sg,
+                                su,
+                                sd,
+                                xl_gu,
+                                save_gu,
+                                down_drop_p,
+                                down_seed,
                             )
-                            act = fused_packed_silu_mul(gu)
-                            xl_d = dd(act)
-                            return _M3Packed1ProjLinearLoRAFn.apply(act, bd.weight, ad.weight, bd_b.weight, sd, xl_d)
                         gu = _M3Packed2ProjLinearLoRAFn.apply(
                             x, w_gu, widths_gu, ag.weight, au.weight, bg_b.weight, bu_b.weight, sg, su, xl_gu
                         )

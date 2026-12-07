@@ -188,5 +188,53 @@ def test_m3_fused_packed_lora_mlp_parity(save_gu: bool, with_dropout: bool):
         assert torch.allclose(go, gr, atol=1e-4, rtol=1e-4)
 
 
+@pytest.mark.parametrize("save_gu", [True, False])
+def test_m3_fused_packed_lora_mlp_down_dropout_parity(save_gu: bool):
+    torch.manual_seed(29)
+    B, S, H, inter, r = 2, 4, 16, 24, 4
+    sg, su, sd, drop_p, seed = 0.5, 0.75, 0.25, 0.25, 12345
+    w_g, w_u = torch.randn(inter, H), torch.randn(inter, H)
+    w_gu = torch.cat((w_g, w_u), dim=0).contiguous()
+    w_d = torch.randn(H, inter)
+    wa_g0, wa_u0 = torch.randn(r, H), torch.randn(r, H)
+    wb_g0, wb_u0 = torch.randn(inter, r), torch.randn(inter, r)
+    wa_d0, wb_d0 = torch.randn(r, inter), torch.randn(H, r)
+    x0, gy = torch.randn(B, S, H), torch.randn(B, S, H)
+
+    xr = x0.clone().requires_grad_(True)
+    wag_r, wau_r = wa_g0.clone().requires_grad_(True), wa_u0.clone().requires_grad_(True)
+    wbg_r, wbu_r = wb_g0.clone().requires_grad_(True), wb_u0.clone().requires_grad_(True)
+    wad_r, wbd_r = wa_d0.clone().requires_grad_(True), wb_d0.clone().requires_grad_(True)
+    g_r = F.linear(xr, w_g) + F.linear(F.linear(xr, wag_r), wbg_r) * sg
+    u_r = F.linear(xr, w_u) + F.linear(F.linear(xr, wau_r), wbu_r) * su
+    act_r = F.silu(g_r) * u_r
+    gen = torch.Generator().manual_seed(seed)
+    keep = torch.rand((B * S, inter), generator=gen, dtype=torch.float32) >= drop_p
+    act_dr = torch.where(keep.view(B, S, inter), act_r / (1.0 - drop_p), torch.zeros_like(act_r))
+    y_r = F.linear(act_r, w_d) + F.linear(F.linear(act_dr, wad_r), wbd_r) * sd
+    y_r.backward(gy)
+
+    xo = x0.clone().requires_grad_(True)
+    wag_o, wau_o = wa_g0.clone().requires_grad_(True), wa_u0.clone().requires_grad_(True)
+    wbg_o, wbu_o = wb_g0.clone().requires_grad_(True), wb_u0.clone().requires_grad_(True)
+    wad_o, wbd_o = wa_d0.clone().requires_grad_(True), wb_d0.clone().requires_grad_(True)
+    y_o = _M3FusedPackedLoRAMLPFn.apply(
+        xo, w_gu, (inter, inter), w_d, wag_o, wau_o, wbg_o, wbu_o, wad_o, wbd_o, sg, su, sd, None, save_gu, drop_p, seed
+    )
+    y_o.backward(gy)
+
+    assert torch.allclose(y_o, y_r, atol=1e-4, rtol=1e-4)
+    for go, gr in [
+        (xo.grad, xr.grad),
+        (wag_o.grad, wag_r.grad),
+        (wau_o.grad, wau_r.grad),
+        (wbg_o.grad, wbg_r.grad),
+        (wbu_o.grad, wbu_r.grad),
+        (wad_o.grad, wad_r.grad),
+        (wbd_o.grad, wbd_r.grad),
+    ]:
+        assert torch.allclose(go, gr, atol=1e-4, rtol=1e-4)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

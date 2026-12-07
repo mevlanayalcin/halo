@@ -505,3 +505,132 @@ def fused_packed_silu_mul_bwd_with_act(dy2: torch.Tensor, gu2: torch.Tensor) -> 
     dg = (dy32 * u32 * (sig * (1.0 + g32 * (1.0 - sig)))).to(gu2.dtype)
     du = (dy32 * silu_g).to(gu2.dtype)
     return torch.cat((dg, du), dim=-1), act
+
+
+@triton.jit
+def _packed_silu_mul_fwd_drop_kernel(
+    GU_ptr,
+    ACT_ptr,
+    ACTD_ptr,
+    stride_gu,
+    stride_act,
+    stride_actd,
+    inter_dim,
+    seed,
+    drop_p,
+    inv_keep,
+    BLOCK: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    blk = tl.program_id(1).to(tl.int64)
+    offs = blk * BLOCK + tl.arange(0, BLOCK)
+    mask = offs < inter_dim
+    g = tl.load(GU_ptr + row * stride_gu + offs, mask=mask, other=0.0).to(tl.float32)
+    u = tl.load(GU_ptr + row * stride_gu + inter_dim + offs, mask=mask, other=0.0).to(tl.float32)
+    act = (g * tl.sigmoid(g)) * u
+    tl.store(ACT_ptr + row * stride_act + offs, act, mask=mask)
+    flat_idx = row * inter_dim + offs
+    r = tl.rand(seed, flat_idx)
+    act_d = tl.where(r >= drop_p, act * inv_keep, 0.0)
+    tl.store(ACTD_ptr + row * stride_actd + offs, act_d, mask=mask)
+
+
+@triton.jit
+def _packed_silu_mul_bwd_act_drop_kernel(
+    DY_BASE_ptr,
+    DY_LORA_ptr,
+    GU_ptr,
+    DGU_ptr,
+    ACTD_ptr,
+    stride_dyb,
+    stride_dyl,
+    stride_gu,
+    stride_dgu,
+    stride_actd,
+    inter_dim,
+    seed,
+    drop_p,
+    inv_keep,
+    BLOCK: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    blk = tl.program_id(1).to(tl.int64)
+    offs = blk * BLOCK + tl.arange(0, BLOCK)
+    mask = offs < inter_dim
+    dy_b = tl.load(DY_BASE_ptr + row * stride_dyb + offs, mask=mask, other=0.0).to(tl.float32)
+    dy_l = tl.load(DY_LORA_ptr + row * stride_dyl + offs, mask=mask, other=0.0).to(tl.float32)
+    g = tl.load(GU_ptr + row * stride_gu + offs, mask=mask, other=0.0).to(tl.float32)
+    u = tl.load(GU_ptr + row * stride_gu + inter_dim + offs, mask=mask, other=0.0).to(tl.float32)
+    flat_idx = row * inter_dim + offs
+    keep = tl.rand(seed, flat_idx) >= drop_p
+    dy = dy_b + tl.where(keep, dy_l * inv_keep, 0.0)
+    sig = tl.sigmoid(g)
+    silu_g = g * sig
+    act = silu_g * u
+    act_d = tl.where(keep, act * inv_keep, 0.0)
+    dg = dy * u * (sig * (1.0 + g * (1.0 - sig)))
+    du = dy * silu_g
+    tl.store(ACTD_ptr + row * stride_actd + offs, act_d, mask=mask)
+    tl.store(DGU_ptr + row * stride_dgu + offs, dg, mask=mask)
+    tl.store(DGU_ptr + row * stride_dgu + inter_dim + offs, du, mask=mask)
+
+
+def fused_packed_silu_mul_fwd_drop_raw(
+    gu2: torch.Tensor, seed: int, drop_p: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Raw forward returning ``(act [M, I], act_drop [M, I])`` with stateless Philox dropout (zero saved mask)."""
+    inter_dim = gu2.shape[-1] // 2
+    inv_keep = 1.0 / (1.0 - drop_p)
+    if _use_triton(gu2):
+        gu_c = gu2 if gu2.is_contiguous() else gu2.contiguous()
+        M = gu_c.shape[0]
+        act = torch.empty((M, inter_dim), device=gu_c.device, dtype=gu_c.dtype)
+        act_d = torch.empty((M, inter_dim), device=gu_c.device, dtype=gu_c.dtype)
+        BLOCK = 1024
+        grid = (M, triton.cdiv(inter_dim, BLOCK))
+        _packed_silu_mul_fwd_drop_kernel[grid](
+            gu_c, act, act_d, gu_c.stride(0), act.stride(0), act_d.stride(0),
+            inter_dim, int(seed), float(drop_p), float(inv_keep), BLOCK=BLOCK, num_warps=4,
+        )
+        return act, act_d
+    g, u = gu2.chunk(2, dim=-1)
+    act = torch.nn.functional.silu(g) * u
+    gen = torch.Generator(device=gu2.device).manual_seed(int(seed) & 0x7FFFFFFF)
+    keep = torch.rand(act.shape, generator=gen, device=gu2.device, dtype=torch.float32) >= drop_p
+    act_d = torch.where(keep, (act.float() * inv_keep).to(act.dtype), torch.zeros_like(act))
+    return act, act_d
+
+
+def fused_packed_silu_mul_bwd_with_act_drop(
+    dy_base: torch.Tensor, dy_lora: torch.Tensor, gu2: torch.Tensor, seed: int, drop_p: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Single-pass backward with stateless Philox dropout replay returning ``(d_gu [M, 2*I], act_drop [M, I])``."""
+    inter_dim = gu2.shape[-1] // 2
+    inv_keep = 1.0 / (1.0 - drop_p)
+    if _use_triton(gu2):
+        gu_c = gu2 if gu2.is_contiguous() else gu2.contiguous()
+        dyb_c = dy_base if dy_base.is_contiguous() else dy_base.contiguous()
+        dyl_c = dy_lora if dy_lora.is_contiguous() else dy_lora.contiguous()
+        M = gu_c.shape[0]
+        dgu = torch.empty_like(gu_c)
+        act_d = torch.empty((M, inter_dim), device=gu_c.device, dtype=gu_c.dtype)
+        BLOCK = 1024
+        grid = (M, triton.cdiv(inter_dim, BLOCK))
+        _packed_silu_mul_bwd_act_drop_kernel[grid](
+            dyb_c, dyl_c, gu_c, dgu, act_d,
+            dyb_c.stride(0), dyl_c.stride(0), gu_c.stride(0), dgu.stride(0), act_d.stride(0),
+            inter_dim, int(seed), float(drop_p), float(inv_keep), BLOCK=BLOCK, num_warps=4,
+        )
+        return dgu, act_d
+    g, u = gu2.chunk(2, dim=-1)
+    g32, u32 = g.float(), u.float()
+    gen = torch.Generator(device=gu2.device).manual_seed(int(seed) & 0x7FFFFFFF)
+    keep = torch.rand(g.shape, generator=gen, device=gu2.device, dtype=torch.float32) >= drop_p
+    dy32 = dy_base.float() + torch.where(keep, dy_lora.float() * inv_keep, 0.0)
+    sig = torch.sigmoid(g32)
+    silu_g = g32 * sig
+    act = silu_g * u32
+    act_d = torch.where(keep, (act * inv_keep).to(gu2.dtype), torch.zeros_like(g))
+    dg = (dy32 * u32 * (sig * (1.0 + g32 * (1.0 - sig)))).to(gu2.dtype)
+    du = (dy32 * silu_g).to(gu2.dtype)
+    return torch.cat((dg, du), dim=-1), act_d
