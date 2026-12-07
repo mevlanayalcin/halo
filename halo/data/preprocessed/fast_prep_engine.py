@@ -39,6 +39,7 @@ from datasets.utils.py_utils import asdict as hf_asdict
 
 from halo.data.pipeline.rejected_rows import report_rejected_rows
 from halo.data.vlm_detection import VLM_IMAGE_COLUMNS
+from halo.env import env_flag
 from halo.model_loading.tokenizer_backend import GigatokenTokenizerProxy
 
 try:
@@ -589,15 +590,15 @@ _gt_cache: dict[tuple[int, str], tuple[weakref.ref[Any], Any]] = {}
 
 
 def fast_text_tokenize_enabled() -> bool:
-    return os.environ.get("HALO_FAST_TEXT_TOKENIZE", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_FAST_TEXT_TOKENIZE", default=True)
 
 
 def fast_pack_enabled() -> bool:
-    return os.environ.get("HALO_FAST_PACK", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_FAST_PACK", default=True)
 
 
 def fast_parquet_load_enabled() -> bool:
-    return os.environ.get("HALO_FAST_PARQUET_LOAD", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_FAST_PARQUET_LOAD", default=True)
 
 
 def _load_c_lib() -> ctypes.CDLL | None:
@@ -776,8 +777,8 @@ def fast_load_local_parquet(path: str, columns: Sequence[str] | None = None) -> 
 
 
 _snapshot_cache_lock = threading.Lock()
-_SNAPSHOT_CACHE: dict[tuple[str, int, int, int, int], dict[str, Any]] = {}
-_MAX_SNAPSHOT_CACHE = 8
+_snapshot_cache: dict[tuple[str, int, int, int, int], dict[str, Any]] = {}
+_MAX_snapshot_cache = 8
 _verified_static_probes: dict[tuple[int, int], bool] = {}
 
 
@@ -806,7 +807,7 @@ def _snapshot_cache_get(key: tuple[str, int, int, int, int] | None) -> dict[str,
     if key is None:
         return None
     with _snapshot_cache_lock:
-        entry = _SNAPSHOT_CACHE.get(key)
+        entry = _snapshot_cache.get(key)
         return dict(entry) if entry is not None else None
 
 
@@ -814,12 +815,12 @@ def _snapshot_cache_put(key: tuple[str, int, int, int, int] | None, **fields: An
     if key is None:
         return
     with _snapshot_cache_lock:
-        entry = _SNAPSHOT_CACHE.get(key)
+        entry = _snapshot_cache.get(key)
         if entry is None:
-            if len(_SNAPSHOT_CACHE) >= _MAX_SNAPSHOT_CACHE:
-                _SNAPSHOT_CACHE.pop(next(iter(_SNAPSHOT_CACHE)))
+            if len(_snapshot_cache) >= _MAX_snapshot_cache:
+                _snapshot_cache.pop(next(iter(_snapshot_cache)))
             entry = {}
-            _SNAPSHOT_CACHE[key] = entry
+            _snapshot_cache[key] = entry
         for k, v in fields.items():
             if v is not None:
                 entry[k] = v
@@ -1719,7 +1720,7 @@ def fast_bfd_pack_arrow(
 
 def fast_save_disk_enabled() -> bool:
     """Enabled by default; set ``HALO_FAST_SAVE_DISK=0`` to fall back to HF ``save_to_disk``."""
-    return os.environ.get("HALO_FAST_SAVE_DISK", "1").strip().lower() not in ("0", "false", "no", "off")
+    return env_flag("HALO_FAST_SAVE_DISK", default=True)
 
 
 def _table_with_hf_metadata(ds: Dataset, table: pa.Table) -> pa.Table:

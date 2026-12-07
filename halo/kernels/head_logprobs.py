@@ -2,12 +2,12 @@
 (sequence × vocab) matmul with online softmax and a recompute backward. A row may carry several targets that share its
 one ``log Z`` (a sampled token and its candidates). A LoRA adapter's delta joins each tile as its low-rank pair."""
 
-import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 import torch
 
+from halo.env import env_flag, env_float
 from halo.kernels.fp32_matmul import gemm_dtype, mm_fp32
 
 # The working set is a few [seq, vocab] fp32 tiles (4096 × 16384 × 4 B = 256 MiB each); tiles sized well below this
@@ -384,7 +384,7 @@ class _HeadLogprobFunction(torch.autograd.Function):
         if hidden.is_cuda and (
             hidden.requires_grad or weight.requires_grad or any(t.requires_grad for t in low_rank_tensors)
         ):
-            cap_gib = float(os.environ.get("HALO_HEAD_LOGPROBS_CACHE_GIB", "6.0"))
+            cap_gib = env_float("HALO_HEAD_LOGPROBS_CACHE_GIB", 6.0)
             if cap_gib > 0.0:
                 total_b = torch.cuda.get_device_properties(hidden.device).total_memory
                 alloc_b = torch.cuda.memory_allocated(hidden.device)
@@ -615,7 +615,7 @@ def _dense_head_logprobs_eligible(
 ) -> bool:
     if not _HAS_TRITON or not flat_hidden.is_cuda:
         return False
-    if os.environ.get("HALO_HEAD_DENSE_LOGPROBS", "1").strip().lower() in ("0", "false", "no", "off"):
+    if not env_flag("HALO_HEAD_DENSE_LOGPROBS", default=True):
         return False
     if compute_entropy or low_rank or bias is not None or softcap is not None:
         return False
@@ -623,7 +623,7 @@ def _dense_head_logprobs_eligible(
         return False
     if flat_hidden.shape[0] == 0:
         return False
-    cap_gib = float(os.environ.get("HALO_HEAD_DENSE_LIMIT_GIB", "3.0"))
+    cap_gib = env_float("HALO_HEAD_DENSE_LIMIT_GIB", 3.0)
     if cap_gib <= 0.0:
         return False
     logits_bytes = flat_hidden.shape[0] * weight.shape[0] * flat_hidden.element_size()
@@ -632,10 +632,8 @@ def _dense_head_logprobs_eligible(
     # Only engage dense path when we have comfortable VRAM headroom for logits + dlogits
     total_b = torch.cuda.get_device_properties(flat_hidden.device).total_memory
     alloc_b = torch.cuda.memory_allocated(flat_hidden.device)
-    safety_gib = float(os.environ.get("HALO_HEAD_DENSE_SAFETY_GIB", "4.0"))
-    if alloc_b + 2 * logits_bytes + int(safety_gib * (1024**3)) > total_b:
-        return False
-    return True
+    safety_gib = env_float("HALO_HEAD_DENSE_SAFETY_GIB", 4.0)
+    return alloc_b + 2 * logits_bytes + int(safety_gib * (1024**3)) <= total_b
 
 
 def chunked_head_logprobs(

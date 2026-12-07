@@ -17,30 +17,29 @@ from __future__ import annotations
 
 import functools
 import logging
-import os
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import transformers.models.qwen3.modeling_qwen3 as qwen3_modeling
+from liger_kernel.transformers.cross_entropy import LigerCrossEntropyLoss
 from transformers.modeling_outputs import CausalLMOutputWithPast
 
+from halo.env import env_flag, env_float, env_int
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
-from halo.model_loading.liger.cross_entropy import fused_head_ce_sum
-from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM
+from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.head_transform import IDENTITY_HEAD_TRANSFORM, fused_head_ce_sum
 
 logger = logging.getLogger(__name__)
 
 _PATCHED = False
 _DENSE_CE_LIMIT_BYTES = int(1.2 * 1024**3)
-_LIGER_CE_CACHE: object | None = None
+_liger_ce_cache: object | None = None
 
 
 def _env_flag(name: str, default: bool = True) -> bool:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() not in ("0", "false", "no", "off")
+    return env_flag(name, default=default)
+
 
 
 def qwen3_opt_enabled() -> bool:
@@ -48,12 +47,10 @@ def qwen3_opt_enabled() -> bool:
 
 
 def _get_liger_ce():
-    global _LIGER_CE_CACHE
-    if _LIGER_CE_CACHE is None:
-        from liger_kernel.transformers.cross_entropy import LigerCrossEntropyLoss
-
-        _LIGER_CE_CACHE = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none")
-    return _LIGER_CE_CACHE
+    global _liger_ce_cache
+    if _liger_ce_cache is None:
+        _liger_ce_cache = LigerCrossEntropyLoss(ignore_index=LABEL_IGNORE_INDEX, reduction="none")
+    return _liger_ce_cache
 
 
 def _extract_vanilla_lora(mod: nn.Module) -> tuple[nn.Linear, nn.Linear, nn.Linear, float] | None:
@@ -89,9 +86,7 @@ def _is_plain_trainable_bf16_linear(mod: nn.Module | None) -> bool:
     if not (w.is_cuda and w.dtype == torch.bfloat16 and w.requires_grad):
         return False
     # Exclude DTensor / FSDP2 / TP sharded weights so distributed sharding is never disturbed.
-    if type(w) is not nn.Parameter or type(w.data) is not torch.Tensor:
-        return False
-    return True
+    return type(w) is nn.Parameter and type(w.data) is torch.Tensor
 
 
 def _get_or_pack_fullft_gu(mlp: nn.Module) -> torch.Tensor | None:
@@ -101,20 +96,20 @@ def _get_or_pack_fullft_gu(mlp: nn.Module) -> torch.Tensor | None:
         return None
     if gp.weight.shape != up.weight.shape or gp.weight.device != up.weight.device:
         return None
-    I, H = gp.weight.shape
+    inter_dim, H = gp.weight.shape
     cached = getattr(mlp, "_halo_packed_fullft_gu", None)
     if (
         cached is not None
         and cached.device == gp.weight.device
         and cached.dtype == gp.weight.dtype
         and cached.data_ptr() == gp.weight.data_ptr()
-        and up.weight.data_ptr() == cached.data_ptr() + I * H * cached.element_size()
+        and up.weight.data_ptr() == cached.data_ptr() + inter_dim * H * cached.element_size()
     ):
         return cached
     with torch.no_grad():
         w_gu = torch.cat((gp.weight.data, up.weight.data), dim=0).contiguous()
-        gp.weight.data = w_gu[:I]
-        up.weight.data = w_gu[I:]
+        gp.weight.data = w_gu[:inter_dim]
+        up.weight.data = w_gu[inter_dim:]
         mlp._halo_packed_fullft_gu = w_gu
         return w_gu
 
@@ -133,7 +128,6 @@ def _get_or_pack_fullft_qkv(attn: nn.Module) -> torch.Tensor | None:
         return None
     dq, H = qp.weight.shape
     dk = kp.weight.shape[0]
-    dv = vp.weight.shape[0]
     cached = getattr(attn, "_halo_packed_fullft_qkv", None)
     es = qp.weight.element_size()
     if (
@@ -194,15 +188,15 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
 
     orig_gc = getattr(model, "_halo_orig_layer_gc", None)
     if orig_gc is None:
-        cur = [bool(getattr(l, "gradient_checkpointing", False)) for l in layers]
+        cur = [bool(getattr(layer, "gradient_checkpointing", False)) for layer in layers]
         if not any(cur):
             return
         orig_gc = cur
         model._halo_orig_layer_gc = orig_gc
 
     if not (model.training and torch.is_grad_enabled()):
-        for l, flag in zip(layers, orig_gc):
-            l.gradient_checkpointing = flag
+        for layer, flag in zip(layers, orig_gc, strict=False):
+            layer.gradient_checkpointing = flag
         return
 
     cache: dict[int, int] = getattr(model, "_halo_sel_gc_cache", None)
@@ -226,9 +220,9 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
     bucket = ((n_tokens + 511) // 512) * 512
     k_unckpt = cache.get(bucket)
     if k_unckpt is None:
-        override = os.environ.get("HALO_QWEN3_UNCKPT_LAYERS")
-        if override is not None and override.strip() != "":
-            k_unckpt = max(0, min(len(layers), int(override.strip())))
+        override = env_int("HALO_QWEN3_UNCKPT_LAYERS", None)
+        if override is not None:
+            k_unckpt = max(0, min(len(layers), override))
         else:
             meta = getattr(model, "_halo_qwen3_gc_meta", None)
             if meta is None:
@@ -237,7 +231,7 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
                 is_full_ft = trainable_n > 500_000_000
                 cfg = model.config
                 H = int(getattr(cfg, "hidden_size", 2560))
-                I = int(getattr(cfg, "intermediate_size", 9728))
+                inter_dim = int(getattr(cfg, "intermediate_size", 9728))
                 head_dim = int(getattr(cfg, "head_dim", H // max(1, int(getattr(cfg, "num_attention_heads", 32)))))
                 Dq = int(getattr(cfg, "num_attention_heads", 32)) * head_dim
                 Dkv = int(getattr(cfg, "num_key_value_heads", 8)) * head_dim
@@ -245,22 +239,22 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
                 # (weights are already in base_model_bytes, so +6B/param for grads + optimizer states).
                 # Step-2 dynamic re-calibration below tightens automatically if FP32 optimizer states exist.
                 static_extra = int(trainable_n * 6) if is_full_ft else int(4.0 * (1024**3))
-                meta = (total_bytes, is_full_ft, H, I, Dq, Dkv, static_extra)
+                meta = (total_bytes, is_full_ft, H, inter_dim, Dq, Dkv, static_extra)
                 model._halo_qwen3_gc_meta = meta
-            total_bytes, is_full_ft, H, I, Dq, Dkv, static_extra = meta
+            total_bytes, is_full_ft, H, inter_dim, Dq, Dkv, static_extra = meta
             base_model_bytes = getattr(model, "_halo_qwen3_base_bytes", None)
             if base_model_bytes is None:
                 base_model_bytes = torch.cuda.memory_allocated(device)
                 model._halo_qwen3_base_bytes = base_model_bytes
-            safety_gib = float(os.environ.get("HALO_QWEN3_GC_SAFETY_GIB", "10.0"))
+            safety_gib = env_float("HALO_QWEN3_GC_SAFETY_GIB", 10.0)
             measured_static = getattr(model, "_halo_qwen3_measured_static", None)
             if measured_static is not None:
                 needed_static = measured_static + int(safety_gib * (1024**3))
             else:
                 needed_static = base_model_bytes + static_extra + int(safety_gib * (1024**3))
             avail = max(0, total_bytes - needed_static)
-            per_layer_scale = float(os.environ.get("HALO_QWEN3_GC_LAYER_SCALE", "1.0"))
-            per_layer_bytes = int(per_layer_scale * bucket * 2 * (6 * H + 4 * Dq + 2 * Dkv + 3 * I))
+            per_layer_scale = env_float("HALO_QWEN3_GC_LAYER_SCALE", 1.0)
+            per_layer_bytes = int(per_layer_scale * bucket * 2 * (6 * H + 4 * Dq + 2 * Dkv + 3 * inter_dim))
             k_unckpt = min(len(layers), avail // max(1, per_layer_bytes))
         cache[bucket] = k_unckpt
         logger.info(
@@ -273,7 +267,7 @@ def _apply_dynamic_selective_gc(model: nn.Module, n_tokens: int, device: torch.d
 
     if getattr(model, "_halo_qwen3_last_k", None) != k_unckpt:
         cutoff = len(layers) - k_unckpt
-        for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc)):
+        for idx, (layer, orig_flag) in enumerate(zip(layers, orig_gc, strict=False)):
             if orig_flag:
                 layer.gradient_checkpointing = idx < cutoff
         model._halo_qwen3_last_k = k_unckpt
@@ -343,9 +337,9 @@ def apply_qwen3_patches() -> None:
     if _PATCHED or not qwen3_opt_enabled():
         return
 
-    from liger_kernel.ops.rms_norm import LigerRMSNormFunction
-    from liger_kernel.ops.swiglu import LigerSiLUMulFunction
-    from liger_kernel.transformers.rope import liger_rotary_pos_emb
+    from liger_kernel.ops.rms_norm import LigerRMSNormFunction  # noqa: PLC0415
+    from liger_kernel.ops.swiglu import LigerSiLUMulFunction  # noqa: PLC0415
+    from liger_kernel.transformers.rope import liger_rotary_pos_emb  # noqa: PLC0415
 
     # 1. Per-op fused RMSNorm (only if not already replaced by Liger)
     if qwen3_modeling.Qwen3RMSNorm.__module__ == qwen3_modeling.__name__:
@@ -359,7 +353,7 @@ def apply_qwen3_patches() -> None:
                 hidden_states, self.weight, self.variance_epsilon, 0.0, "llama", True
             )
 
-        qwen3_modeling.Qwen3RMSNorm.forward = _qwen3_rms_norm_forward
+        patch_layer_forward(qwen3_modeling.Qwen3RMSNorm, _qwen3_rms_norm_forward)
 
     # 2. Per-op fused RoPE (only if not already replaced by Liger)
     if getattr(qwen3_modeling.apply_rotary_pos_emb, "__module__", "") == qwen3_modeling.__name__:
@@ -389,10 +383,10 @@ def apply_qwen3_patches() -> None:
                 return self.down_proj(LigerSiLUMulFunction.apply(g_b + dg_l, u_b + du_l))
             return self.down_proj(LigerSiLUMulFunction.apply(self.gate_proj(x), self.up_proj(x)))
 
-        qwen3_modeling.Qwen3MLP.forward = _qwen3_mlp_forward
+        patch_layer_forward(qwen3_modeling.Qwen3MLP, _qwen3_mlp_forward)
 
     # 3b. Fused Qwen3 QK-Norm + RoPE + zero-copy [B, S, H, D] -> [B, H, S, D] layout
-    from halo.kernels.qwen3_fused import (
+    from halo.kernels.qwen3_fused import (  # noqa: PLC0415
         fused_packed_fullft_gate_up_swiglu,
         fused_packed_fullft_qkv,
         fused_qwen3_qk_norm_rope,
@@ -478,7 +472,7 @@ def apply_qwen3_patches() -> None:
             attn_output = self.o_proj(attn_output)
             return attn_output, attn_weights
 
-        qwen3_modeling.Qwen3Attention.forward = _qwen3_attn_forward
+        patch_layer_forward(qwen3_modeling.Qwen3Attention, _qwen3_attn_forward)
 
     # 3c. Fused Residual-Add + Post-Attention RMSNorm in Qwen3DecoderLayer.forward
     if qwen3_modeling.Qwen3DecoderLayer.__module__ == qwen3_modeling.__name__:
@@ -566,7 +560,7 @@ def apply_qwen3_patches() -> None:
             hidden_states = residual + hidden_states
             return hidden_states
 
-        qwen3_modeling.Qwen3DecoderLayer.forward = _qwen3_decoder_layer_forward
+        patch_layer_forward(qwen3_modeling.Qwen3DecoderLayer, _qwen3_decoder_layer_forward)
 
     # 4. Dynamic VRAM-budgeted selective GC on Qwen3Model.forward
     orig_model_fwd = qwen3_modeling.Qwen3Model.forward
@@ -596,11 +590,11 @@ def apply_qwen3_patches() -> None:
                 and not kwargs.get("output_attentions", False)
                 and not getattr(self, "_forward_hooks", None)
                 and all(
-                    not getattr(l, "gradient_checkpointing", False)
-                    and not getattr(l, "_forward_hooks", None)
-                    and hasattr(l.input_layernorm, "weight")
-                    and hasattr(l.post_attention_layernorm, "weight")
-                    for l in layers
+                    not getattr(layer, "gradient_checkpointing", False)
+                    and not getattr(layer, "_forward_hooks", None)
+                    and hasattr(layer.input_layernorm, "weight")
+                    and hasattr(layer.post_attention_layernorm, "weight")
+                    for layer in layers
                 )
             ):
                 dev = final_norm.weight.device
@@ -611,19 +605,21 @@ def apply_qwen3_patches() -> None:
                     layers[-1]._halo_next_norm = final_norm
                     layers[-1]._halo_next_norm_is_final = True
                     orig_norm_fwd = final_norm.forward
-                    final_norm.forward = lambda x: x
+                    module = final_norm
+                    module.forward = lambda x: x
                     cross_armed = True
         try:
             return orig_model_fwd(self, *args, **kwargs)
         finally:
             if cross_armed and layers is not None:
-                for l in layers:
-                    l._halo_next_norm = None
-                    l._halo_next_norm_is_final = False
+                for layer in layers:
+                    layer._halo_next_norm = None
+                    layer._halo_next_norm_is_final = False
                 if orig_norm_fwd is not None:
-                    final_norm.forward = orig_norm_fwd
+                    module = self.norm
+                    module.forward = orig_norm_fwd
 
-    qwen3_modeling.Qwen3Model.forward = _qwen3_model_forward
+    patch_layer_forward(qwen3_modeling.Qwen3Model, _qwen3_model_forward)
 
     # 5. Ignored-row compacted adaptive LM head on Qwen3ForCausalLM.forward (wraps AFTER Liger!)
     orig_causal_fwd = qwen3_modeling.Qwen3ForCausalLM.forward
@@ -713,6 +709,6 @@ def apply_qwen3_patches() -> None:
             out.token_accuracy = ((preds == flat_targets) & vm).sum().float() / vm.sum().clamp(min=1)
         return out
 
-    qwen3_modeling.Qwen3ForCausalLM.forward = _qwen3_causal_lm_forward
+    patch_layer_forward(qwen3_modeling.Qwen3ForCausalLM, _qwen3_causal_lm_forward)
     _PATCHED = True
     logger.info("opt-hf: installed Qwen3 compacted adaptive LM head, fused Triton ops, and dynamic selective GC")

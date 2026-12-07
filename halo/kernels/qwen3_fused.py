@@ -671,16 +671,16 @@ if _HAS_TRITON:
         out_ptr,
         stride_gu,
         stride_out,
-        I,
+        inter_dim,
         BLOCK_I: tl.constexpr,
     ):
         row = tl.program_id(0)
         col_blk = tl.program_id(1)
         row64 = tl.cast(row, tl.int64)
         offs = col_blk * BLOCK_I + tl.arange(0, BLOCK_I)
-        mask = offs < I
+        mask = offs < inter_dim
         g = tl.load(gu_ptr + row64 * stride_gu + offs, mask=mask, other=0.0).to(tl.float32)
-        u = tl.load(gu_ptr + row64 * stride_gu + I + offs, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(gu_ptr + row64 * stride_gu + inter_dim + offs, mask=mask, other=0.0).to(tl.float32)
         sig = tl.sigmoid(g)
         out = (g * sig) * u
         tl.store(out_ptr + row64 * stride_out + offs, out.to(out_ptr.dtype.element_ty), mask=mask)
@@ -693,28 +693,28 @@ if _HAS_TRITON:
         stride_do,
         stride_gu,
         stride_dgu,
-        I,
+        inter_dim,
         BLOCK_I: tl.constexpr,
     ):
         row = tl.program_id(0)
         col_blk = tl.program_id(1)
         row64 = tl.cast(row, tl.int64)
         offs = col_blk * BLOCK_I + tl.arange(0, BLOCK_I)
-        mask = offs < I
+        mask = offs < inter_dim
         do = tl.load(dout_ptr + row64 * stride_do + offs, mask=mask, other=0.0).to(tl.float32)
         g = tl.load(gu_ptr + row64 * stride_gu + offs, mask=mask, other=0.0).to(tl.float32)
-        u = tl.load(gu_ptr + row64 * stride_gu + I + offs, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(gu_ptr + row64 * stride_gu + inter_dim + offs, mask=mask, other=0.0).to(tl.float32)
         sig = tl.sigmoid(g)
         silu_g = g * sig
         du = do * silu_g
         dg = do * u * (sig + silu_g * (1.0 - sig))
         tl.store(dgu_ptr + row64 * stride_dgu + offs, dg.to(dgu_ptr.dtype.element_ty), mask=mask)
-        tl.store(dgu_ptr + row64 * stride_dgu + I + offs, du.to(dgu_ptr.dtype.element_ty), mask=mask)
+        tl.store(dgu_ptr + row64 * stride_dgu + inter_dim + offs, du.to(dgu_ptr.dtype.element_ty), mask=mask)
 
 
 class _PackedFullFTGateUpSwiGLUFn(torch.autograd.Function):
     """Single-autograd packed [W_gate; W_up] + SwiGLU for full fine-tune.
-    ``w_gu`` shares backing storage with contiguous slices ``w_gate = w_gu[:I]`` and ``w_up = w_gu[I:]``,
+    ``w_gu`` shares backing storage with contiguous slices ``w_gate = w_gu[:inter_dim]`` and ``w_up = w_gu[inter_dim:]``,
     so in-place optimizer updates to ``w_gate``/``w_up`` update ``w_gu`` with zero copies."""
 
     @staticmethod
@@ -727,43 +727,43 @@ class _PackedFullFTGateUpSwiGLUFn(torch.autograd.Function):
     ) -> torch.Tensor:
         orig_shape = x.shape
         H = orig_shape[-1]
-        I = w_gate.shape[0]
+        inter_dim = w_gate.shape[0]
         x2d = x.reshape(-1, H)
         if not x2d.is_contiguous():
             x2d = x2d.contiguous()
         M = x2d.shape[0]
         gu = torch.mm(x2d, w_gu.t())
-        out = torch.empty((M, I), device=x.device, dtype=x.dtype)
+        out = torch.empty((M, inter_dim), device=x.device, dtype=x.dtype)
         block_i = 1024
-        grid = (M, triton.cdiv(I, block_i))
+        grid = (M, triton.cdiv(inter_dim, block_i))
         _qwen3_packed_silu_mul_fwd_kernel[grid](
-            gu, out, gu.stride(0), out.stride(0), I, BLOCK_I=block_i, num_warps=4
+            gu, out, gu.stride(0), out.stride(0), inter_dim, BLOCK_I=block_i, num_warps=4
         )
         ctx.save_for_backward(x2d, gu, w_gu)
         ctx.orig_shape = orig_shape
-        ctx.I = I
-        return out.view(*orig_shape[:-1], I)
+        ctx.inter_dim = inter_dim
+        return out.view(*orig_shape[:-1], inter_dim)
 
     @staticmethod
     def backward(ctx: Any, dout: torch.Tensor):
         x2d, gu, w_gu = ctx.saved_tensors
         orig_shape = ctx.orig_shape
-        I = ctx.I
+        inter_dim = ctx.inter_dim
         M = x2d.shape[0]
-        do2d = dout.reshape(M, I)
+        do2d = dout.reshape(M, inter_dim)
         if not do2d.is_contiguous():
             do2d = do2d.contiguous()
         dgu = torch.empty_like(gu)
         block_i = 1024
-        grid = (M, triton.cdiv(I, block_i))
+        grid = (M, triton.cdiv(inter_dim, block_i))
         _qwen3_packed_silu_mul_bwd_kernel[grid](
-            do2d, gu, dgu, do2d.stride(0), gu.stride(0), dgu.stride(0), I, BLOCK_I=block_i, num_warps=4
+            do2d, gu, dgu, do2d.stride(0), gu.stride(0), dgu.stride(0), inter_dim, BLOCK_I=block_i, num_warps=4
         )
         dx = torch.mm(dgu, w_gu).view(orig_shape) if ctx.needs_input_grad[0] else None
         if ctx.needs_input_grad[1] or ctx.needs_input_grad[2]:
             dw_gu = torch.mm(dgu.t(), x2d)
-            dw_g = dw_gu[:I] if ctx.needs_input_grad[1] else None
-            dw_u = dw_gu[I:] if ctx.needs_input_grad[2] else None
+            dw_g = dw_gu[:inter_dim] if ctx.needs_input_grad[1] else None
+            dw_u = dw_gu[inter_dim:] if ctx.needs_input_grad[2] else None
         else:
             dw_g = dw_u = None
         return dx, dw_g, dw_u, None

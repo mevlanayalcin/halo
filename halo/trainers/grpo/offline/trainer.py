@@ -1,4 +1,3 @@
-import os
 # Copyright 2024 White Circle
 #
 # Licensed under the Halo License (the "License"): the Apache License, Version 2.0
@@ -45,6 +44,7 @@ from halo.data.collators.offline_grpo import (
 )
 from halo.distributed.context_parallel.sequence_chunks import cp_chunk_bounds, cp_sum_rows
 from halo.distributed.parallelism_config import ParallelismConfig
+from halo.env import env_flag
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX, loss_token_counts_per_row
 from halo.model_loading.parallel.frozen_models import place_and_freeze
 from halo.model_loading.parallel.peft_setup import peft_bf16_autocast, prepare_policy_model
@@ -439,10 +439,13 @@ class OfflineGRPOTrainer(
         cfg = getattr(unwrapped, "config", None)
         if cfg is None:
             return False
-        from halo.models.attention.gpt_oss_sinks import has_live_attention_sinks
-        from halo.models.attention.selection import effective_attn_implementation, is_document_isolating_attn_implementation
-        from halo.models.moe.family_specs import attention_reads_row_positions
-        from halo.models.segment_markers import has_dense_packing_leak, packing_isolation_is_measured
+        from halo.models.attention.gpt_oss_sinks import has_live_attention_sinks  # noqa: PLC0415
+        from halo.models.attention.selection import (  # noqa: PLC0415
+            effective_attn_implementation,
+            is_document_isolating_attn_implementation,
+        )
+        from halo.models.moe.family_specs import attention_reads_row_positions  # noqa: PLC0415
+        from halo.models.segment_markers import has_dense_packing_leak, packing_isolation_is_measured  # noqa: PLC0415
         attn_impl = effective_attn_implementation(cfg)
         if not is_document_isolating_attn_implementation(attn_impl):
             return False
@@ -464,7 +467,7 @@ class OfflineGRPOTrainer(
                 getattr(self, "_offline_packs_eligible", False)
                 and input_ids.is_cuda
                 and input_ids.size(0) > 1
-                and os.environ.get("HALO_OFFLINE_GRPO_PACK", "1").strip().lower() not in ("0", "false", "no", "off")
+                and env_flag("HALO_OFFLINE_GRPO_PACK", default=True)
             ):
                 selected_logps, _ = self._chunked_completion_logps(model, input_ids, attention_mask, logits_to_keep)
                 return selected_logps
