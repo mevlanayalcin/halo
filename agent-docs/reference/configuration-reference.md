@@ -725,6 +725,21 @@ These extend `CommonScriptArguments` with minimal additions:
 | `RewardScriptArguments` | `halo/configs/reward.py` | `images_field` (`None`) — VLM only: image column, renamed to `images` and merged into the shared prompt conversation; declares the run VLM on a score-headed multimodal checkpoint ([reward VLMs](../training-methods/reward-modeling.md#vision-language)) |
 | `ClassificationScriptArguments` | `halo/configs/classification.py` | `text_field` (`None`) — raw-text column wrapped as one user turn when the dataset has no `prompt` conversation (e.g. text/label sets like imdb) |
 | `EmbeddingScriptArguments` | `halo/configs/embedding.py` | *None.* The script refuses inherited knobs it has no stage for: `pad_token`, `bos_token`, `eos_token`, `chat_template`, `force_chat_template`, `added_special_tokens`, `unfreeze_layers_patterns`, `freeze_layers_patterns`, `tools_field`, `reasoning_effort_field`, `log_decoded_samples`, `text_only_model` and a non-default `tokenizer_backend` |
+| `HALO_MUSE_ATTNGC_SCALE` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:575`. |
+| `HALO_MUSE_ATTN_GC` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:570`. |
+| `HALO_MUSE_FAST_CE` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:440`. |
+| `HALO_MUSE_FAST_CE_CHUNK` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:448`. |
+| `HALO_MUSE_GC_SAFETY_GIB` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:545`. |
+| `HALO_MUSE_GUREPLAY_SCALE` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:574`. |
+| `HALO_MUSE_GU_REPLAY` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:571`. |
+| `HALO_MUSE_MID_GC` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:572`. |
+| `HALO_MUSE_NOGC_SCALE` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:576`. |
+| `HALO_MUSE_OFFLOAD_VISION` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:204`. |
+| `HALO_MUSE_PACK_MLP` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:114`. |
+| `HALO_MUSE_PACK_QKV` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:147`. |
+| `HALO_MUSE_SELECTIVE_GC` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:498`. |
+| `HALO_MUSE_UNCKPT_LAYERS` | default | Optimization runtime toggle read at `halo/models/families/muse_glimmer.py:538`. |
+| `HALO_SINGLE_GPU_DEFERRED_CLIP` | default | Optimization runtime toggle read at `halo/trainers/parallelism/grad_clipping.py:118`. |
 
 ## YAML shape
 

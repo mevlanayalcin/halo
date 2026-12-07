@@ -5,6 +5,7 @@
 - **Category:** `sft-step-time`
 - **Best-use tracks:** `modal`
 - **Team lead:** `@mevlanayalcin`
+- **Branch of the public fork that holds the final code:** `opt-meta`
 - **Branch:** `opt-meta`
 
 ## Summary
@@ -58,3 +59,7 @@ Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization fo
 ```bash
 python competition/bench_opt_meta.py --seqs 4096,8192 --repeats 3
 ```
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
