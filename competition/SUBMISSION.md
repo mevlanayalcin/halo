@@ -5,6 +5,7 @@
 - **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.8xlarge`)
 - **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`
 - **Team lead:** `@mevlanayalcin`
+- **Branch of the public fork that holds the final code:** `ft-meta`
 
 ## Method Summary
 
@@ -83,3 +84,7 @@ Per-family 3-seed mean execution pass rate (`65` blind held-out tasks, zero conc
 python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 --attn_implementation=sdpa
 python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora --eval-data competition/ft_meta/data/eval.jsonl --seeds 42,43,44 --batch-size 8 --max-new-tokens 1400
 ```
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
