@@ -700,10 +700,12 @@ def _patch_gpt_oss_attention() -> None:
         cos, sin = position_embeddings
 
         if use_fa2_direct:
-            q_bshd = q_lin.view(hidden_shape)
-            k_bshd = k_lin.view(hidden_shape)
+            query_states = q_lin.view(hidden_shape).transpose(1, 2)
+            key_states = k_lin.view(hidden_shape).transpose(1, 2)
+            query_states, key_states = gpt_oss_modeling.apply_rotary_pos_emb(query_states, key_states, cos, sin)
+            q_bshd = query_states.transpose(1, 2)
+            k_bshd = key_states.transpose(1, 2)
             v_bshd = v_lin.view(hidden_shape)
-            q_bshd, k_bshd = gpt_oss_modeling.apply_rotary_pos_emb(q_bshd, k_bshd, cos, sin, unsqueeze_dim=2)
             if v_bshd.stride(-1) != 1:
                 v_bshd = v_bshd.contiguous()
             w = self.sliding_window
