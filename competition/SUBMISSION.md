@@ -1,3 +1,5 @@
+- **Branch of the public fork that holds the final code:** `opt-mistral`
+
 # opt-mistral: Fused packed base+LoRA BF16 Tensor-Core addmm, zero-copy strided RoPE+Llama4Scale, fused RMSNorm/ResAdd/SwiGLU, chunked CE, and vision offload for Ministral-3-14B (1.473x geomean, 1.848x peak)
 
 **Branch (public fork target):** `opt-mistral`
@@ -38,3 +40,7 @@ python competition/bench_opt_mistral.py --base-commit 37fee13fca39a47b7ee4d3b357
 
 - **Nebius:** official 3-repeat interleaved `1x RTX 6000 PRO` benchmark sweeps on Nebius AI Cloud (`eu-south1`) using `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
 - **Modal:** iterative B200/RTX kernel profiling and numerical parity verification during development of `opt-mistral`.
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07

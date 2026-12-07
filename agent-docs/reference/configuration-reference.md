@@ -726,6 +726,15 @@ These extend `CommonScriptArguments` with minimal additions:
 | `RewardScriptArguments` | `halo/configs/reward.py` | `images_field` (`None`) — VLM only: image column, renamed to `images` and merged into the shared prompt conversation; declares the run VLM on a score-headed multimodal checkpoint ([reward VLMs](../training-methods/reward-modeling.md#vision-language)) |
 | `ClassificationScriptArguments` | `halo/configs/classification.py` | `text_field` (`None`) — raw-text column wrapped as one user turn when the dataset has no `prompt` conversation (e.g. text/label sets like imdb) |
 | `EmbeddingScriptArguments` | `halo/configs/embedding.py` | *None.* The script refuses inherited knobs it has no stage for: `pad_token`, `bos_token`, `eos_token`, `chat_template`, `force_chat_template`, `added_special_tokens`, `unfreeze_layers_patterns`, `freeze_layers_patterns`, `tools_field`, `reasoning_effort_field`, `log_decoded_samples`, `text_only_model` and a non-default `tokenizer_backend` |
+| `HALO_FAST_FROZEN_CE` | default | Optimization runtime toggle read at `halo/models/families/mistral4.py:122`. |
+| `HALO_HEAD_DENSE_MAX_BYTES` | default | Optimization runtime toggle read at `halo/models/families/mistral4.py:48`. |
+| `HALO_MINISTRAL3_FUSED` | default | Optimization runtime toggle read at `halo/kernels/ministral3_fused.py:15`. |
+| `HALO_MISTRAL3_OFFLOAD_VISION` | default | Optimization runtime toggle read at `halo/models/families/mistral4.py:831`. |
+| `HALO_MISTRAL4_RES_NORM` | default | Optimization runtime toggle read at `halo/kernels/mistral4_mla.py:722`. |
+| `HALO_SELECTIVE_GC` | default | Optimization runtime toggle read at `halo/models/gradient_checkpointing.py:281`. |
+| `HALO_SELECTIVE_GC_SAFETY_GIB` | default | Optimization runtime toggle read at `halo/models/gradient_checkpointing.py:310`. |
+| `HALO_SELECTIVE_GC_UNCKPT_LAYERS` | default | Optimization runtime toggle read at `halo/models/gradient_checkpointing.py:325`. |
+| `HALO_SINGLE_GPU_DEFERRED_CLIP` | default | Optimization runtime toggle read at `halo/trainers/parallelism/grad_clipping.py:118`. |
 
 ## YAML shape
 
