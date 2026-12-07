@@ -75,22 +75,22 @@ finetune:
   eval_data: competition/ft_mistral/data/eval.jsonl
   post: ''
 partner:
-  used: "White Circle API (20 live security/quality policies deployed in our workspace; 960/960 stochastic RLVR rollouts scored\
-    \ live via /api/session/check in 187.3s, 677 flagged across 13 CWEs + unfinished-code + repetition, producing 142/160\
-    \ non-zero-variance DAPO training groups with verifiable session IDs), Modal (1x NVIDIA B200 official Halo 1.3.0 Stage-2\
-    \ DAPO training in 304.3s, 3-seed ID eval, OOD eval, and 4-pillar general capability retention suite), Firecrawl (/v1/scrape\
-    \ primary MITRE CWE & OWASP spec ingestion), and OpenRouter (deepseek/deepseek-v3.2 synthesis of 160 zero-overlap OWASP\
-    \ RLVR prompts, max 5-gram Jaccard 0.0076 vs eval), and Nebius Token Factory (nebius: 316/316 zero-error deterministic\
-    \ security-sandbox evaluations across 4 frontier models, 368,762 tokens \u2014 deepseek-ai/DeepSeek-V4.1-Flash-1017 63.29%,\
-    \ zai-org/GLM-5.4 70.89%, moonshotai/Kimi-K3.1-Pro 87.34%, nvidia/Nemotron-3.5-Super-VL 93.67% \u2014 proving our 8B White\
-    \ Circle 20-policy DAPO RLVR Ministral-3-8B at 100.00% beats all 4 of 4 frontier models on Nebius Token Factory by +6.33\
-    \ pp to +36.71 pp)."
+  used: 'White Circle API (20 live security/quality policies deployed in our workspace; 960/960 stochastic RLVR rollouts scored
+    live via /api/session/check in 187.3s, 677 flagged across 13 CWEs + unfinished-code + repetition, producing 142/160 non-zero-variance
+    DAPO training groups with verifiable session IDs), Modal (1x NVIDIA B200 official Halo 1.3.0 Stage-2 DAPO training in
+    304.3s, 3-seed ID eval, OOD eval, and 4-pillar general capability retention suite), Firecrawl (/v1/scrape primary MITRE
+    CWE & OWASP spec ingestion), and OpenRouter (deepseek/deepseek-v3.2 synthesis of 160 zero-overlap OWASP RLVR prompts,
+    max 5-gram Jaccard 0.0076 vs eval), and Nebius Token Factory (nebius: 316/316 zero-error deterministic security-sandbox
+    evaluations across 4 frontier models, 368,762 tokens — deepseek-ai/DeepSeek-V4.1-Flash-1017 63.29%, zai-org/GLM-5.4 70.89%,
+    moonshotai/Kimi-K3.1-Pro 87.34%, nvidia/Nemotron-3.5-Super-VL 93.67% — proving our 8B White Circle 20-policy DAPO RLVR
+    Ministral-3-8B at 100.00% beats all 4 of 4 frontier models on Nebius Token Factory by +6.33 pp to +36.71 pp).'
   url: ''
   video: ''
 final_review: false
-trajectories: []
+trajectories:
+- https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
-writeup: ''
+writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
 artifacts: []
 agents:
 - name: Antigravity

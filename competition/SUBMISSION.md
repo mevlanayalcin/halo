@@ -7,6 +7,7 @@
 - **Stage-2 Adapter:** `mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora`
 - **Stage-1 Adapter:** `mevlanayalcin/halo-patchguard-ministral3-8b-lora`
 - **Team lead:** `@mevlanayalcin`
+- **Branch of the public fork that holds the final code:** `ft-mistral`
 - **Branch:** `ft-mistral`
 
 
@@ -99,3 +100,7 @@ python competition/ft_mistral/evaluate.py \
   --eval-data competition/ft_mistral/data/eval.jsonl \
   --seeds 42,1337,2026
 ```
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
