@@ -1,0 +1,26 @@
+{
+  "model": "meta-models/Muse-Glimmer-30B",
+  "adapter": null,
+  "elapsed_s": 363.2,
+  "gsm8k": {
+    "passed": 34,
+    "total": 50,
+    "pct": 68.0
+  },
+  "arc_challenge": {
+    "passed": 10,
+    "total": 50,
+    "pct": 20.0
+  },
+  "instruction_following": {
+    "passed": 2,
+    "total": 16,
+    "pct": 12.5
+  },
+  "tool_use": {
+    "passed": 0,
+    "total": 12,
+    "pct": 0.0
+  },
+  "macro_avg_pct": 25.12
+}

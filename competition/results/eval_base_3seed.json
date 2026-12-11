@@ -1,0 +1,225 @@
+{
+  "model": "meta-models/Muse-Glimmer-30B",
+  "adapter": null,
+  "eval_items": 128,
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "mean_pass_rate": 0.0,
+  "std_pass_rate": 0.0,
+  "load_s": 195.9,
+  "per_seed": [
+    {
+      "seed": 42,
+      "pass_rate": 0.0,
+      "passed": 0,
+      "total": 128,
+      "syntax_rate": 0.0,
+      "elapsed_s": 620.0,
+      "per_family": {
+        "hindley_milner_unifier": 0.0,
+        "json_schema_validator": 0.0,
+        "liveness_register_allocator": 0.0,
+        "nfa_thompson_regex_matcher": 0.0,
+        "recursive_descent_expr_eval": 0.0,
+        "ssa_constant_folding_dce": 0.0,
+        "stack_bytecode_vm": 0.0,
+        "utf8_decoder_state_machine": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "expr_eval_0000",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 19)"
+        },
+        {
+          "task_id": "expr_eval_0001",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 25)"
+        },
+        {
+          "task_id": "expr_eval_0002",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+        },
+        {
+          "task_id": "expr_eval_0004",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 19)"
+        },
+        {
+          "task_id": "expr_eval_0005",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "expr_eval_0006",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 25)"
+        },
+        {
+          "task_id": "expr_eval_0007",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 45)"
+        },
+        {
+          "task_id": "expr_eval_0009",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "expr_eval_0010",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "expr_eval_0015",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 24)"
+        }
+      ]
+    },
+    {
+      "seed": 1337,
+      "pass_rate": 0.0,
+      "passed": 0,
+      "total": 128,
+      "syntax_rate": 0.0,
+      "elapsed_s": 619.1,
+      "per_family": {
+        "hindley_milner_unifier": 0.0,
+        "json_schema_validator": 0.0,
+        "liveness_register_allocator": 0.0,
+        "nfa_thompson_regex_matcher": 0.0,
+        "recursive_descent_expr_eval": 0.0,
+        "ssa_constant_folding_dce": 0.0,
+        "stack_bytecode_vm": 0.0,
+        "utf8_decoder_state_machine": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "expr_eval_0000",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+        },
+        {
+          "task_id": "expr_eval_0001",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "expr_eval_0002",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+        },
+        {
+          "task_id": "expr_eval_0004",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 26)"
+        },
+        {
+          "task_id": "expr_eval_0005",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "expr_eval_0006",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 33)"
+        },
+        {
+          "task_id": "expr_eval_0007",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "expr_eval_0009",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "expr_eval_0010",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+        },
+        {
+          "task_id": "expr_eval_0015",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 33)"
+        }
+      ]
+    },
+    {
+      "seed": 2026,
+      "pass_rate": 0.0,
+      "passed": 0,
+      "total": 128,
+      "syntax_rate": 0.0,
+      "elapsed_s": 620.6,
+      "per_family": {
+        "hindley_milner_unifier": 0.0,
+        "json_schema_validator": 0.0,
+        "liveness_register_allocator": 0.0,
+        "nfa_thompson_regex_matcher": 0.0,
+        "recursive_descent_expr_eval": 0.0,
+        "ssa_constant_folding_dce": 0.0,
+        "stack_bytecode_vm": 0.0,
+        "utf8_decoder_state_machine": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "expr_eval_0000",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 24)"
+        },
+        {
+          "task_id": "expr_eval_0001",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+        },
+        {
+          "task_id": "expr_eval_0002",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 26)"
+        },
+        {
+          "task_id": "expr_eval_0004",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+        },
+        {
+          "task_id": "expr_eval_0005",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "expr_eval_0006",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: invalid syntax"
+        },
+        {
+          "task_id": "expr_eval_0007",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 19)"
+        },
+        {
+          "task_id": "expr_eval_0009",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 19)"
+        },
+        {
+          "task_id": "expr_eval_0010",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "expr_eval_0015",
+          "family": "recursive_descent_expr_eval",
+          "error": "SyntaxError: unterminated string literal (detected at line 19)"
+        }
+      ]
+    }
+  ]
+}

@@ -98,3 +98,4 @@ python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --ad
 - **Committed artifact:** `competition/results/eval_v8_clean_3seed.json`.
 
 - **Evaluation provenance:** The 65-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants. Tuned 4-pillar GC (`57.31%`) is recorded inside `competition/results/eval_v8_clean_3seed.json` (`gc`).
+- **Committed artifacts (`3` files):** `competition/results/eval_base_3seed.json` (Base `7.69%`), `competition/results/eval_v8_clean_3seed.json` (Tuned `56.41%` & `gc` `57.31%`), and `competition/results/gc_base.json` (Base GC `25.12%`).
