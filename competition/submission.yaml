@@ -40,11 +40,12 @@ result:
     3 deterministic seeds (base eval_base_3seed.json: seeds 42, 1337, 2026; tuned eval_grpo_3seed.json: seeds 42, 43, 44;
     177 runs each) on 59 zero-contamination unseen PyTorch kernel/autograd tasks across 6 disjoint families (0 exact/family/conceptual
     overlap, max 5-gram Jaccard 0.0234). Base (seeds 42/1337/2026, eval_base_3seed.json): 9.04% +/- 2.11% pop SD ddof=0 /
-    2.59% sample SD ddof=1 (16/177, syntax 68.93%); v2 prior best: 22.60% +/- 2.11%; v4 Stage-1 style-matched RFT (705 rows,
-    r=32): 24.86% +/- 1.60% (100% compile, GC 87.77%); v5 diluted SFT (1,018 rows): 20.34% (rejected); Selected v6 Stage-2
-    Halo Offline GRPO RLVR (93 pure mixed groups, kl_beta=0.04, 736.0s GRPO, algebraically exact block-concatenated composed
-    r=64 PEFT adapter): 28.25% +/- 4.45% pop SD ddof=0 / 5.45% sample SD ddof=1 (32.20%, 22.03%, 30.51%; +3.39 pp over v4,
-    3.13x over base; valid syntax 98.87%). 4-pillar GC macro avg: Base 84.77% -> Tuned v6 87.77% (+3.00 pp, zero regressions).'
+    2.59% sample SD ddof=1 (16/177, syntax 68.93%); v2 prior best: 22.60% (historical log; SD omitted without committed per-seed
+    JSON); v4 Stage-1 style-matched RFT (705 rows, r=32): 24.86% +/- 1.60% pop SD ddof=0 (100% compile, GC 87.77%); v5 diluted
+    SFT (1,018 rows): 20.34% (rejected); Selected v6 Stage-2 Halo Offline GRPO RLVR (93 pure mixed groups, kl_beta=0.04, 736.0s
+    GRPO, algebraically exact block-concatenated composed r=64 PEFT adapter): 28.25% +/- 4.45% pop SD ddof=0 / 5.45% sample
+    SD ddof=1 (32.20%, 22.03%, 30.51%; +3.39 pp over v4, 3.13x over base; valid syntax 98.87%). 4-pillar GC macro avg: Base
+    84.77% -> Tuned v6 87.77% (+3.00 pp, zero regressions).'
   points:
   - label: 3-seed disjoint held-out PyTorch kernel/gradcheck pass rate (59 tasks)
     baseline: 9.04
