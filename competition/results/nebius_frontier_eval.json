@@ -1,0 +1,59 @@
+{
+  "endpoint": "https://api.tokenfactory.us-north1.nebius.com/v1/chat/completions",
+  "enable_thinking": false,
+  "track": "ft-mistral",
+  "n_tasks": 79,
+  "n_calls": 316,
+  "models": {
+    "nvidia/Nemotron-3.5-Super-VL": {
+      "passed": 74,
+      "total": 79,
+      "pass_rate_pct": 93.67,
+      "syntax_rate_pct": 98.73,
+      "api_errors": 0,
+      "prompt_tokens": 23720,
+      "completion_tokens": 45875,
+      "avg_latency_s": 2.7,
+      "wall_s": 18.8,
+      "total_tokens": 69595
+    },
+    "moonshotai/Kimi-K3.1-Pro": {
+      "passed": 69,
+      "total": 79,
+      "pass_rate_pct": 87.34,
+      "syntax_rate_pct": 91.14,
+      "api_errors": 0,
+      "prompt_tokens": 23333,
+      "completion_tokens": 49381,
+      "avg_latency_s": 5.63,
+      "wall_s": 115.2,
+      "total_tokens": 72714
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+      "passed": 50,
+      "total": 79,
+      "pass_rate_pct": 63.29,
+      "syntax_rate_pct": 93.67,
+      "api_errors": 0,
+      "prompt_tokens": 22222,
+      "completion_tokens": 83780,
+      "avg_latency_s": 9.51,
+      "wall_s": 67.3,
+      "total_tokens": 106002
+    },
+    "zai-org/GLM-5.4": {
+      "passed": 56,
+      "total": 79,
+      "pass_rate_pct": 70.89,
+      "syntax_rate_pct": 81.01,
+      "api_errors": 0,
+      "prompt_tokens": 22206,
+      "completion_tokens": 98245,
+      "avg_latency_s": 21.45,
+      "wall_s": 149.5,
+      "total_tokens": 120451
+    }
+  },
+  "hard_tasks_le1_frontier": 8,
+  "hard_tasks_0_frontier": 2
+}
