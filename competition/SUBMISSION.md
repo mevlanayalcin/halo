@@ -13,7 +13,7 @@ Post-trains `thinkingmachines/Inkling-2-Mini` with unmodified Halo 1.3.0 LoRA SF
 
 - **Source grounding:** 4 primary cp-algorithms specifications scraped via Firecrawl (`16,000` chars), `130` seed train + `48` held-out iterative algorithm tasks via `218` OpenRouter calls, expanded with `48` additional mutant-killed zero-conceptual-overlap style-matched algorithmic families synthesized via AWS Bedrock (`769` pure rows total across `115` families, `4.88 MB`).
 - **Conceptual-overlap purge:** During our pre-submission integrity audit, 2 synthetic families (`tarjan_bridges_articulations`, `kahn_bipartite_two_coloring`) were flagged as conceptually adjacent to held-out eval families and permanently removed prior to expansion and retraining from scratch.
-- **Verified firewall metrics:** `0` exact SHA-256 prompt overlap, `0` family-name overlap, `0` conceptual-family overlap, `max 5-gram Jaccard = 0.1209` vs the `48` blind held-out evaluation tasks.
+- **Verified firewall metrics:** `0` exact SHA-256 prompt overlap, `0` family-name overlap, `0` conceptual-family overlap, `max 5-gram Jaccard = 0.1209` vs the `48` disjoint held-out evaluation tasks.
 - **HuggingFace artifacts:**
   - Adapter: `https://huggingface.co/mevlanayalcin/halo-looplogic-inkling2-mini-lora`
   - Dataset: `https://huggingface.co/datasets/mevlanayalcin/halo-looplogic-inkling2-mini-dataset`
@@ -22,11 +22,11 @@ Post-trains `thinkingmachines/Inkling-2-Mini` with unmodified Halo 1.3.0 LoRA SF
 
 | Metric | Base (`Inkling-2-Mini`) | v3-Pure (`488` rows) | Selected v4-Pure (`769` rows, `115` fams) | Delta vs Base |
 | :--- | ---: | ---: | ---: | ---: |
-| 3-seed blind execution pass rate (`48` tasks x `3` seeds) | 9.03% +/- 0.99% | 60.42% +/- 1.70% | **62.50% +/- 2.95%** | **+53.47 pp (6.92x)** |
+| 3-seed disjoint held-out execution pass rate (`48` tasks x `3` seeds) | 9.03% +/- 0.99% | 60.42% +/- 1.70% | **62.50% +/- 2.95%** | **+53.47 pp (6.92x)** |
 | Per-seed pass rate (seeds `42` / `43` / `44`) | 8.33% / 10.42% / 8.33% | 58.33% / 60.42% / 62.50% | **64.58% / 64.58% / 58.33%** | — |
 | Valid Python syntax rate (`144` runs) | 18.06% | 95.83% (138/144) | **96.53% (139/144)** | **+78.47 pp** |
 
-Per-family 3-seed mean execution pass rate (`48` blind held-out tasks, zero conceptual overlap):
+Per-family 3-seed mean execution pass rate (`48` disjoint held-out tasks, zero conceptual overlap):
 - `kahn_lexicographic_dag_and_feedback_arc_check`: **`92.31%`**
 - `tarjan_biconnected_components_and_bridges`: **`78.79%`**
 - `johnsons_all_pairs_shortest_paths_reweighting`: **`42.42%`**
@@ -52,7 +52,7 @@ Per-family 3-seed mean execution pass rate (`48` blind held-out tasks, zero conc
 | ARC-Challenge (`50` questions) | 10.00% (5/50) | **36.00% (18/50)** | **+26.00 pp** |
 | IFEval (`16` verifiable constraints) | 12.50% (2/16) | **31.25% (5/16)** | **+18.75 pp** |
 | Tool-Use (`12` strict JSON schemas) | 100.00% (12/12) | 91.67% (11/12) | -8.33 pp |
-| **4-Pillar Macro Average** | **49.12%** | **58.73%** | **`+9.60 pp`** |
+| **4-Pillar Macro Average** | **49.12%** (`49.125%` exact) | **58.73%** (`58.729%` exact) | **`+9.60 pp`** (`+9.604 pp` unrounded; `58.73 - 49.12 = 9.61` rounded) |
 
 ## Platforms used
 
@@ -62,7 +62,7 @@ Per-family 3-seed mean execution pass rate (`48` blind held-out tasks, zero conc
 - **OpenRouter** (`openrouter`): executed `218` synthesis calls generating `130` seed train and `48` held-out iterative algorithm tasks (`deepseek/deepseek-v3.2`).
 - **Nebius Token Factory** (`nebius`): executed `192/192` zero-error live sandbox evaluations (`205,570` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `48` held-out tasks, plus Tavily-grounded adversarial OOD synthesis (`maxJ5 = 0.0497`).
 - **White Circle** (`white-circle`): live 20-policy compliance & security audit on the final `769`-row v4-Pure corpus (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `24/24` completed = `480` verdicts, `0/360` OWASP/CWE security-policy violations, calibrated against `6/6` = `100.0%` recall on red-team positive controls).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.4xlarge`)**: synthesized `48` additional zero-conceptual-overlap style-matched algorithmic families and executed unmodified Halo 1.3.0 LoRA SFT (`3579.9s`), 3-seed blind eval (`144` runs), and 4-pillar GC verification.
+- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.4xlarge`)**: synthesized `48` additional zero-conceptual-overlap style-matched algorithmic families and executed unmodified Halo 1.3.0 LoRA SFT (`3579.9s`), 3-seed disjoint held-out eval (`144` runs), and 4-pillar GC verification.
 
 ## Reproduction
 
