@@ -15,7 +15,7 @@ description: Post-trains thinkingmachines/Inkling-2-Mini (24 layers, layers 6-17
   from 9.03% +/- 0.99% to 62.50% +/- 2.95% (+53.47 pp, 6.92x; peak seeds 64.58% on 2 of 3 seeds; valid syntax 18.06% -> 96.53%),
   outperforming GLM-5.4 (+6.25 pp), Nemotron-3.5-Super-VL (+4.17 pp), and Kimi-K3.1-Pro (+2.08 pp) on Nebius Token Factory
   while raising 4-pillar general capability macro average from 49.12% to 58.73% (+9.60 pp; GSM8K 74% -> 76%, ARC 10% -> 36%,
-  IFEval 12.5% -> 31.25%) on 1x NVIDIA RTX 6000 PRO.
+  IFEval 12.5% -> 31.25%) (tuned run on 1x NVIDIA RTX 6000 PRO; base JSONs host-unverified).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_inkling/sft_inkling2_mini_lora.yaml --seed=42
