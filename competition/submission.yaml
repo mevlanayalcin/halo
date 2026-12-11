@@ -68,6 +68,7 @@ builds_on: []
 writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
 artifacts:
 - competition/results/eval_b200_3seed.json
+- competition/results/nebius_frontier_eval.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
@@ -87,7 +88,8 @@ notes: '100% unique dataset (359/359 unique train prompts, 0 duplicates, 0% exac
   multi-variant checkpoint selection. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cohort_retention_rate:
   23.33% -> 100.00%; double_entry_ledger_audit: 100.00% -> 100.00%; gaps_and_islands_streaks: 75.00% -> 100.00%; outer_join_anti_null_trap:
   40.00% -> 100.00%; recursive_bom_rollup: 100.00% -> 100.00%; rolling_window_anomaly: 100.00% -> 100.00%; temporal_concurrency_sweep:
-  25.00% -> 100.00%; window_top_k_cumulative_share: 80.00% -> 100.00%.'
+  25.00% -> 100.00%; window_top_k_cumulative_share: 80.00% -> 100.00%. Committed artifacts (2 files): competition/results/eval_b200_3seed.json
+  and competition/results/nebius_frontier_eval.json (all 4 Nebius Token Factory frontier comparator runs).'
 limitations: 'The selected winning checkpoint (444/444 = 100.00%) is Stage-1 6-epoch Halo LoRA SFT (sft_gemma4_e4b_lora.yaml);
   offline_grpo_gemma4_e4b_lora.yaml and build_rlvr_rollouts.py are provided for optional Stage-2 RLVR exploration, not required
   for the 100.00% checkpoint. Train and eval splits have 0 exact duplicate prompts, but share the 8 SQLite analytical query
