@@ -72,6 +72,8 @@ artifacts:
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
+- name: Codex
+  model: GPT-6
 notes: '100% unique dataset (359/359 unique train prompts, 0 duplicates, 0% exact prompt overlap; all 8 SQL query families
   shared across train and eval, max 5-gram Jaccard 0.6491 vs 148 eval items). Trained and verified on NVIDIA B200 with official
   Halo 1.3.0: 71.40% -> 100.00% (+28.60 pp) with -1.00 pp 4-pillar general retention. Artifact notes for competition/results/eval_b200_3seed.json:
@@ -107,6 +109,9 @@ limitations: 'The selected winning checkpoint (444/444 = 100.00%) is Stage-1 6-e
   40.00% -> 100.00%; recursive_bom_rollup: 100.00% -> 100.00%; rolling_window_anomaly: 100.00% -> 100.00%; temporal_concurrency_sweep:
   25.00% -> 100.00%; window_top_k_cumulative_share: 80.00% -> 100.00%.'
 extra:
+  max_5gram_jaccard: '0.6491'
+  data_audit: 'python competition/ft_gemma/verify_data.py --hub'
+  data_revision: '7b06e794f6ac9cf80d16a6c2969cd953361f529d'
   model: google/gemma-4-E4B-it
   nebius_frontier_eval_calls: '592'
   nebius_glm54_pct: '85.14'

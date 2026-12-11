@@ -81,3 +81,17 @@ python competition/ft_gemma/evaluate.py --model google/gemma-4-E4B-it --adapter 
 - **SD convention disclosure:** All `+/-` spreads are population SD (`statistics.pstdev`, `ddof=0`, matching `competition/ft_gemma/evaluate.py`) computed on the 2-dp rounded per-seed pass rates (`eval_b200_3seed.json`: base `2.55%` `ddof=0` / `3.12%` sample `ddof=1`; tuned `0.00%` under both).
 - **Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cohort_retention_rate: 23.33% -> 100.00%; double_entry_ledger_audit: 100.00% -> 100.00%; gaps_and_islands_streaks: 75.00% -> 100.00%; outer_join_anti_null_trap: 40.00% -> 100.00%; recursive_bom_rollup: 100.00% -> 100.00%; rolling_window_anomaly: 100.00% -> 100.00%; temporal_concurrency_sweep: 25.00% -> 100.00%; window_top_k_cumulative_share: 80.00% -> 100.00%.**
 - **Nebius comparator artifact:** All 4 Nebius Token Factory frontier comparator runs are committed verbatim in `competition/results/nebius_frontier_eval.json`.
+
+## Verify the released inputs
+
+For any evaluation that executes generated code, use an isolated disposable worker with no credentials or private mounts. Disable network access after downloading the public inputs.
+
+From the repository root run `python competition/ft_gemma/verify_data.py` with Python 3.11 or later. Add `--hub` to check the public dataset. [The file manifest](ft_gemma/data/stats.json) records SHA-256 hashes, row counts and distinct user prompts. The original splits are pinned to [this dataset revision](https://huggingface.co/datasets/mevlanayalcin/halo-sqlproof-gemma4-e4b-dataset/tree/7b06e794f6ac9cf80d16a6c2969cd953361f529d).
+
+The SFT input has 359 rows, 359 distinct user prompts and 359 distinct task IDs. Evaluation has 148 distinct prompts. The splits share 8 family labels. No evaluation prompt matches any supplied training input verbatim or after case folding and whitespace normalization. Related tasks can still share concepts. The evaluation split informed checkpoint selection.
+
+`python competition/ft_gemma/generate_dataset.py` rebuilds both SFT and evaluation JSONL files byte for byte with the defaults. It keeps the first row for each training prompt hash.
+
+The generator writes to a fresh temporary directory by default. An explicit `--out-dir` must name a new directory. The earlier statistics described a generation step. The manifest now measures the actual released inputs.
+
+The maximum five-token Jaccard similarity across all 359 SFT rows and 148 evaluation prompts is 0.6491. For each user prompt, lowercase the text, extract tokens with `[a-z0-9_]+` and form a set of consecutive five-token tuples. Compare every training and evaluation pair by dividing the intersection size by the union size, using zero for an empty union. Round only the final maximum to four decimal places.

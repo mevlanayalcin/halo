@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import tempfile
 import json
 import random
 import sys
@@ -43,13 +44,17 @@ def verify_task(task: SQLTask) -> list[dict]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out-dir", type=Path, default=Path(__file__).resolve().parent / "data")
+    ap.add_argument("--out-dir", type=Path, help="New directory (default: fresh temporary directory)")
     ap.add_argument("--train-per-family", type=int, default=300)
     ap.add_argument("--eval-per-family", type=int, default=20)
     ap.add_argument("--seed", type=int, default=2026)
     args = ap.parse_args()
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    if args.out_dir is None:
+        args.out_dir = Path(tempfile.mkdtemp(prefix="halo-seed-"))
+    else:
+        args.out_dir.mkdir(parents=True, exist_ok=False)
+    print(f"Output directory: {args.out_dir}")
     rng_train = random.Random(args.seed)
     rng_eval = random.Random(args.seed + 99991)
 
@@ -76,6 +81,11 @@ def main() -> None:
             })
 
     rng_train.shuffle(train_rows)
+    first = {}
+    for row in train_rows:
+        first.setdefault(row["prompt_sha256"], row)
+    train_rows = list(first.values())
+    train_fam_counts = Counter(row["family"] for row in train_rows)
 
     eval_rows = []
     eval_hashes: set[str] = set()
