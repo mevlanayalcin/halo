@@ -13,6 +13,13 @@ import shutil
 from pathlib import Path
 
 
+REVISIONS = {
+    "mistralai/Ministral-3-8B-Instruct-2512-BF16": "fb3313d27dd71163eb24636a1845883489b542f2",
+    "mevlanayalcin/halo-patchguard-ministral3-8b-lora": "10f82bfa7a8efe418722cf26ec3339295c749459",
+    "mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora": "3ff63b8d344a1d29195f64b8fcaf75fdb12efb33"
+}
+
+
 def do_merge(base_model: str, adapter_dir: str, out_dir: Path, attn_impl: str | None) -> None:
     import torch
     from peft import PeftModel
@@ -21,12 +28,19 @@ def do_merge(base_model: str, adapter_dir: str, out_dir: Path, attn_impl: str | 
     kwargs = {"torch_dtype": torch.bfloat16, "device_map": "auto"}
     if attn_impl:
         kwargs["attn_implementation"] = attn_impl
-    model = AutoModelForCausalLM.from_pretrained(base_model, **kwargs)
-    model = PeftModel.from_pretrained(model, adapter_dir)
+    if base_model in REVISIONS:
+        kwargs["revision"] = REVISIONS[base_model]
+    try:
+        model = AutoModelForCausalLM.from_pretrained(base_model, **kwargs)
+    except ValueError:
+        from transformers import AutoModelForImageTextToText
+
+        model = AutoModelForImageTextToText.from_pretrained(base_model, **kwargs)
+    model = PeftModel.from_pretrained(model, adapter_dir, revision=REVISIONS.get(adapter_dir))
     model = model.merge_and_unload()
     out_dir.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(str(out_dir), safe_serialization=True)
-    tok = AutoTokenizer.from_pretrained(base_model)
+    tok = AutoTokenizer.from_pretrained(base_model, revision=REVISIONS.get(base_model))
     tok.save_pretrained(str(out_dir))
     print(f"MERGED {base_model} + {adapter_dir} -> {out_dir}")
 

@@ -1,7 +1,52 @@
 {
-  "train_rows": 2000,
-  "train_unique_prompts": 216,
-  "eval_rows": 79,
-  "train_eval_overlap": 0,
-  "verified_unique_tasks": 295
+  "eval_intersection": {
+    "stage2_prompts.jsonl": {
+      "casefold_whitespace": 0,
+      "exact": 0
+    },
+    "train.jsonl": {
+      "casefold_whitespace": 0,
+      "exact": 0
+    }
+  },
+  "files": {
+    "eval.jsonl": {
+      "families": [
+        "ai_agent_tool_guardrail",
+        "command_injection_isolation",
+        "crypto_password_hashing",
+        "jwt_hmac_verification",
+        "path_traversal_containment",
+        "safe_deserialization",
+        "sqli_parameterization",
+        "ssrf_ip_validation"
+      ],
+      "rows": 79,
+      "sha256": "a0c02f6e552e85ed980a839b955b304f75de44de7d47c699709f4a5b42b2b418",
+      "unique_task_ids": 79,
+      "unique_user_prompts": 79
+    },
+    "stage2_prompts.jsonl": {
+      "rows": 160,
+      "sha256": "422863476363524aaa7d70d62c6fc2d1ed0d530c0bbd5e598d7d9f8ca4c9b588",
+      "unique_task_ids": 160,
+      "unique_user_prompts": 160
+    },
+    "train.jsonl": {
+      "families": [
+        "ai_agent_tool_guardrail",
+        "command_injection_isolation",
+        "crypto_password_hashing",
+        "jwt_hmac_verification",
+        "path_traversal_containment",
+        "safe_deserialization",
+        "sqli_parameterization",
+        "ssrf_ip_validation"
+      ],
+      "rows": 216,
+      "sha256": "8876ee2485c769133af10ff50ec06b9bd01ac1763c80cd16f743601075a0db22",
+      "unique_task_ids": 216,
+      "unique_user_prompts": 216
+    }
+  }
 }

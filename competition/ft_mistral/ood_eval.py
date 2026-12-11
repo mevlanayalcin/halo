@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Out-of-Distribution (OOD) Hard Security & General Coding Retention Eval for PatchGuard-Ministral3-8B.
-
-Completely independent of tasks.py (0 shared templates, 0 shared function names, 16 novel security
-remediation CWEs + 8 general Python algorithmic tasks to verify zero catastrophic forgetting).
-"""
+"""Selection probe with 16 hand-written security tasks and 8 general Python tasks."""
 from __future__ import annotations
 
 import argparse
