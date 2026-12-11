@@ -50,7 +50,7 @@ In addition to the 12 CPU-16 preparation/tokenization rows above, our GPU toolki
 - **Vectorized token-outer QK-Norm+RoPE & 36-boundary cross-layer ResAdd+RMSNorm (`qwen3_fused.py`, `qwen3.py`):** Uses `constexpr` stride-1 loads/stores and loads `cos`/`sin` once per token across all `40` Q+K heads (`16.53 ms -> 11.73 ms` across 36 layers at `S=4096`), fuses all 36 `mlp_out + residual -> next_norm` boundaries with exact Llama BF16 casting (`cos=1.0000000`, `max_abs=0.000000`), and runs 36/36 calibrated dynamic selective gradient checkpointing (`0` per-step CUDA syncs).
 - **Guarded single-device `B>1` offline GRPO varlen packing & single-GEMM dense LM head (`offline/trainer.py`, `logprob_scoring.py`, `head_logprobs.py`):** Packs multi-row offline GRPO batches onto 1-D varlen FlashAttention (`cu_seq_lens_q/k` + `max_length_q/k`), compacts only valid completion hidden states into the `151,936`-vocab LM head, and uses a single dense GEMM + fused Triton `selective_log_softmax` whenever `N_valid * V` fits inside `4.0 GiB` headroom.
 
-| Point | v6 Base -> Head (`1f7a4c89`) | v6 Speedup | v7 Base -> Head (`f4073bc6` / `f4073bc6` (arm0 flags locked as defaults in `bc33c888`)) | **v7 Speedup** | Base GiB | Head GiB |
+| Point | v6 Base -> Head (`1f7a4c89`) | v6 Speedup | v7 Base -> Head (`f4073bc6` (arm0 flags locked as defaults in `bc33c888`)) | **v7 Speedup** | Base GiB | Head GiB |
 |---|---:|---:|---:|---:|---:|---:|
 | `seq 6k, batch 1` | 4.663 -> 7.914 samples/s | 1.697x | 4.107 -> **7.738 samples/s** | **1.884x (+88.4%)** | 31.43 | **31.43** |
 | `seq 6k, batch 8` | 9.485 -> 22.844 samples/s | 2.408x | 9.506 -> **22.987 samples/s** | **2.418x (+141.8%)** | 31.43 | **45.97** |
@@ -64,7 +64,7 @@ python scripts/benchmarks/reference/compare.py run qwen3-4b-data-processing-cpu1
 pytest -q tests/cpu/data/ tests/cpu/benchmarks/test_reference_preparation.py
 ```
 
-Unit tests: 132 passed on CPU (`tests/cpu/data/` + `test_reference_preparation.py`), plus exact bit-parity checks across `bfd`/`bfd_split` × `add_eos={True,False}` and sequence boundary lengths (`seq-1, seq, seq+1, 2*seq+1`).
+Unit tests (verified live on HEAD): `120 passed, 58 skipped` across 12 data-prep/packing CPU test files (`test_preprocessing.py`, `test_prepare_baked_splits.py`, `test_prepare_dataset_publish.py`, `test_prepare_dataset_script.py`, `test_prepare_unsharded_default.py`, `test_preprocess_terminator_resolution.py`, `test_preprocessed_chat_template.py`, `test_preprocessed_metadata_compat.py`, `test_preprocessed_packed_collator.py`, `test_pack_dataset_coordinated.py`, `test_full_sequence_bake.py`, `test_conversation_fold.py`), `23 passed, 25 warnings in 17.89s` (`tests/cpu/benchmarks/test_reference_preparation.py`), and `5 passed` (`test_only_sm100_and_sm103_launch_many_tensors_at_once`), plus exact bit-parity checks across `bfd`/`bfd_split` × `add_eos={True,False}`.
 ## Platforms used
 
 - **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
