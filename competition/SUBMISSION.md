@@ -62,7 +62,7 @@ Per-family 3-seed mean execution pass rate (`59` disjoint held-out tasks, zero c
 - **OpenRouter** (`openrouter`): synthesized initial `120` train and `59` disjoint held-out PyTorch kernel/autograd tasks across disjoint families.
 - **Nebius Token Factory** (`nebius`): executed `236/236` zero-error deterministic PyTorch + `gradcheck` sandbox calibration runs across 4 frontier model families (`GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, `DeepSeek-V4.1-Flash-1017`) on the exact `59` held-out tasks.
 - **White Circle** (`white-circle`): live 20-policy compliance & security auditing (`0` OWASP/CWE security violations, `100%` positive-control red-team recall).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge`)**: synthesized `60` style-matched zero-overlap kernel families via `global.openai.gpt-6.2-astra` + `global.anthropic.claude-fable-5-2` and executed the Stage-1 Halo 1.3.0 SFT/RFT + Stage-2 Halo 1.3.0 Offline GRPO (`736.0s`, `4,136` live sandbox rollouts), tuned 3-seed disjoint held-out eval (`177` runs), and tuned 4-pillar GC audit.
+- **AWS Bedrock (synthesis) & AWS SageMaker (tuned runs on `1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge`)**: synthesized `60` style-matched zero-overlap kernel families via `global.openai.gpt-6.2-astra` + `global.anthropic.claude-fable-5-2` and executed the Stage-1 Halo 1.3.0 SFT/RFT + Stage-2 Halo 1.3.0 Offline GRPO (`736.0s`, `4,136` live sandbox rollouts), tuned 3-seed disjoint held-out eval (`177` runs), and tuned 4-pillar GC audit.
 - **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## Reproduction
