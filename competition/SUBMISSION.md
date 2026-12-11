@@ -1,7 +1,7 @@
 - **Team lead:** `@mevlanayalcin`
 - **Branch of the public fork that holds the final code:** `opt-gemma`
 
-# opt-gemma: Folded-GQA wide-head (d=512) Triton FlashAttention, SM120 persistent grouped_mm, chunked softcap CE, and calibrated selective GC for Gemma-4-26B-A4B (2.747x geomean, 4.771x peak)
+# opt-gemma: Folded-GQA wide-head (d=512) Triton FlashAttention, SM120 persistent grouped_mm, chunked softcap CE, and calibrated selective GC for Gemma-4-26B-A4B (2.7465x geomean, 4.771x peak)
 
 **Branch (public fork target):** `opt-gemma`
 **Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
@@ -47,3 +47,10 @@ python competition/bench_opt_gemma.py --base-commit 37fee13fca39a47b7ee4d3b357ec
 ## Acknowledgment
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
+
+
+### Custom 1-GPU Harness Justification, Loss Drift & Committed Artifact
+
+- **Why custom 1-GPU harness:** Official `rows.yaml` Gemma-4-26B-A4B rows require 2 or 8 GPUs (`ep2`/`ep8`); `competition/bench_opt_gemma.py` measures single-GPU (`1x RTX 6000 PRO`) LoRA SFT by checking out `37fee13f` internally for interleaved 3-repeat A/B runs (fast ~8 min check: `--seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch`).
+- **Exact point scope & drift:** `9` matched points cover `1k–16k` (`2,865.4 -> 7,869.6 tok/s`, `2.7465x` geomean, `4.7711x` peak at `16k b1`); `16k b2` is head-only unlocked (`6,571 tok/s`); `32k b1` OOMs on both sides. Committed sweep max step-1 rel diff `0.58%`, max mean rel diff `2.58%`; live HF Jobs HEAD verification with `flash_attention_deterministic()` hits `2.8175x` geomean, `4.8168x` peak, `1.76%` mean rel diff, `2/2` unit tests PASS.
+- **Committed artifact:** `competition/results/result.json`.
