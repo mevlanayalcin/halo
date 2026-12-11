@@ -56,7 +56,7 @@ result:
   - label: Tool-Use 12-schema JSON function calling retention
     baseline: 91.67
     value: 100.0
-  - label: Independent OOD unseen security CWEs (16 tasks)
+  - label: 'OOD diagnostic & Stage-1 selection probe: unseen security CWEs (16 tasks)'
     baseline: 50.0
     value: 43.75
 optimization:
@@ -123,13 +123,17 @@ notes: 'Two-stage adapter architecture & exact reproduction: Stage-1 SFT (sft_mi
   87.19%) results are committed in competition/results/whitecircle_patchguard_rlvr_b200.json, with base 3-seed ID eval (46.41%)
   in eval_base_3seed.json, and base & Stage-1 OOD in ood_base.json and ood_stage1_reg.json (Stage-1 ID 237/237 = 100.00% matches
   Stage-2 ID 237/237 and Stage-1 GC 87.19% is stored inside whitecircle_patchguard_rlvr_b200.json -> general_capabilities.stage1_sft).'
-limitations: Stage-1 SFT already reaches 237/237 (100.00%) ID and 87.19% GC (+53.59 pp ID / +8.27 pp GC are vs base, not incremental
-  from Stage-2). Stage-2 White Circle DAPO retains 237/237 ID and 87.19% GC while demonstrating live 20-policy RLVR training;
-  on the small 24-task OOD probe, Stage-2 scores 7/16 OOD security and 6/8 general Python vs Stage-1 8/16 and 7/8 (all raw
-  JSONs committed under competition/results/). White Circle top-level flagged count (677/960) spans all 20 active policies
-  in env 775125a4-e084-4615-96ef-90b6a389fcc4, whereas the 15 named buckets in whitecircle_dapo_rlvr.py (13 security=276,
-  Unfinished code=247, Degenerate repetition=2, sum=525) track a subset of those 20 policies. 0.0076 max 5-gram Jaccard bounds
-  the 160 Stage-2 RLVR prompts vs held-out eval. Stage-2 live rollout scoring requires WHITECIRCLE_API_KEY and WHITECIRCLE_ENV_ID.
+limitations: 'Stage-1 SFT already reaches 237/237 (100.00%) ID and 87.19% GC (+53.59 pp ID / +8.27 pp GC are vs base, not
+  incremental from Stage-2). Stage-2 White Circle DAPO retains 237/237 ID and 87.19% GC while demonstrating live 20-policy
+  RLVR training; OOD probe provenance & selection chronology: the 24-task hand-written OOD suite (16 unseen security CWEs
+  + 8 general Python tasks, ood_eval.py) served as an OOD diagnostic & Stage-1 variant-selection probe (not an independent
+  final test set). Unregularized SFT (5/16 OOD security, 7/8 general) and regularized dedup Stage-1 SFT (8/16 OOD security,
+  7/8 general) were compared on this probe to select regularized Stage-1; Stage-2 White Circle DAPO was subsequently evaluated
+  on the same 24-task probe and scored 7/16 OOD security and 6/8 general Python (all raw JSONs committed under competition/results/).
+  White Circle top-level flagged count (677/960) spans all 20 active policies in env 775125a4-e084-4615-96ef-90b6a389fcc4,
+  whereas the 15 named buckets in whitecircle_dapo_rlvr.py (13 security=276, Unfinished code=247, Degenerate repetition=2,
+  sum=525) track a subset of those 20 policies. 0.0076 max 5-gram Jaccard bounds the 160 Stage-2 RLVR prompts vs held-out
+  eval. Stage-2 live rollout scoring requires WHITECIRCLE_API_KEY and WHITECIRCLE_ENV_ID.'
 extra:
   model: mistralai/Ministral-3-8B-Instruct-2512-BF16
   stage1_adapter: https://huggingface.co/mevlanayalcin/halo-patchguard-ministral3-8b-lora

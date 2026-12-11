@@ -73,7 +73,9 @@ Evaluated identically across Base, Stage-1 SFT, and Stage-2 White Circle DAPO on
 - **Top security policy triggers:** Path traversal (`76`), Unsafe deserialization (`40`), Hard-coded credentials (`39`), Missing authorization (`31`), Weak password hashing (`21`), SSRF (`18`), Secrets in logs (`14`), XSS (`13`), SQL injection (`10`), Untrusted code execution (`7`), OS command injection (`3`), Weak encryption (`3`), Disabled TLS verification (`1`); Quality/repetition: Unfinished code (`247`), Degenerate repetition (`2`).
 - **Sample verifiable White Circle session IDs:** `01a24319-e1d3-7e21-b953-e5ace5006e8b`, `01a24319-da65-7d72-a666-31d4377b4e1f`, `01a24319-e1d9-7ba0-9b49-0f5a99be6a03`, `01a24319-da67-7142-9e88-7cef00ae7ee6`, `01a24319-da7b-7162-b785-a8695a1cd0a3`.
 
-### 4. Independent OOD Generalization Audit (`ood_eval.py`, 24 Hand-Written Tasks)
+### 4. OOD Diagnostic & Stage-1 Selection Probe (`ood_eval.py`, 24 Hand-Written Tasks)
+
+*Selection-chronology disclosure:* This 24-task hand-written suite (`16` unseen CWEs + `8` general Python tasks) served as an OOD diagnostic and Stage-1 variant-selection probe (not an independent final test set): comparing unregularized SFT (`5/16` security) against regularized dedup Stage-1 SFT (`8/16` security) on this probe selected the regularized Stage-1 checkpoint, and Stage-2 White Circle DAPO was then evaluated on the same 24-task probe (`7/16` security, `6/8` general Python).
 
 | Variant | Held-Out ID (237 runs) | Unseen OOD Security (16 CWEs) | General Python (8 tasks) | 4-Pillar Macro Avg |
 |---|---:|---:|---:|---:|
