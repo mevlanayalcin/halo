@@ -7,7 +7,7 @@
 
 ## Method Summary
 
-Post-trains `thinkingmachines/Inkling-2-Mini` with unmodified Halo 1.3.0 LoRA SFT (`r=32`, `alpha=64`, `lr=1e-4`, `4` epochs, `3579.9s` training, `packing=false`, `max_length=4096`) on a strictly audited `769`-row zero-contamination corpus across `115` conceptually disjoint iterative algorithm, graph, formal-methods, and string-processing families plus `60` base-model general-capability self-replay rows.
+Post-trains `thinkingmachines/Inkling-2-Mini` with unmodified Halo 1.3.0 LoRA SFT (`r=32`, `alpha=64`, `lr=1e-4`, `4` epochs, `3579.9s` training, `packing=false`, `max_length=4096`) on a strictly audited `769`-row zero-contamination corpus (`709` iterative algorithm, graph, formal-methods, and string-processing rows across `115` conceptually disjoint families plus `60` base-model general-capability self-replay rows = `769` total rows).
 
 ## Dataset and Strict Zero-Contamination Audit
 
