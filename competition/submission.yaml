@@ -114,7 +114,7 @@ notes: 'Two-stage adapter architecture & exact reproduction: Stage-1 SFT (sft_mi
   published at mevlanayalcin/halo-patchguard-ministral3-8b-lora) trains an r=16, alpha=32 LoRA on q/k/v/o/gate/up/down. Stage-2
   White Circle 20-policy DAPO RLVR (whitecircle_dapo_rlvr.py -> published at mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora)
   merges Stage-1 into the base weights first and trains a Stage-2-only r=16, alpha=32 LoRA on q/k/v/o on top of the merged
-  Stage-1 model (NOT an r=64 or r=32 composed adapter; finetune.eval_command therefore merges Stage-1 onto the base model
+  Stage-1 model (Stage-2-only adapter, not a single merged/composed adapter; finetune.eval_command therefore merges Stage-1 onto the base model
   via merge_and_compose.py --mode merge before applying the published Stage-2 adapter to reproduce 237/237 ID, 7/16 OOD, and
   87.19% GC). Timing scope: run.minutes=36 covers ~6 min Stage-1 SFT + 29.8 min (1,785.9s) end-to-end Stage-2 Modal B200 RLVR
   wall time (304.3s DAPO training + 187.3s White Circle scoring + ~708.3s weight download/merge/rollout generation + evals).
