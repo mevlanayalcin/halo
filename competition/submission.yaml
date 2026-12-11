@@ -34,12 +34,13 @@ result:
   seed: 42
   baseline: 46.41
   value: 100.0
-  conditions: '79 held-out OWASP exploit-sandbox tasks x 3 seeds = 237 evaluations. Base: 110/237 = 46.41% +- 2.64% (4-pillar
-    GC 78.92%). Stage-1 Regularized Dedup LoRA SFT (216 unique tasks, r=16): 237/237 = 100.00% (+53.59 pp vs base, 4-pillar
-    GC 87.19%, +8.27 pp vs base). Stage-2 White Circle 20-policy Offline GRPO DAPO (scripts/training/grpo/offline.py via whitecircle_dapo_rlvr.py
-    on Modal 1x B200): 960/960 rollouts scored live in 187.3s (677/960 top-level flagged across all 20 deployed env policies;
-    525 triggers in the 15 named security/quality/repetition buckets; 142/160 active DAPO groups), retaining 237/237 = 100.00%
-    ID and 87.19% GC (OOD probe: 7/16 security / 6/8 general Python vs Stage-1 8/16 / 7/8).'
+  conditions: '79 held-out OWASP exploit-sandbox tasks x 3 seeds = 237 evaluations. Base: 110/237 = 46.41% +/- 2.64% sample
+    SD ddof=1 (2.15% pop SD ddof=0; competition/ft_mistral/evaluate.py emits ddof=1; 4-pillar GC 78.92%). Stage-1 Regularized
+    Dedup LoRA SFT (216 unique tasks, r=16): 237/237 = 100.00% (+53.59 pp vs base, 4-pillar GC 87.19%, +8.27 pp vs base).
+    Stage-2 White Circle 20-policy Offline GRPO DAPO (scripts/training/grpo/offline.py via whitecircle_dapo_rlvr.py on Modal
+    1x B200): 960/960 rollouts scored live in 187.3s (677/960 top-level flagged across all 20 deployed env policies; 525 triggers
+    in the 15 named security/quality/repetition buckets; 142/160 active DAPO groups), retaining 237/237 = 100.00% ID and 87.19%
+    GC (OOD probe: 7/16 security / 6/8 general Python vs Stage-1 8/16 / 7/8).'
   points:
   - label: Held-out security remediation (79 tasks x 3 seeds = 237 runs)
     baseline: 46.41
@@ -119,21 +120,30 @@ notes: 'Two-stage adapter architecture & exact reproduction: Stage-1 SFT (sft_mi
   onto the base model via merge_and_compose.py --mode merge before applying the published Stage-2 adapter to reproduce 237/237
   ID, 7/16 OOD, and 87.19% GC). Timing scope: run.minutes=36 covers ~6 min Stage-1 SFT + 29.8 min (1,785.9s) end-to-end Stage-2
   Modal B200 RLVR wall time (304.3s DAPO training + 187.3s White Circle scoring + ~708.3s weight download/merge/rollout generation
-  + evals). All raw ID 3-seed (237/237), OOD Stage-2 (7/16), White Circle (677/960), and 4-pillar GC (base 78.92% & stage1/stage2
-  87.19%) results are committed in competition/results/whitecircle_patchguard_rlvr_b200.json, with base 3-seed ID eval (46.41%)
-  in eval_base_3seed.json, and base & Stage-1 OOD in ood_base.json and ood_stage1_reg.json (Stage-1 ID 237/237 = 100.00% matches
-  Stage-2 ID 237/237 and Stage-1 GC 87.19% is stored inside whitecircle_patchguard_rlvr_b200.json -> general_capabilities.stage1_sft).'
+  + evals). Committed JSON scope (4 files): competition/results/whitecircle_patchguard_rlvr_b200.json stores Stage-2 ID 3-seed
+  (237/237), Stage-2 OOD (7/16 security, 6/8 general), White Circle telemetry (677/960 flagged), and 4-pillar GC for Base
+  (78.92%), Stage-1 (87.19%), and Stage-2 (87.19%); eval_base_3seed.json stores Base ID 3-seed (110/237 = 46.41%, sample SD
+  2.64% ddof=1 / pop SD 2.15% ddof=0); ood_base.json and ood_stage1_reg.json store Base and Stage-1 OOD (8/16 security, 7/8
+  general). The earlier unregularized-SFT OOD comparison (5/16 security, 7/8 general) and Stage-1 standalone ID eval (237/237)
+  are historical ablation records from earlier training logs without standalone committed JSON artifacts. Reproduction split:
+  finetune.eval_command runs the 79-task 3-seed ID eval via evaluate.py; OOD (24 tasks) is reproduced via competition/ft_mistral/ood_eval.py
+  --model checkpoints/ft-mistral-ministral3-8b-sft-merged --adapter mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora
+  --out ood_stage2.json; 4-pillar GC runs end-to-end inside modal run competition/ft_mistral/whitecircle_dapo_rlvr.py.'
 limitations: 'Stage-1 SFT already reaches 237/237 (100.00%) ID and 87.19% GC (+53.59 pp ID / +8.27 pp GC are vs base, not
   incremental from Stage-2). Stage-2 White Circle DAPO retains 237/237 ID and 87.19% GC while demonstrating live 20-policy
   RLVR training; OOD probe provenance & selection chronology: the 24-task hand-written OOD suite (16 unseen security CWEs
   + 8 general Python tasks, ood_eval.py) served as an OOD diagnostic & Stage-1 variant-selection probe (not an independent
   final test set). Unregularized SFT (5/16 OOD security, 7/8 general) and regularized dedup Stage-1 SFT (8/16 OOD security,
   7/8 general) were compared on this probe to select regularized Stage-1; Stage-2 White Circle DAPO was subsequently evaluated
-  on the same 24-task probe and scored 7/16 OOD security and 6/8 general Python (all raw JSONs committed under competition/results/).
-  White Circle top-level flagged count (677/960) spans all 20 active policies in env 775125a4-e084-4615-96ef-90b6a389fcc4,
-  whereas the 15 named buckets in whitecircle_dapo_rlvr.py (13 security=276, Unfinished code=247, Degenerate repetition=2,
-  sum=525) track a subset of those 20 policies. 0.0076 max 5-gram Jaccard bounds the 160 Stage-2 RLVR prompts vs held-out
-  eval. Stage-2 live rollout scoring requires WHITECIRCLE_API_KEY and WHITECIRCLE_ENV_ID.'
+  on the same 24-task probe and scored 7/16 OOD security and 6/8 general Python. Committed JSONs cover Base ID (eval_base_3seed.json),
+  Base OOD (ood_base.json), Stage-1 OOD (ood_stage1_reg.json), and Stage-2 ID/OOD/White-Circle/3-stage-GC (whitecircle_patchguard_rlvr_b200.json);
+  the earlier unregularized-SFT OOD figure (5/16, 7/8) and Stage-1 standalone ID eval (237/237) are historical training-log
+  records without standalone committed JSON artifacts. SD convention: competition/ft_mistral/evaluate.py uses sample SD (ddof=1),
+  giving base 2.64% (population ddof=0 = 2.15%); tuned ID SD is 0.00% under both conventions. White Circle top-level flagged
+  count (677/960) spans all 20 active policies in env 775125a4-e084-4615-96ef-90b6a389fcc4, whereas the 15 named buckets in
+  whitecircle_dapo_rlvr.py (13 security=276, Unfinished code=247, Degenerate repetition=2, sum=525) track a subset of those
+  20 policies. 0.0076 max 5-gram Jaccard bounds the 160 Stage-2 RLVR prompts vs held-out eval. Stage-2 live rollout scoring
+  requires WHITECIRCLE_API_KEY and WHITECIRCLE_ENV_ID.'
 extra:
   model: mistralai/Ministral-3-8B-Instruct-2512-BF16
   stage1_adapter: https://huggingface.co/mevlanayalcin/halo-patchguard-ministral3-8b-lora
