@@ -1,0 +1,100 @@
+{
+  "purpose": "Smoke test of run.command only. Headline results remain the original three-repeat sweep.",
+  "track": "opt-gemma",
+  "base_commit": "37fee13fca39a47b7ee4d3b357ec468f66b514ff",
+  "tested_head": "3f89c4cfcb46e17a2e56c67274d3a5a3417580ff",
+  "command_sha256": "ab3e30ee1cc2a88e14425443327694eccf956fd74f714b592a97ec807568c8f7",
+  "hardware": "RTX 6000 PRO",
+  "image": "public.ecr.aws/whitecircle/halo:blackwell-1.3.0",
+  "seq": 1024,
+  "batch": 1,
+  "steps": 12,
+  "seed": 42,
+  "order": "base, head, base, head; first launch includes model download; subsequent launches share HF cache only",
+  "launches": [
+    {
+      "side": "base",
+      "seconds": 91.24,
+      "input_ids_sha256": "8a06c4822bf57dfe5750743e6f33f1e4f2f7813208dc48260704c7cd7156de80",
+      "losses": [
+        12.04,
+        9.197,
+        5.1,
+        3.859,
+        2.721,
+        2.998,
+        3.377,
+        2.582,
+        2.551,
+        2.831,
+        2.968,
+        2.336
+      ],
+      "tok_s": 1954.5,
+      "peak_gib": 50.53
+    },
+    {
+      "side": "head",
+      "seconds": 53.75,
+      "input_ids_sha256": "8a06c4822bf57dfe5750743e6f33f1e4f2f7813208dc48260704c7cd7156de80",
+      "losses": [
+        11.97,
+        9.136,
+        5.145,
+        4.058,
+        2.814,
+        3.084,
+        3.416,
+        2.6,
+        2.512,
+        2.818,
+        2.962,
+        2.326
+      ],
+      "tok_s": 6315.0,
+      "peak_gib": 55.71
+    },
+    {
+      "side": "base",
+      "seconds": 53.1,
+      "input_ids_sha256": "8a06c4822bf57dfe5750743e6f33f1e4f2f7813208dc48260704c7cd7156de80",
+      "losses": [
+        12.04,
+        9.207,
+        5.063,
+        3.953,
+        2.767,
+        3.027,
+        3.386,
+        2.602,
+        2.539,
+        2.839,
+        2.948,
+        2.331
+      ],
+      "tok_s": 1980.5,
+      "peak_gib": 50.53
+    },
+    {
+      "side": "head",
+      "seconds": 51.18,
+      "input_ids_sha256": "8a06c4822bf57dfe5750743e6f33f1e4f2f7813208dc48260704c7cd7156de80",
+      "losses": [
+        11.97,
+        9.237,
+        5.222,
+        4.093,
+        2.829,
+        3.061,
+        3.373,
+        2.592,
+        2.544,
+        2.865,
+        2.966,
+        2.324
+      ],
+      "tok_s": 6367.5,
+      "peak_gib": 55.71
+    }
+  ]
+}
