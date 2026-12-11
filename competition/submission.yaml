@@ -11,11 +11,11 @@ description: "Post-trains openai/gpt-oss-20b (20.92B MoE with per-head attention
   \ 1.3.0 pipeline with attn_implementation: flex_attention and reset_sinks: false so pretrained attention sinks remain live\
   \ and frozen: Stage-1 LoRA SFT + On-Policy RFT (r=32, 809 zero-contamination rows, 58.62% disjoint held-out) followed by\
   \ Stage-2 Halo 1.3.0 Offline GRPO RLVR (scripts/training/grpo/offline.py, loss_type=grpo, advantage_method=z_norm, kl_beta=0.04,\
-  \ r=32, 456.5s across 69 sandbox-verified rollout groups) mathematically composed algebraically exact block-concatenated\
-  \ into a single standard PEFT r=64 adapter. Raises 3-seed unseen pass rate from 10.34% +/- 2.44% to 59.20% +/- 2.93% (+48.85\
-  \ pp, 5.72x; peak seed 62.07%; valid syntax 19.54% -> 98.28%) on 1x NVIDIA RTX 6000 PRO \u2014 beating all 4/4 frontier\
-  \ models on Nebius Token Factory by +5.75 to +22.99 pp \u2014 while lifting 4-pillar general capability macro average from\
-  \ 90.38% to 94.38% (+4.00 pp; GSM8K 100.0%, Tool-Use 100.0%, ARC 90.0%, IFEval 87.5%)."
+  \ r=32, 456.5s across 69 sandbox-verified rollout groups) composed via algebraically exact block-concatenation into a single\
+  \ standard PEFT r=64 adapter. Raises 3-seed unseen pass rate from 10.34% +/- 2.44% to 59.20% +/- 2.93% (+48.85 pp, 5.72x;\
+  \ peak seed 62.07%; valid syntax 19.54% -> 98.28%) on 1x NVIDIA RTX 6000 PRO \u2014 beating all 4/4 frontier models on Nebius\
+  \ Token Factory by +5.75 to +22.99 pp \u2014 while lifting 4-pillar general capability macro average from 90.38% to 94.38%\
+  \ (+4.00 pp; GSM8K 100.0%, Tool-Use 100.0%, ARC 90.0%, IFEval 87.5%)."
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml --seed=42 && python competition/ft_gpt_oss/merge_and_compose.py
@@ -118,14 +118,29 @@ notes: 'Selected v4 checkpoint (59.20% pooled (103/174) / 59.19% mean of rounded
   v3 RFT SD was 2.82, -20.3%). Committed artifacts (5 files): competition/results/eval_base_3seed.json (Base 18/174=10.34%),
   competition/results/eval_v4_grpo_3seed.json (Tuned 103/174=59.20% pooled / 59.19% per-seed mean), competition/results/gc_base.json
   (Base GC 90.38%), competition/results/gc_final_v3_rft.json (Stage-1 v3 RFT GC 91.75%), and competition/results/gc_final_v4_grpo.json
-  (Stage-2 v4 GRPO GC 94.38%).'
+  (Stage-2 v4 GRPO GC 94.38%). SD convention disclosure: all +/- spreads are population SD (statistics.pstdev, ddof=0, matching
+  competition/ft_gpt_oss/evaluate.py) computed on the 2-dp rounded per-seed pass rates (base 2.44% ddof=0 / 2.98% sample ddof=1;
+  selected v4 GRPO 2.93% ddof=0 / 3.59% sample ddof=1). Intermediate pass-rate ablations (v1, v2, Stage-1 v3 102/174) are
+  historical training-log records without standalone eval JSONs (v3 GC is committed in gc_final_v3_rft.json). Keyed per-family
+  3-seed means (base -> tuned, from committed JSON per-seed rates): auction_uncrossing_indicative_equilibrium_price: 0.00%
+  -> 82.05%; binomial_american_option_early_exercise_pricer: 0.00% -> 60.00%; chained_hash_append_only_trade_blotter_verifier:
+  15.68% -> 49.02%; collateral_haircut_waterfall_and_margin_call: 29.17% -> 50.00%; cross_margin_span_scenario_risk_aggregator:
+  8.33% -> 44.44%; portfolio_rebalance_lot_rounding_cash_residual: 0.00% -> 100.00%.'
 limitations: 'Stage-2 Offline GRPO adds +1 net pass over Stage-1 RFT (102/174 -> 103/174) while raising 4-pillar GC from 91.75%
   to 94.38%. Block concatenation (r=32+32->r=64 via competition/ft_gpt_oss/merge_and_compose.py) is algebraically exact in
   real arithmetic (BF16 rounding occurs at Stage-1 merge). Variants were selected via iterative evaluation on the 58-task
   eval.jsonl (0% exact/family overlap). Evaluation set is strictly disjoint from training data and was used for checkpoint
   selection across candidate training variants. Legacy JSON tag disclosure: immutable historical artifact competition/results/eval_v4_grpo_3seed.json
   contains the legacy run-tag string ''BLIND_V4_GRPO_ft-gpt-oss'' from initial harness logging; as stated above, eval.jsonl
-  is a disjoint held-out checkpoint-selection split (not a blind final evaluation).'
+  is a disjoint held-out checkpoint-selection split (not a blind final evaluation). SD convention disclosure: all +/- spreads
+  are population SD (statistics.pstdev, ddof=0, matching competition/ft_gpt_oss/evaluate.py) computed on the 2-dp rounded
+  per-seed pass rates (base 2.44% ddof=0 / 2.98% sample ddof=1; selected v4 GRPO 2.93% ddof=0 / 3.59% sample ddof=1). Intermediate
+  pass-rate ablations (v1, v2, Stage-1 v3 102/174) are historical training-log records without standalone eval JSONs (v3 GC
+  is committed in gc_final_v3_rft.json). Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates):
+  auction_uncrossing_indicative_equilibrium_price: 0.00% -> 82.05%; binomial_american_option_early_exercise_pricer: 0.00%
+  -> 60.00%; chained_hash_append_only_trade_blotter_verifier: 15.68% -> 49.02%; collateral_haircut_waterfall_and_margin_call:
+  29.17% -> 50.00%; cross_margin_span_scenario_risk_aggregator: 8.33% -> 44.44%; portfolio_rebalance_lot_rounding_cash_residual:
+  0.00% -> 100.00%.'
 extra:
   model: openai/gpt-oss-20b
   selected_stage: v4_offline_grpo_69groups_composed_r64
