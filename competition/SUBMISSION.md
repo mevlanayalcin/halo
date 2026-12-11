@@ -7,8 +7,8 @@
 - **Base model:** `google/gemma-4-E4B-it` (`4ecc2ba63bcac23ba4a767fc87025b1450f84c9c`)
 - **Hardware:** `1x NVIDIA B200` (`public.ecr.aws/whitecircle/halo:blackwell-1.3.0`)
 - **Best-use tracks: `modal`, `nebius`, `white-circle`, `lovable`
-- **Private HF checkpoint:** `https://huggingface.co/mevlanayalcin/halo-sqlproof-gemma4-e4b-lora`
-- **Private HF dataset:** `https://huggingface.co/datasets/mevlanayalcin/halo-sqlproof-gemma4-e4b-dataset`
+- **public HF checkpoint:** `https://huggingface.co/mevlanayalcin/halo-sqlproof-gemma4-e4b-lora`
+- **public HF dataset:** `https://huggingface.co/datasets/mevlanayalcin/halo-sqlproof-gemma4-e4b-dataset`
 
 ## Task and dataset hygiene
 
@@ -25,7 +25,7 @@ Unmodified `scripts/training/sft.py competition/ft_gemma/sft_gemma4_e4b_lora.yam
 
 | Benchmark | Base `gemma-4-E4B-it` | Tuned `SQLProof-Gemma4-E4B` | Delta |
 | :--- | ---: | ---: | ---: |
-| 3-seed SQLite3 3-fixture exact pass (`148 x 3`) | `71.40% (pooled 317/444; 71.39% rounded per-seed mean) +/- 2.55%` | **`100.00% +/- 0.00%`** | **`+28.60 pp`** |
+| 3-seed SQLite3 3-fixture exact pass (`148 x 3`) | `71.40% (pooled 317/444; 71.40% rounded per-seed mean) +/- 2.55%` | **`100.00% +/- 0.00%`** | **`+28.60 pp`** |
 | Seed 42 / 1337 / 2026 | `103/148`, `111/148`, `103/148` | `148/148`, `148/148`, `148/148` | `0` failures |
 | GSM8K (`50` items) | `60.00%` (`30/50`) | `60.00%` (`30/50`) | `0.00 pp` |
 | ARC-Challenge (`50` items) | `88.00%` (`44/50`) | `84.00%` (`42/50`) | `-4.00 pp` |

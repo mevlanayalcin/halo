@@ -71,7 +71,7 @@ agents:
 - name: Antigravity
   model: Gemini 4 Neon
 notes: '100% unique dataset (359/359 unique train prompts, 0 duplicates, 0% exact overlap, max 5-gram Jaccard 0.6491 vs 148
-  eval items). Trained and verified on NVIDIA B200 with official Halo 1.3.0: 71.39% -> 100.00% (+28.61 pp) with -1.00 pp 4-pillar
+  eval items). Trained and verified on NVIDIA B200 with official Halo 1.3.0: 71.40% -> 100.00% (+28.60 pp) with -1.00 pp 4-pillar
   general retention.'
 limitations: The selected winning checkpoint (444/444 = 100.00%) is Stage-1 6-epoch Halo LoRA SFT (sft_gemma4_e4b_lora.yaml);
   offline_grpo_gemma4_e4b_lora.yaml and build_rlvr_rollouts.py are provided for optional Stage-2 RLVR exploration, not required
