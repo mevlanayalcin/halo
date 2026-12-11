@@ -75,9 +75,9 @@ python competition/ft_inkling/evaluate.py --model thinkingmachines/Inkling-2-Min
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
 
+### Corpus Ledgers, Exact GC Delta & Committed Artifact
 
-### Clarifications & Committed Artifacts
-
-- **Corpus provenance:** `130` OpenRouter seed tasks + `48` Bedrock disjoint families + `60` GC replay rows, minus `2` purged eval-adjacent families = `115` families / `769` verified training rows.
+- **Family ledger:** `69` initial OpenRouter/Firecrawl + GC families + `48` AWS Bedrock disjoint algorithm families − `2` purged eval-adjacent families = **`115` retained families** (`0%` overlap with the `6` held-out eval families).
+- **Row ledger:** **`769` deterministic sandbox-verified rows** in `competition/ft_inkling/data/train.jsonl` (synthesized from `130` OpenRouter seed prompts + Bedrock family expansions + `60` GC replay rows, after deduplication and purging the `2` eval-adjacent families).
 - **Exact GC delta:** `49.125% -> 58.729%` (`+9.60 pp` exact; Tool-Use `12/12 -> 11/12`). White Circle audit covers `24` sampled sessions (`480` verdicts, `0/360` security violations, `6/6` recall).
 - **Committed artifact:** `competition/results/eval_v4_pure_3seed.json`.
