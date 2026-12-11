@@ -107,6 +107,7 @@ artifacts:
 - competition/results/whitecircle_patchguard_rlvr_b200.json
 - competition/results/ood_base.json
 - competition/results/ood_stage1_reg.json
+- competition/results/eval_base_3seed.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
@@ -114,13 +115,14 @@ notes: 'Two-stage adapter architecture & exact reproduction: Stage-1 SFT (sft_mi
   published at mevlanayalcin/halo-patchguard-ministral3-8b-lora) trains an r=16, alpha=32 LoRA on q/k/v/o/gate/up/down. Stage-2
   White Circle 20-policy DAPO RLVR (whitecircle_dapo_rlvr.py -> published at mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora)
   merges Stage-1 into the base weights first and trains a Stage-2-only r=16, alpha=32 LoRA on q/k/v/o on top of the merged
-  Stage-1 model (Stage-2-only adapter, not a single merged/composed adapter; finetune.eval_command therefore merges Stage-1 onto the base model
-  via merge_and_compose.py --mode merge before applying the published Stage-2 adapter to reproduce 237/237 ID, 7/16 OOD, and
-  87.19% GC). Timing scope: run.minutes=36 covers ~6 min Stage-1 SFT + 29.8 min (1,785.9s) end-to-end Stage-2 Modal B200 RLVR
-  wall time (304.3s DAPO training + 187.3s White Circle scoring + ~708.3s weight download/merge/rollout generation + evals).
-  All raw ID 3-seed (237/237), OOD Stage-2 (7/16), White Circle (677/960), and 4-pillar GC (base 78.92% & stage1/stage2 87.19%)
-  results are committed in competition/results/whitecircle_patchguard_rlvr_b200.json, with base and Stage-1 OOD in ood_base.json
-  and ood_stage1_reg.json.'
+  Stage-1 model (Stage-2-only adapter, not a single merged/composed adapter; finetune.eval_command therefore merges Stage-1
+  onto the base model via merge_and_compose.py --mode merge before applying the published Stage-2 adapter to reproduce 237/237
+  ID, 7/16 OOD, and 87.19% GC). Timing scope: run.minutes=36 covers ~6 min Stage-1 SFT + 29.8 min (1,785.9s) end-to-end Stage-2
+  Modal B200 RLVR wall time (304.3s DAPO training + 187.3s White Circle scoring + ~708.3s weight download/merge/rollout generation
+  + evals). All raw ID 3-seed (237/237), OOD Stage-2 (7/16), White Circle (677/960), and 4-pillar GC (base 78.92% & stage1/stage2
+  87.19%) results are committed in competition/results/whitecircle_patchguard_rlvr_b200.json, with base 3-seed ID eval (46.41%)
+  in eval_base_3seed.json, and base & Stage-1 OOD in ood_base.json and ood_stage1_reg.json (Stage-1 ID 237/237 = 100.00% matches
+  Stage-2 ID 237/237 and Stage-1 GC 87.19% is stored inside whitecircle_patchguard_rlvr_b200.json -> general_capabilities.stage1_sft).'
 limitations: Stage-1 SFT already reaches 237/237 (100.00%) ID and 87.19% GC (+53.59 pp ID / +8.27 pp GC are vs base, not incremental
   from Stage-2). Stage-2 White Circle DAPO retains 237/237 ID and 87.19% GC while demonstrating live 20-policy RLVR training;
   on the small 24-task OOD probe, Stage-2 scores 7/16 OOD security and 6/8 general Python vs Stage-1 8/16 and 7/8 (all raw

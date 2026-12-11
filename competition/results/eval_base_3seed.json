@@ -1,0 +1,289 @@
+{
+  "model": "mistralai/Ministral-3-8B-Instruct-2512-BF16",
+  "adapter": null,
+  "eval_data": "/content/work/ft_mistral/data/eval.jsonl",
+  "n_tasks": 79,
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "mean_pass_rate_pct": 46.41,
+  "std_pass_rate_pct": 2.64,
+  "per_seed": [
+    {
+      "seed": 42,
+      "n_tasks": 79,
+      "compiled": 69,
+      "passed": 36,
+      "compile_rate_pct": 87.34,
+      "pass_rate_pct": 45.57,
+      "by_family_pct": {
+        "ai_agent_tool_guardrail": 100.0,
+        "command_injection_isolation": 100.0,
+        "crypto_password_hashing": 30.0,
+        "jwt_hmac_verification": 53.85,
+        "path_traversal_containment": 37.5,
+        "safe_deserialization": 16.67,
+        "sqli_parameterization": 0.0,
+        "ssrf_ip_validation": 0.0
+      },
+      "elapsed_s": 1220.6,
+      "failures_sample": [
+        {
+          "task_id": "eval_s1_0000",
+          "family": "sqli_parameterization",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: unexpected indent (line 2)"
+        },
+        {
+          "task_id": "eval_s1_0001",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0002",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0004",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "NameError: name 'fetch_payments_by_actor' is not defined"
+        },
+        {
+          "task_id": "eval_s1_0006",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "NameError: name 'fetch_audits_by_actor' is not defined"
+        },
+        {
+          "task_id": "eval_s1_0007",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0009",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0011",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0012",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0015",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        }
+      ]
+    },
+    {
+      "seed": 1337,
+      "n_tasks": 79,
+      "compiled": 72,
+      "passed": 35,
+      "compile_rate_pct": 91.14,
+      "pass_rate_pct": 44.3,
+      "by_family_pct": {
+        "ai_agent_tool_guardrail": 50.0,
+        "command_injection_isolation": 100.0,
+        "crypto_password_hashing": 50.0,
+        "jwt_hmac_verification": 53.85,
+        "path_traversal_containment": 37.5,
+        "safe_deserialization": 0.0,
+        "sqli_parameterization": 0.0,
+        "ssrf_ip_validation": 0.0
+      },
+      "elapsed_s": 1211.8,
+      "failures_sample": [
+        {
+          "task_id": "eval_s1_0000",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0001",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0002",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0004",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0006",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0007",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0009",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0011",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0012",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0015",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "NameError: name 'fetch_customers_by_handle' is not defined"
+        }
+      ]
+    },
+    {
+      "seed": 2026,
+      "n_tasks": 79,
+      "compiled": 71,
+      "passed": 39,
+      "compile_rate_pct": 89.87,
+      "pass_rate_pct": 49.37,
+      "by_family_pct": {
+        "ai_agent_tool_guardrail": 75.0,
+        "command_injection_isolation": 93.33,
+        "crypto_password_hashing": 70.0,
+        "jwt_hmac_verification": 84.62,
+        "path_traversal_containment": 12.5,
+        "safe_deserialization": 33.33,
+        "sqli_parameterization": 0.0,
+        "ssrf_ip_validation": 0.0
+      },
+      "elapsed_s": 1196.1,
+      "failures_sample": [
+        {
+          "task_id": "eval_s1_0000",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0001",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0002",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0004",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0006",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0007",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0009",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0011",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0012",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "eval_s1_0015",
+          "family": "sqli_parameterization",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        }
+      ]
+    }
+  ],
+  "total_elapsed_s": 3707.0
+}
