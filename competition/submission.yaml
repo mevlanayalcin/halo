@@ -113,11 +113,13 @@ notes: 'Selected checkpoint is Stage-1 v7b-pure LoRA SFT (sft_nemotron3_nano_4b_
   v7_r32_lr10e5_5ep selected = 37.36% & GC 51.96%; arms[1] v7_r24_lr8e5_5ep lr=8e-5 & GC 54.04%), competition/results/gc_base_sagemaker.json
   (40.46% same-machine baseline), and competition/results/gc_base_colab.json (39.46% earlier Colab baseline).'
 limitations: 'Evaluation measures deterministic single-file pure-stdlib distributed-systems implementations under 1024-token
-  completions; multi-process network RPC chaos testing remains outside this sandbox scope. CRDT-RGA dipped on seed 42 (28.57%
-  -> 14.29%) while Paxos (+30.77 pp), AIMD (+27.28 pp), Lamport/Chandy-Lamport (+25.00 pp), and B-tree (+9.09 pp) drove the
-  net gain. Evaluation set is strictly disjoint from training data and was used for checkpoint selection across candidate
-  training variants. GC baseline provenance: tuned v7b-pure GC (51.96%) was measured on AWS SageMaker ml.g7e.4xlarge, giving
-  +11.50 pp same-machine vs SageMaker base GC (40.46%) and +12.50 pp cross-machine vs earlier Colab RTX 6000 PRO base GC (39.46%).'
+  completions; multi-process network RPC chaos testing remains outside this sandbox scope. Across the 6 disjoint eval families
+  (3-seed means, eval_base_3seed.json -> eval_v7b_3seed.json): AIMD 24.24% -> 54.55% (+30.30 pp), Paxos 12.82% -> 41.03% (+28.21
+  pp), Lamport/Chandy-Lamport 12.50% -> 37.50% (+25.00 pp), CRDT-RGA 19.05% -> 33.33% (+14.29 pp), B-tree 9.09% -> 18.18%
+  (+9.09 pp), and Timing-Wheel 37.50% -> 37.50% (0.00 pp). Evaluation set is strictly disjoint from training data and was
+  used for checkpoint selection across candidate training variants. GC baseline provenance: tuned v7b-pure GC (51.96%) was
+  measured on AWS SageMaker ml.g7e.4xlarge, giving +11.50 pp same-machine vs SageMaker base GC (40.46%) and +12.50 pp cross-machine
+  vs earlier Colab RTX 6000 PRO base GC (39.46%).'
 extra:
   model: nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
   train_examples: '798'
