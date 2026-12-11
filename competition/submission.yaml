@@ -131,7 +131,7 @@ limitations: 'Training executes unmodified scripts/training/sft.py on top of our
   Nebius frontier comparator results are committed verbatim in competition/results/nebius_frontier_eval.json.'
 extra:
   model: meta-models/Muse-Glimmer-30B
-  hardware: NVIDIA RTX 6000 PRO 96GB
+  tuned_hardware: NVIDIA RTX 6000 PRO 96GB
   train_examples: '471'
   eval_examples: '65'
   max_5gram_jaccard: '0.0389'
