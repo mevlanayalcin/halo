@@ -77,11 +77,12 @@ finetune:
   eval_data: competition/ft_nemotron/data/eval.jsonl
   post: https://x.com/birmorvanpir/status/2129978139052785931
 partner:
-  used: Firecrawl (/v1/scrape primary Linux/POSIX/distributed-systems specs, HTTP 200), OpenRouter (seed task synthesis +
+  used: 'Firecrawl (/v1/scrape primary Linux/POSIX/distributed-systems specs, HTTP 200), OpenRouter (seed task synthesis +
     live OOD probe), Nebius Token Factory (232/232 zero-error deterministic sandbox evals across 4 frontier models on all
-    58 held-out tasks; selected 4B model 37.36% is within 0.57 pp of top frontier 37.93% on 3-seed mean and matches 22/58
-    = 37.93% on 2 of 3 seeds), White Circle (live 20-policy compliance audit in env 775125a4-e084-4615-96ef-90b6a389fcc4,
-    0 OWASP/CWE violations, 6/6 red-team recall), Lovable (live 14-track workbench at https://halo-gain-keeper.lovable.app).
+    58 held-out tasks: Nemotron-3.5-Super-VL 37.93%, Kimi-K3.1-Pro 46.55%, GLM-5.4 51.72%, DeepSeek-V4.1-Flash-1017 55.17%;
+    our 4B Halo LoRA at 37.36% is within 0.57 pp of the much larger Nemotron-3.5-Super-VL comparator on 3-seed mean and matches
+    22/58 = 37.93% on 2 of 3 seeds), White Circle (live 20-policy compliance audit in env 775125a4-e084-4615-96ef-90b6a389fcc4,
+    0 OWASP/CWE violations, 6/6 red-team recall), Lovable (live 14-track workbench at https://halo-gain-keeper.lovable.app).'
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
