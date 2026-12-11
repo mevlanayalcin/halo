@@ -118,7 +118,9 @@ limitations: Baseline runs with --use_liger_kernel=false because upstream Halo 3
   crashes with Liger enabled; therefore part of the 1.8277x gain reflects enabling fused Liger/chunked CE + 6 fused Triton
   kernels over the non-Liger baseline (disclosed transparently). Observed max final-step loss rel diff across 7 paired points
   is 0.1523% (<= 0.16%). Full 10-point 3-repeat sweep takes ~88 min; judges can verify quickly via --seqs 4096 --repeats 1
-  (~8 min). test_adamw_bf16_fused_launch.py includes an additive SM120 ((12, 0)) capability assertion. HEAD defaults to HALO_MUSE_GC_SAFETY_GIB=5.0
+  (~8 min). tests/cpu/optimizers/test_adamw_bf16_fused_launch.py (+1/-1) updates the existing SM120 (12, 0) expectation from
+  1 to _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once to match the intentional SM120 Blackwell
+  multi-tensor launch optimization, leaving all other architecture assertions intact. HEAD defaults to HALO_MUSE_GC_SAFETY_GIB=5.0
   (raised from 3.6 in commit 802a89fa for cold-launch headroom; headline 1.8277x in result.json was measured at 44e69428 with
   safety=3.6, while verify_4k.json at safety=5.0 measures 3,086.0 tok/s = 1.991x vs 3,100.0 = 2.0000x at 3.6). Custom-harness
   result.json, verify_4k.json, and verify_32k.json record aggregated medians without per-repeat arrays; 3-repeat execution
