@@ -34,7 +34,7 @@ Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization fo
 | seq 8k, batch 2 | OOM | **2337.0** | **Unlocked** | OOM | **90.83** | -- | -- |
 | seq 16k, batch 1 | OOM | **2187.0** | **Unlocked** | OOM | **90.84** | -- | -- |
 | seq 32k, batch 1 | OOM | **1804.0** | **Unlocked (verify_32k.json 3/3 zero-OOM post-5d094e91; 1,823.5 in result.json @ 44e69428)** | OOM | **91.86** | -- | -- |
-| **7-Point Geometric Mean (`1k-8k`)** | **1587.0** | **2900.5** | **`1.8277x (+82.77%)`** | -- | -- | `0.00e+00` (4/7) | max `1.52e-03` |
+| **7-Point Geometric Mean (`1k-8k`)** | **1587.6** | **2901.5** | **`1.8277x (+82.77%)`** | -- | -- | `0.00e+00` (4/7) | max `1.52e-03` |
 
 ### Version Progression (`1x NVIDIA RTX 6000 PRO 96 GB`)
 
@@ -47,7 +47,7 @@ Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization fo
 | v5 (QKVG Unpin + Rank-Space `o_proj`) | `1.6552x` | `1.8740x` (`4k b1`) | `8k b2` (`2216`), `16k b1` (`2086`), `32k b1` (`1800`) |
 | v6b (`BF16SavedLoRA` + Frozen Norm `grid=(N,)` + 4-Band GC) | `1.7079x` | `1.9393x` (`4k b1`, `3,002`) | `8k b2` (`2242.5`), `16k b1` (`2102.0`), `32k b1` (`1790.0`) |
 | v8 (52L Packed MLP Replay + SM120 AdamWBF16 + Deferred Clip + Vec QK-RoPE) | `1.7623x` | `1.9780x` (`4k b1`, `3,062`) | `8k b2` (`2308.0`), `16k b1` (`2158.0`), `32k b1` (`1802.0`) |
-| **v9 (Adaptive `FastCE` `_ChunkedFrozenHeadCESumFn` over 2.69 GB `lm_head`)** | **`1.8277x`** | **`~2.00x (1.99x-2.00x)` (`4k b1`, `3,100`) / `3,165` (`2k b1`)** | **`8k b2` (`2337.0`), `16k b1` (`2187.0`), `32k b1` (`1823.5`, `3/3`)** |
+| **v9 (Adaptive `FastCE` `_ChunkedFrozenHeadCESumFn` over 2.69 GB `lm_head`)** | **`1.8277x`** | **`2.0000x` (`4k b1`, `3,100` in `result.json`; `1.991x` / `3,086` in `verify_4k.json` at `safety=5.0`) / `3,165` (`2k b1`)** | **`8k b2` (`2337.0`), `16k b1` (`2187.0`), `32k b1` (`1823.5`, `3/3`)** |
 
 ## Platforms used
 
