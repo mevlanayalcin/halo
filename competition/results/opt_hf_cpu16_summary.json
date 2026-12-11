@@ -65,45 +65,46 @@
     {
       "row": "qwen3-4b-tokenization-cpu16",
       "unit": "M tok/s",
-      "base": 1.649,
+      "base": 1.65,
       "head": 103.54,
-      "gain": 62.7896
+      "gain": 62.81
     },
     {
       "row": "gpt-oss-20b-tokenization-cpu16",
       "unit": "M tok/s",
-      "base": 1.609,
+      "base": 1.61,
       "head": 120.34,
-      "gain": 74.7918
+      "gain": 74.81
     },
     {
       "row": "inkling2-small-tokenization-cpu16",
       "unit": "M tok/s",
-      "base": 2.059,
+      "base": 2.06,
       "head": 159.17,
-      "gain": 77.3045
+      "gain": 77.29
     },
     {
       "row": "mistral-small-4-tokenization-cpu16",
       "unit": "M tok/s",
-      "base": 2.015,
+      "base": 2.02,
       "head": 174.83,
-      "gain": 86.7643
+      "gain": 86.75
     },
     {
       "row": "gemma4-26b-a4b-tokenization-cpu16",
       "unit": "M tok/s",
-      "base": 0.422,
-      "head": 135.15,
-      "gain": 320.2607,
+      "base": 0.57,
+      "head": 73.05,
+      "gain": 127.88,
       "note": "shared-node slower base baseline"
     },
     {
       "row": "nemotron-3.5-lightning-tokenization-cpu16",
       "unit": "M tok/s",
-      "base": 1.482,
-      "head": 115.61,
-      "gain": 78.0094
+      "base": 0.59,
+      "head": 187.72,
+      "gain": 320.22,
+      "note": "shared-node slower base baseline"
     }
   ]
 }
