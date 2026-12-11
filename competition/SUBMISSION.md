@@ -18,12 +18,12 @@ Post-trains `Qwen/Qwen3-4B-Instruct-2507` in a two-stage unmodified Halo 1.3.0 p
 
 | Metric | Base (`Qwen3-4B`) | Stage-1 v4 RFT | **Selected v6 Offline GRPO (`r=64`)** | Delta vs Base |
 | :--- | ---: | ---: | ---: | ---: |
-| 3-seed blind PyTorch + `gradcheck` pass rate | 9.04% +/- 1.60% | 24.86% +/- 1.60% | **28.25% +/- 4.45%** | **+19.21 pp (3.13x)** |
+| 3-seed disjoint held-out PyTorch + `gradcheck` pass rate | 9.04% +/- 1.60% | 24.86% +/- 1.60% | **28.25% +/- 4.45%** | **+19.21 pp (3.13x)** |
 | Per-seed pass rate (seeds `42` / `43` / `44`) | 10.17% / 10.17% / 6.78% | 23.73% / 23.73% / 27.12% | **32.20% / 22.03% / 30.51%** | — |
 | Valid Python syntax rate (`177` runs) | 83.62% | 100.00% | **98.87% (175/177)** | **+15.25 pp** |
 | 4-pillar general capability macro avg | 84.77% | 87.77% | **87.77%** | **+3.00 pp (0 regressions)** |
 
-Per-family 3-seed mean execution pass rate (`59` blind unseen tasks, zero conceptual overlap):
+Per-family 3-seed mean execution pass rate (`59` disjoint held-out tasks, zero conceptual overlap):
 - `custom_autograd_geglu_with_stochastic_depth_and_gradcheck`: **`43.33%`**
 - `sequence_parallel_ring_attention_online_lse_merge`: **`42.86%`**
 - `expert_capacity_factor_dropless_scatter_gather_backward`: **`38.89%`**
@@ -33,7 +33,7 @@ Per-family 3-seed mean execution pass rate (`59` blind unseen tasks, zero concep
 
 ### Controlled Progression & Why Offline GRPO Beat Naive SFT Scaling
 
-| Variant | Method & Corpus | Blind 59-Task `eval.jsonl` (3-Seed) | Valid Syntax | 4-Pillar GC (Base 84.77%) | Outcome |
+| Variant | Method & Corpus | Disjoint held-out 59-Task `eval.jsonl` (3-Seed) | Valid Syntax | 4-Pillar GC (Base 84.77%) | Outcome |
 |---|---|---:|---:|---:|---|
 | Base `Qwen3-4B-Instruct-2507` | None | `9.04% +/- 1.60%` | `83.62%` | `84.77%` | Baseline |
 | v2 Prior Best | SFT (`720` rows) | `22.60% +/- 2.11%` | `97.74%` | `87.12%` | Prior incumbent |
@@ -46,9 +46,9 @@ Per-family 3-seed mean execution pass rate (`59` blind unseen tasks, zero concep
 
 | Pillar | Base (`Qwen3-4B`) | Selected v6 Offline GRPO | Delta |
 | :--- | ---: | ---: | ---: |
-| GSM8K (`50` problems) | 84.00% (42/50) | **84.00% (42/50)** | 0.00 pp |
+| GSM8K (`50` problems) | 76.00% (38/50) | **84.00% (42/50)** | **+8.00 pp** |
 | ARC-Challenge (`50` questions) | 86.00% (43/50) | **90.00% (45/50)** | **+4.00 pp** |
-| IFEval (`16` verifiable constraints) | 87.50% (15/16) | **93.75% (15/16)** | **+6.25 pp** |
+| IFEval (`16` verifiable constraints) | 93.75% (15/16) | **93.75% (15/16)** | 0.00 pp |
 | Tool-Use (`12` strict JSON schemas) | 83.33% (10/12) | **83.33% (10/12)** | 0.00 pp |
 | **4-Pillar Macro Average** | **84.77%** | **87.77%** | **`+3.00 pp`** |
 

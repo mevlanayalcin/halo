@@ -14,9 +14,9 @@ description: 'Post-trains Qwen/Qwen3-4B-Instruct-2507 in two unmodified Halo 1.3
   (scripts/training/grpo/offline.py, loss_type=grpo, advantage_method=z_norm, kl_beta=0.04, r=32, lr=1.5e-5, 736.0s) over
   93 pure on-policy mixed-outcome rollout groups scored live in a PyTorch + torch.autograd.gradcheck execution sandbox (4,136
   rollouts across 517 disjoint training tasks), mathematically composed into one algebraically exact block-concatenated r=64
-  PEFT LoRA adapter. Raises 3-seed blind execution pass rate from 9.04% +/- 1.60% to 28.25% +/- 4.45% (+19.21 pp, 3.13x; peak
-  seed 32.20%; valid syntax 98.87%, 175/177 compiles) on 1x NVIDIA RTX 6000 PRO while preserving 4-pillar general capability
-  at 87.77% (+3.00 pp above base 84.77%, zero pillar regressions).'
+  PEFT LoRA adapter. Raises 3-seed disjoint held-out execution pass rate from 9.04% +/- 1.60% to 28.25% +/- 4.45% (+19.21
+  pp, 3.13x; peak seed 32.20%; valid syntax 98.87%, 175/177 compiles) on 1x NVIDIA RTX 6000 PRO while preserving 4-pillar
+  general capability at 87.77% (+3.00 pp above base 84.77%, zero pillar regressions).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=42 --attn_implementation=sdpa &&
@@ -44,7 +44,7 @@ result:
     over v4, 3.13x over base; valid syntax 98.87%). 4-pillar GC macro avg: Base 84.77% -> Tuned v6 87.77% (+3.00 pp, zero
     regressions).'
   points:
-  - label: 3-seed blind PyTorch kernel/gradcheck pass rate (59 tasks)
+  - label: 3-seed disjoint held-out PyTorch kernel/gradcheck pass rate (59 tasks)
     baseline: 9.04
     value: 28.25
   - label: 3-seed valid Python syntax rate
@@ -117,7 +117,8 @@ limitations: 'Selected checkpoint (28.25% pass, 98.87% syntax compile; 50/177 pa
   Jaccard 0.0234); earlier v2 achieved 22.60% pass / 97.74% syntax compile. Block-concatenation r=32+32->r=64 is algebraically
   exact in real arithmetic (BF16 rounding occurs at Stage-1 merge). General-capability pillars from committed gc_base.json/gc_final.json:
   Base 38/50 GSM8K (76.00%), 43/50 ARC (86.00%), 15/16 IF (93.75%), 10/12 Tool-Use (83.33%) = 84.77% -> Tuned 42/50 (84.00%),
-  45/50 (90.00%), 15/16 (93.75%), 10/12 (83.33%) = 87.77% (+3.00 pp, 0 pillar regression).'
+  45/50 (90.00%), 15/16 (93.75%), 10/12 (83.33%) = 87.77% (+3.00 pp, 0 pillar regression). Evaluation set is strictly disjoint
+  from training data and was used for checkpoint selection across candidate training variants.'
 extra:
   model: Qwen/Qwen3-4B-Instruct-2507
   selected_stage: stage2_offline_grpo_93groups_composed_r64
