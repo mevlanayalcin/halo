@@ -136,7 +136,7 @@ def main() -> None:
     ap.add_argument("--max-new-tokens", type=int, default=1024)
     ap.add_argument("--temperature", type=float, default=0.2)
     ap.add_argument("--top-p", type=float, default=0.95)
-    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
 
     rows = [json.loads(l) for l in args.eval_data.read_text().splitlines() if l.strip()]
@@ -192,8 +192,9 @@ def main() -> None:
         "load_s": round(load_s, 1),
         "per_seed": per_seed,
     }
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(summary, indent=2) + "\n")
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(summary, indent=2) + "\n")
     print(f"SUMMARY: mean_pass={summary['mean_pass_rate']:.2f}% +- {summary['std_pass_rate']:.2f}% -> {args.out}")
 
 

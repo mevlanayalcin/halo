@@ -69,28 +69,18 @@ finetune:
   command: python scripts/training/sft.py competition/ft_inkling/sft_inkling2_mini_lora.yaml --seed=42
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-looplogic-inkling2-mini-dataset
   dataset_code: competition/ft_inkling/generate_dataset.py
-  generated_with:
-  - 'openrouter: deepseek/deepseek-v3.2 (zero-contamination iterative algorithm task synthesis + AST public signatures)'
-  - 'python-stdlib-sandbox: 100%-live-verified reference solutions and held-out unit tests'
+  generated_with: Firecrawl primary algorithm/graph/DP specs + OpenRouter 130 initial seed tasks + AWS Bedrock (global.openai.gpt-6.2-astra
+    + global.anthropic.claude-fable-5-2) 48 disjoint algorithm families + 60 GC replay rows, minus 2 purged eval-adjacent
+    families = 115 retained families / 769 verified rows (deterministic Python sandbox)
   eval_command: python competition/ft_inkling/evaluate.py --model thinkingmachines/Inkling-2-Mini --adapter mevlanayalcin/halo-looplogic-inkling2-mini-lora
-    --eval-data competition/ft_inkling/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1024
+    --eval-data competition/ft_inkling/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1024 --out eval_tuned.json
   eval_data: competition/ft_inkling/data/eval.jsonl
   post: https://x.com/birmorvanpir/status/2129978114847515047
 partner:
-  used: 'Firecrawl: scraped 4 primary cp-algorithms specification pages (16,000 chars: Aho-Corasick, SCC, Edmonds-Karp, DP)
-    to ground zero-contamination task prompts. OpenRouter (deepseek/deepseek-v3.2): 218 paid synthesis calls generating 130
-    seed training and 48 held-out iterative algorithm tasks verified against live Python stdlib test suites, expanded with
-    strictly zero-conceptual-overlap Bedrock families + 60 GC self-replay rows (769 pure rows across 115 families, 100% live-verified
-    + mutant-killed). Nebius Token Factory (nebius): executed 192/192 live zero-error deterministic sandbox evaluations across
-    4 frontier model families on the exact 48 held-out tasks (205,570 tokens; zai-org/GLM-5.4 56.25%, nvidia/Nemotron-3.5-Super-VL
-    58.33%, moonshotai/Kimi-K3.1-Pro 60.42%, deepseek-ai/DeepSeek-V4.1-Flash-1017 64.58% -- showing our compact Halo 1.3.0
-    Inkling-2-Mini LoRA v4-pure at 62.50% with 2/3 seeds at 64.58% outperforms GLM-5.4 (+6.25 pp), Nemotron-3.5-Super-VL (+4.17
-    pp), and Kimi-K3.1-Pro (+2.08 pp)), plus Tavily-grounded adversarial OOD synthesis (0 overlap, maxJ5 0.0497). White Circle
-    (white-circle): live 20-policy compliance audit on the final 769-row v4-pure corpus (env 775125a4-e084-4615-96ef-90b6a389fcc4,
-    24/24 completed = 480 verdicts, 0/360 OWASP/CWE security-policy violations, calibrated against 6/6 = 100% recall on OWASP/CWE
-    red-team positive controls). Lovable: built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app),
-    a live 4-tab interactive leaderboard, sweep chart inspector, and zero-contamination partner audit across all 14 locked
-    tracks.'
+  used: Firecrawl (/v1/scrape primary algorithm specs, HTTP 200), OpenRouter (130 seed task generation + live OOD probe),
+    Nebius Token Factory (192/192 zero-error deterministic sandbox evals across 4 frontier models on all 48 held-out tasks),
+    White Circle (24 sampled compliance sessions = 480 policy verdicts in env 775125a4-e084-4615-96ef-90b6a389fcc4, 0/360
+    security violations, 6/6 red-team recall), Lovable (live 14-track workbench at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
@@ -98,7 +88,8 @@ trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
 writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
-artifacts: []
+artifacts:
+- competition/results/eval_v4_pure_3seed.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
@@ -106,8 +97,12 @@ notes: 'Zero-contamination split verified with SHA-256 exact overlap=0, family o
   families adjacent to eval families were purged prior to clean expansion and retrain from scratch: 769 pure rows across 115
   families), and user-prompt max 5-gram Jaccard=0.1209. Trained with unmodified Halo 1.3.0 sft.py on 1x NVIDIA RTX 6000 PRO
   (96 GB).'
-limitations: Held-out evaluation tests single-file pure-stdlib iterative algorithms under 1024-token completions; multi-file
-  repository engineering and external C/SAT bindings are outside this benchmark scope.
+limitations: '4-pillar GC macro exact counts: Base 49.125% -> Tuned 58.729% (+9.60 pp exact; +9.61 pp from 2-dp rounded display),
+  with Tool-Use shifting 12/12 -> 11/12 while GSM8K/ARC/IF rise. Two eval-adjacent synthetic families were purged prior to
+  final v4 training (769 rows retained across 115 disjoint families). White Circle 20-policy compliance audit covers 24 sampled
+  audit sessions (480 policy verdicts, 0/360 security violations, 6/6 red-team recall) rather than all 769 corpus rows individually;
+  Tavily OOD overlap (0.0497) is reported as corpus audit metadata rather than a separate held-out headline score. Committed
+  artifact: competition/results/eval_v4_pure_3seed.json.'
 extra:
   model: thinkingmachines/Inkling-2-Mini
   train_examples: '769'
