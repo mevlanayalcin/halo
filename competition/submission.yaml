@@ -29,8 +29,8 @@ result:
     6-epoch Halo 1.3.0 LoRA SFT checkpoint (train_runtime=219.3s on 1x NVIDIA B200): 444/444 = 100.00% (+28.60 pp). 4-pillar
     GC: 85.44% -> 84.44% (-1.00 pp).'
   points:
-  - label: Halo LoRA SFT on B200 (3-seed SQLite3 3-fixture mean)
-    baseline: 71.39
+  - label: Halo LoRA SFT on B200 (148 tasks x 3 = 444 runs pooled; rounded per-seed mean 71.39% -> 100.00%)
+    baseline: 71.4
     value: 100.0
   - label: 4-Pillar General Capability Retention Macro Avg (GSM8K+ARC+IFEval+Tool-Use)
     baseline: 85.44
