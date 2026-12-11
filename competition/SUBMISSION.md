@@ -81,3 +81,4 @@ python competition/ft_gpt_oss/evaluate.py --model openai/gpt-oss-20b --adapter m
 
 - **Evaluation provenance:** The 58-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants.
 - **Committed artifacts (`5` files):** `competition/results/eval_base_3seed.json` (`10.34%`), `competition/results/eval_v4_grpo_3seed.json` (`59.20%` pooled / `59.19%` per-seed mean), `competition/results/gc_base.json` (`90.38%`), `competition/results/gc_final_v3_rft.json` (Stage-1 v3 RFT `91.75%`), and `competition/results/gc_final_v4_grpo.json` (`94.38%`).
+- **Legacy JSON tag disclosure:** Immutable historical artifact `competition/results/eval_v4_grpo_3seed.json` contains the legacy harness run-tag string (`BLIND_V4_GRPO_ft-gpt-oss`) from initial logging; as disclosed above, the 58-task `eval.jsonl` is a disjoint held-out checkpoint-selection split, not a blind final test set.
