@@ -75,12 +75,28 @@ notes: '100% unique dataset (359/359 unique train prompts, 0 duplicates, 0% exac
   general retention. Artifact notes for competition/results/eval_b200_3seed.json: train_seconds=343.4s is total script wall
   time (model load + Trainer train_runtime=219.3s + save); keys hf_model_private/hf_dataset_private reflect initial private
   creation before both repos were made public on Dec 7; gcap_base=85.44% -> gcap_tuned=84.44% (-1.00 pp) are recorded inside
-  the same artifact.'
-limitations: The selected winning checkpoint (444/444 = 100.00%) is Stage-1 6-epoch Halo LoRA SFT (sft_gemma4_e4b_lora.yaml);
+  the same artifact. SD convention disclosure: +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_gemma/evaluate.py)
+  computed on the 2-dp rounded per-seed pass rates in eval_b200_3seed.json (base 2.55% ddof=0 / 3.12% sample ddof=1; tuned
+  0.00% under both). SQL syntax & schema compliance (3-seed mean from eval_b200_3seed.json): base 86.94% ([85.14%, 88.51%,
+  87.16%]) -> tuned 100.00% (+13.06 pp). Evaluation / selection provenance: checkpoint-108 is the final epoch-3 checkpoint
+  of a single Stage-1 Modal B200 LoRA SFT run; the 148-task eval.jsonl was NOT used for multi-variant checkpoint selection.
+  Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cohort_retention_rate: 23.33% -> 100.00%;
+  double_entry_ledger_audit: 100.00% -> 100.00%; gaps_and_islands_streaks: 75.00% -> 100.00%; outer_join_anti_null_trap: 40.00%
+  -> 100.00%; recursive_bom_rollup: 100.00% -> 100.00%; rolling_window_anomaly: 100.00% -> 100.00%; temporal_concurrency_sweep:
+  25.00% -> 100.00%; window_top_k_cumulative_share: 80.00% -> 100.00%.'
+limitations: 'The selected winning checkpoint (444/444 = 100.00%) is Stage-1 6-epoch Halo LoRA SFT (sft_gemma4_e4b_lora.yaml);
   offline_grpo_gemma4_e4b_lora.yaml and build_rlvr_rollouts.py are provided for optional Stage-2 RLVR exploration, not required
   for the 100.00% checkpoint. Train and eval splits have 0 exact duplicate prompts, but share the 8 SQLite analytical query
   families (max 5-gram Jaccard 0.6491 due to shared SQL schema/clause phrasing). 1,332 denotes fixture executions (444 task-seed
-  evaluations x 3 deterministic fixtures/task).
+  evaluations x 3 deterministic fixtures/task). SD convention disclosure: +/- spreads are population SD (statistics.pstdev,
+  ddof=0, matching competition/ft_gemma/evaluate.py) computed on the 2-dp rounded per-seed pass rates in eval_b200_3seed.json
+  (base 2.55% ddof=0 / 3.12% sample ddof=1; tuned 0.00% under both). SQL syntax & schema compliance (3-seed mean from eval_b200_3seed.json):
+  base 86.94% ([85.14%, 88.51%, 87.16%]) -> tuned 100.00% (+13.06 pp). Evaluation / selection provenance: checkpoint-108 is
+  the final epoch-3 checkpoint of a single Stage-1 Modal B200 LoRA SFT run; the 148-task eval.jsonl was NOT used for multi-variant
+  checkpoint selection. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cohort_retention_rate:
+  23.33% -> 100.00%; double_entry_ledger_audit: 100.00% -> 100.00%; gaps_and_islands_streaks: 75.00% -> 100.00%; outer_join_anti_null_trap:
+  40.00% -> 100.00%; recursive_bom_rollup: 100.00% -> 100.00%; rolling_window_anomaly: 100.00% -> 100.00%; temporal_concurrency_sweep:
+  25.00% -> 100.00%; window_top_k_cumulative_share: 80.00% -> 100.00%.'
 extra:
   model: google/gemma-4-E4B-it
   nebius_frontier_eval_calls: '592'
