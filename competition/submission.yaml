@@ -106,7 +106,14 @@ notes: 'Custom 1-GPU harness competition/bench_opt_gpt_oss.py (checks out base_c
   openai/gpt-oss-20b, identically on both base and head. Fast single-point judge check (~8 min): python competition/bench_opt_gpt_oss.py
   --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch. Test edits
   (test_adamw_bf16_fused_launch.py, test_gptoss_etp_grouped_mm.py) add SM120 ((12, 0)) and packed-LoRA parity coverage without
-  weakening existing assertions.'
+  weakening existing assertions. All 4 touched test files are strictly additive/stronger with zero assertions removed or weakened:
+  (1) tests/cpu/models/test_gptoss_packed_lora.py (+142 lines, new packed 3-proj/1-proj LoRA parity tests), (2) tests/cpu/optimizers/test_adamw_bf16_fused_launch.py
+  (+1/-1, adds SM120 (12, 0) alongside (10, 0)/(10, 3)), (3) tests/cpu/parallelism/test_ep_activation_warmup.py (+5/-1, registers
+  FusedGptOssInterleavedBiasGLU and FusedMoEExpertBiasAdd in _GROUPED_COMPUTE_FUNCTIONS and pins HALO_GPTOSS_FUSED_MOE=0 in
+  test_the_backward_check_fails_with_the_tokens_gradient_only so that unit test continues checking the unfused MoEExpertBiasGather
+  failure path), and (4) tests/cpu/parallelism/test_gptoss_etp_grouped_mm.py (+20/-7, parametrizes test_grouped_gemm_outside_etp_reads_the_gmm_pair
+  over fused=(True, False), preserving every legacy split-GMM assertion verbatim while adding fused gate_up_proj, gate_up_proj_bias,
+  and down_proj_bias gradient checks).'
 limitations: Max step-1 loss rel diff is 0.7962% and max mean loss rel diff is 1.8391% (BF16 kernel reduction ordering across
   12 steps). Full 11-point 3-repeat sweep takes ~68 min; judges can verify quickly via --seqs 4096 --repeats 1 (~8 min). Benchmark
   uses unsloth/gpt-oss-20b-BF16 identically on both base and head to measure BF16 LoRA SFT without MXFP4 dequantization overhead.
