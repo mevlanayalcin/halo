@@ -114,11 +114,12 @@ notes: 'Selected checkpoint is Stage-1 v7b-pure LoRA SFT (sft_nemotron3_nano_4b_
   (40.46% same-machine baseline), and competition/results/gc_base_colab.json (39.46% earlier Colab baseline). SD convention
   disclosure: all +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_nemotron/evaluate.py)
   computed on the 2-dp rounded per-seed pass rates (base 0.82% ddof=0 / 1.00% sample ddof=1; selected v7b-pure 0.81% ddof=0
-  / 0.99% sample ddof=1). Intermediate ablations (v1, v4, v7a) are historical training-log records without standalone committed
-  JSONs. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): adaptive_aimd_congestion_control_window:
-  24.24% -> 54.55%; b_tree_split_and_range_scan_storage_page: 9.09% -> 18.18%; crdt_rga_collaborative_text_sequence: 19.05%
-  -> 33.33%; hierarchical_timing_wheel_timer_scheduler: 37.50% -> 37.50%; lamport_bakery_and_chandy_lamport_snapshot: 12.50%
-  -> 37.50%; paxos_single_decree_acceptor_proposer_quorum: 12.82% -> 41.03%.'
+  / 0.99% sample ddof=1). Intermediate ablations (v1, v4, v7a, plus the SageMaker hybrid-architecture ablations: Mamba-2 out_proj
+  32.18% / GC 46.54% and ReLU^2 MLP GC 17.21%) are historical training-log records without standalone committed JSONs. Keyed
+  per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): adaptive_aimd_congestion_control_window: 24.24%
+  -> 54.55%; b_tree_split_and_range_scan_storage_page: 9.09% -> 18.18%; crdt_rga_collaborative_text_sequence: 19.05% -> 33.33%;
+  hierarchical_timing_wheel_timer_scheduler: 37.50% -> 37.50%; lamport_bakery_and_chandy_lamport_snapshot: 12.50% -> 37.50%;
+  paxos_single_decree_acceptor_proposer_quorum: 12.82% -> 41.03%.'
 limitations: 'Evaluation measures deterministic single-file pure-stdlib distributed-systems implementations under 1024-token
   completions; multi-process network RPC chaos testing remains outside this sandbox scope. Across the 6 disjoint eval families
   (3-seed means, eval_base_3seed.json -> eval_v7b_3seed.json): AIMD 24.24% -> 54.55% (+30.30 pp), Paxos 12.82% -> 41.03% (+28.21
@@ -131,11 +132,12 @@ limitations: 'Evaluation measures deterministic single-file pure-stdlib distribu
   as stated above, eval.jsonl is a disjoint held-out selection split (not a blind final evaluation). SD convention disclosure:
   all +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_nemotron/evaluate.py) computed on
   the 2-dp rounded per-seed pass rates (base 0.82% ddof=0 / 1.00% sample ddof=1; selected v7b-pure 0.81% ddof=0 / 0.99% sample
-  ddof=1). Intermediate ablations (v1, v4, v7a) are historical training-log records without standalone committed JSONs. Keyed
-  per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): adaptive_aimd_congestion_control_window: 24.24%
-  -> 54.55%; b_tree_split_and_range_scan_storage_page: 9.09% -> 18.18%; crdt_rga_collaborative_text_sequence: 19.05% -> 33.33%;
-  hierarchical_timing_wheel_timer_scheduler: 37.50% -> 37.50%; lamport_bakery_and_chandy_lamport_snapshot: 12.50% -> 37.50%;
-  paxos_single_decree_acceptor_proposer_quorum: 12.82% -> 41.03%.'
+  ddof=1). Intermediate ablations (v1, v4, v7a, plus the SageMaker hybrid-architecture ablations: Mamba-2 out_proj 32.18%
+  / GC 46.54% and ReLU^2 MLP GC 17.21%) are historical training-log records without standalone committed JSONs. Keyed per-family
+  3-seed means (base -> tuned, from committed JSON per-seed rates): adaptive_aimd_congestion_control_window: 24.24% -> 54.55%;
+  b_tree_split_and_range_scan_storage_page: 9.09% -> 18.18%; crdt_rga_collaborative_text_sequence: 19.05% -> 33.33%; hierarchical_timing_wheel_timer_scheduler:
+  37.50% -> 37.50%; lamport_bakery_and_chandy_lamport_snapshot: 12.50% -> 37.50%; paxos_single_decree_acceptor_proposer_quorum:
+  12.82% -> 41.03%.'
 extra:
   model: nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
   train_examples: '798'
