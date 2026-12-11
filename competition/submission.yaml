@@ -107,6 +107,7 @@ artifacts:
 - competition/results/gc_base.json
 - competition/results/gc_final.json
 - competition/results/eval_base_3seed.json
+- competition/results/nebius_frontier_eval.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
@@ -121,13 +122,14 @@ notes: 'Controlled 5-stage progression (Base -> v2 -> v4 -> v5 -> v6) on Qwen/Qw
   mutant-killed AWS Bedrock rows across 60 disjoint families; 517 unique coding task prompts used for 517x8=4,136 Stage-2
   GRPO rollouts) + 60 gc_self_replay rows. eval_grpo_3seed.json records lr=1.5e-05 matching offline_grpo_qwen3_4b_lora.yaml.
   Base 3-seed eval (seeds 42/1337/2026; tuned uses 42/43/44) is committed in eval_base_3seed.json (16/177 = 9.04% +/- 2.11%
-  pop SD ddof=0 / 2.59% sample SD ddof=1). Committed artifacts (4 files): competition/results/eval_base_3seed.json, competition/results/eval_grpo_3seed.json,
-  competition/results/gc_base.json, and competition/results/gc_final.json. Intermediate ablation figures (v2, v4, v5, and
-  extra.superseded_dapo_86group_ablation_pct=16.38%) are historical training-log records without standalone committed JSONs.
-  Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad:
-  10.25% -> 5.13%; custom_autograd_geglu_with_stochastic_depth_and_gradcheck: 10.00% -> 43.33%; custom_autograd_qk_rmsnorm_multihead_attention_backward:
-  0.00% -> 9.52%; expert_capacity_factor_dropless_scatter_gather_backward: 11.11% -> 38.89%; fused_kl_divergence_and_entropy_bonus_chunked_loss:
-  13.33% -> 33.33%; sequence_parallel_ring_attention_online_lse_merge: 4.76% -> 42.86%.'
+  pop SD ddof=0 / 2.59% sample SD ddof=1). Committed artifacts (5 files): competition/results/eval_base_3seed.json, competition/results/eval_grpo_3seed.json,
+  competition/results/gc_base.json, competition/results/gc_final.json, and competition/results/nebius_frontier_eval.json.
+  Intermediate ablation figures (v2, v4, v5, and extra.superseded_dapo_86group_ablation_pct=16.38%) are historical training-log
+  records without standalone committed JSONs. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates):
+  block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad: 10.25% -> 5.13%; custom_autograd_geglu_with_stochastic_depth_and_gradcheck:
+  10.00% -> 43.33%; custom_autograd_qk_rmsnorm_multihead_attention_backward: 0.00% -> 9.52%; expert_capacity_factor_dropless_scatter_gather_backward:
+  11.11% -> 38.89%; fused_kl_divergence_and_entropy_bonus_chunked_loss: 13.33% -> 33.33%; sequence_parallel_ring_attention_online_lse_merge:
+  4.76% -> 42.86%.'
 limitations: 'Selected checkpoint (28.25% pass, 98.87% syntax compile; 50/177 passes across seeds 42,43,44 at max_new_tokens=1536)
   was selected across iterative ablations evaluated on the 59-task held-out eval.jsonl (0% exact/family overlap, max 5-gram
   Jaccard 0.0234); earlier v2 achieved 22.60% pass / 97.74% syntax compile. Block-concatenation r=32+32->r=64 is algebraically
@@ -138,7 +140,10 @@ limitations: 'Selected checkpoint (28.25% pass, 98.87% syntax compile; 50/177 pa
   uses sample SD (statistics.stdev, ddof=1), so eval_base_3seed.json stores std_pass_rate_pct=2.59 (ddof=1; population ddof=0
   = 2.11%), whereas eval_grpo_3seed.json (recorded by the SageMaker GRPO harness via statistics.pstdev, ddof=0) stores pass_std_pct=4.45
   (ddof=0; sample ddof=1 = 5.45%). Using one consistent convention: population SD (ddof=0) is 2.11% base vs 4.45% tuned; sample
-  SD (ddof=1, as reproduced by evaluate.py) is 2.59% base vs 5.45% tuned.'
+  SD (ddof=1, as reproduced by evaluate.py) is 2.59% base vs 5.45% tuned. Host provenance disclosure: committed tuned artifacts
+  record AWS SageMaker paths (/opt/ml/...), whereas committed base evaluation JSONs (eval_base_3seed.json and gc_base*.json)
+  do not embed a host/instance-type field inside the JSON file itself and are therefore host-unverified by artifact metadata.
+  Nebius frontier comparator results are committed verbatim in competition/results/nebius_frontier_eval.json.'
 extra:
   model: Qwen/Qwen3-4B-Instruct-2507
   selected_stage: stage2_offline_grpo_93groups_composed_r64
