@@ -10,7 +10,7 @@
 
 ## Summary
 
-Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization for `meta-models/Muse-Glimmer-30B` (`0` edits to `scripts/benchmarks/reference/`), reaching **`1.8277x (+82.77%)`** geometric mean throughput across all 7 paired 3-repeat points (`1,587.6 -> 2,901.5 tok/s/GPU`, **`~2.00x (1.99x-2.00x)` (`3,100.0 tok/s`)** at `seq 4k, batch 1`, peak **`3,165.0 tok/s`** at `seq 2k, batch 1`) while unlocking all 3 base-OOM long-context points through **`32k` (`1,823.5 tok/s`, `91.86 GiB`, `3/3` zero-OOM)** — a **4x context length unlock** on `1x NVIDIA RTX 6000 PRO 96 GB`.
+Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization for `meta-models/Muse-Glimmer-30B` (`0` edits to `scripts/benchmarks/reference/`), reaching **`1.8277x (+82.77%)`** geometric mean throughput across all 7 paired 3-repeat points (`1,587.6 -> 2,901.5 tok/s/GPU`, **`~2.00x (1.99x-2.00x)` (`3,100.0 tok/s`)** at `seq 4k, batch 1`, peak **`3,165.0 tok/s`** at `seq 2k, batch 1`) while unlocking all 3 base-OOM long-context points through **`32k` (`1,804.0 tok/s`, `91.86 GiB`, `3/3` zero-OOM in `verify_32k.json` post-`5d094e91`; earlier `result.json` @ `44e69428` recorded `1,823.5 tok/s` with `head_oom=true` on 1 repeat)** — a **4x context length unlock** on `1x NVIDIA RTX 6000 PRO 96 GB`.
 
 ## What Changed and Why
 
@@ -47,12 +47,12 @@ Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization fo
 | v5 (QKVG Unpin + Rank-Space `o_proj`) | `1.6552x` | `1.8740x` (`4k b1`) | `8k b2` (`2216`), `16k b1` (`2086`), `32k b1` (`1800`) |
 | v6b (`BF16SavedLoRA` + Frozen Norm `grid=(N,)` + 4-Band GC) | `1.7079x` | `1.9393x` (`4k b1`, `3,002`) | `8k b2` (`2242.5`), `16k b1` (`2102.0`), `32k b1` (`1790.0`) |
 | v8 (52L Packed MLP Replay + SM120 AdamWBF16 + Deferred Clip + Vec QK-RoPE) | `1.7623x` | `1.9780x` (`4k b1`, `3,062`) | `8k b2` (`2308.0`), `16k b1` (`2158.0`), `32k b1` (`1802.0`) |
-| **v9 (Adaptive `FastCE` `_ChunkedFrozenHeadCESumFn` over 2.69 GB `lm_head`)** | **`1.8277x`** | **`2.0000x` (`4k b1`, `3,100` in `result.json`; `1.991x` / `3,086` in `verify_4k.json` at `safety=5.0`) / `3,165` (`2k b1`)** | **`8k b2` (`2337.0`), `16k b1` (`2187.0`), `32k b1` (`1823.5`, `3/3`)** |
+| **v9 (Adaptive `FastCE` `_ChunkedFrozenHeadCESumFn` over 2.69 GB `lm_head`)** | **`1.8277x`** | **`2.0000x` (`4k b1`, `3,100` in `result.json`; `1.991x` / `3,086` in `verify_4k.json` at `safety=5.0`) / `3,165` (`2k b1`)** | **`8k b2` (`2337.0`), `16k b1` (`2187.0`), `32k b1` (`1,823.5` in `result.json` @ `44e69428` with 1-repeat OOM; `1,804.0`, `3/3` zero-OOM in `verify_32k.json` post-`5d094e91`)** |
 
 ## Platforms used
 
 - **Modal** (`modal`): B200 `8k-32k` VRAM & step-time verification (`-42.71 GiB` at `32k`) and Triton numerical parity testing.
-- **AWS SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge` single-GPU pinned)**: Full 10-point 3-repeat interleaved benchmark sweeps (`v2 -> v3 -> v4 -> v5 -> v6b -> v8 -> v9`, `1.8277x` geomean, `~2.00x (1.99x-2.00x)` at `4k b1`, `3,165 tok/s` peak, all 10/10 points `3/3` zero-OOM including `32k b1` at `91.86 GiB`).
+- **AWS SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge` single-GPU pinned)**: Full 10-point 3-repeat interleaved benchmark sweeps (`v2 -> v3 -> v4 -> v5 -> v6b -> v8 -> v9`, `1.8277x` geomean, `~2.00x (1.99x-2.00x)` at `4k b1`, `3,165 tok/s` peak, `9/10` points `3/3` zero-OOM in `result.json` (`44e69428`, 1-repeat OOM at `32k b1`) + `32k b1` `3/3` zero-OOM (`1,804.0 tok/s`, `head_oom=false`) in `verify_32k.json` (post-`5d094e91`) at `91.86 GiB`).
 - **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## Reproduction
