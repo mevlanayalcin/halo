@@ -26,11 +26,11 @@ Every row passed all reference checks (`inputs ok, batch_digests ok`, bit-exact 
 | Reference Row | Base | Ours (`opt-hf`) | Speedup |
 |---|---:|---:|---:|
 | `qwen3-4b-data-processing-cpu16` (primary) | 1,517.2 rows/s | **62,656.6 rows/s** | **41.30×** |
-| `mistral-small-4-data-processing-cpu16` | 1,903.8 rows/s | **73,800.7 rows/s** | **38.77×** |
+| `mistral-small-4-data-processing-cpu16` | 1,903.8 rows/s | **73,800.7 rows/s** | **38.76×** |
 | `inkling2-small-data-processing-cpu16` | 1,859.0 rows/s | **67,521.9 rows/s** | **36.32×** |
 | `gpt-oss-20b-data-processing-cpu16` | 2,036.9 rows/s | **68,587.1 rows/s** | **33.67×** |
 | `gemma4-26b-a4b-data-processing-cpu16` | 1,796.9 rows/s | **42,789.9 rows/s** | **23.81×** |
-| `nemotron-3.5-lightning-data-processing-cpu16` | 568.6 rows/s | **57,077.6 rows/s** | **100.39×** |
+| `nemotron-3.5-lightning-data-processing-cpu16` | 568.6 rows/s | **57,077.6 rows/s** | **100.38×** |
 | `qwen3-4b-tokenization-cpu16` | 1.65M tok/s | **103.54M tok/s** | **62.81×** |
 | `gpt-oss-20b-tokenization-cpu16` | 1.61M tok/s | **120.34M tok/s** | **74.81×** |
 | `inkling2-small-tokenization-cpu16` | 2.06M tok/s | **159.17M tok/s** | **77.29×** |
@@ -80,7 +80,7 @@ Unit tests (verified live on HEAD): `120 passed, 58 skipped` across 12 data-prep
 
 - **Manifest `run.command` (matches `competition/submission.yaml`):** `python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16` (full 3-repeat comparison: `python scripts/benchmarks/reference/compare.py run qwen3-4b-data-processing-cpu16 --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3`).
 - **Base VRAM note:** In `qwen3-4b-offline-grpo-1gpu` (`competition/results/qwen3_offline_grpo_v6_result.json` & `v7_result.json`), base peak VRAM is `31.43 GiB` at both b1 and b8 because base accumulates micro-batches of 1.
-- **Noisy-baseline caveat:** Non-noisy EuroHPC Vega rows (9/12) span `23.81x–41.30x` (data-processing) and `62.81x–86.75x` (tokenization); **3** secondary Vega rows saw slower base throughput on shared CPU nodes: `nemotron-3.5-lightning-data-processing-cpu16` (`100.39x`), `gemma4-26b-a4b-tokenization-cpu16` (`127.88x`), and `nemotron-3.5-lightning-tokenization-cpu16` (`320.22x`). Live HF Jobs `cpu-xl` re-verification at current HEAD hit `67,159 rows/s` (`29.56x`) and `238.19M tok/s` (`89.83x`) with `inputs ok, batch_digests ok`.
+- **Noisy-baseline caveat:** Non-noisy EuroHPC Vega rows (9/12) span `23.81x–41.30x` (data-processing) and `62.81x–86.75x` (tokenization); **3** secondary Vega rows saw slower base throughput on shared CPU nodes: `nemotron-3.5-lightning-data-processing-cpu16` (`100.38x`), `gemma4-26b-a4b-tokenization-cpu16` (`127.88x`), and `nemotron-3.5-lightning-tokenization-cpu16` (`320.22x`). Live HF Jobs `cpu-xl` re-verification at current HEAD hit `67,159 rows/s` (`29.56x`) and `238.19M tok/s` (`89.83x`) with `inputs ok, batch_digests ok`.
 - **Committed artifacts:** `competition/results/opt_hf_cpu16_summary.json`, `competition/results/qwen3_offline_grpo_v7_result.json`, `competition/results/qwen3_offline_grpo_v6_result.json`.
 
 - **Exact branch scope (`27` files):** 27 changed files total: 9 data-pipeline files for the primary opt-hf track (halo/data/preprocessed/fast_prep_engine.py, halo/data/preprocessed/preparation.py, halo/data/preprocessed/prepare_dataset_tool.py, halo/data/preprocessed/tokenization.py, halo/data/chat_render.py, halo/data/pipeline/coordinated_map.py, halo/data/pipeline/text_rows.py, halo/data/sources/loading.py, halo/entrypoints/data_setup.py), 11 secondary Qwen3/GRPO GPU kernel & trainer files (halo/kernels/head_logprobs.py, halo/kernels/qwen3_fused.py, halo/model_loading/liger/cross_entropy.py, halo/model_loading/model_preparation.py, halo/models/families/qwen3.py, halo/models/head_transform.py, halo/optimizers/adamw_bf16.py, halo/trainers/grpo/logprob_scoring.py, halo/trainers/grpo/offline/trainer.py, halo/trainers/parallelism/grad_clipping.py, halo/trainers/parallelism/mode_setup.py), 1 SM120 test update (tests/cpu/optimizers/test_adamw_bf16_fused_launch.py), 1 config doc (agent-docs/reference/configuration-reference.md), and 5 submission/artifact files (submission.yaml, SUBMISSION.md, 3 committed JSONs under competition/results/).
