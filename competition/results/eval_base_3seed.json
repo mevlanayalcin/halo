@@ -1,289 +1,283 @@
 {
   "model": "Qwen/Qwen3-4B-Instruct-2507",
   "adapter": null,
-  "eval_data": "/content/work/ft_hf/data/eval.jsonl",
-  "n_tasks": 163,
+  "eval_data": "competition/ft_hf/data/eval.jsonl",
+  "n_tasks": 59,
   "seeds": [
     42,
     1337,
     2026
   ],
-  "mean_pass_rate_pct": 16.97,
-  "std_pass_rate_pct": 0.36,
+  "mean_pass_rate_pct": 9.04,
+  "std_pass_rate_pct": 2.59,
   "per_seed": [
     {
       "seed": 42,
-      "n_tasks": 163,
-      "compiled": 87,
-      "passed": 28,
-      "compile_rate_pct": 53.37,
-      "pass_rate_pct": 17.18,
+      "n_tasks": 59,
+      "compiled": 42,
+      "passed": 4,
+      "compile_rate_pct": 71.19,
+      "pass_rate_pct": 6.78,
       "by_family_pct": {
-        "attention_gqa_sink_rope": 0.0,
-        "block_scaled_quant": 40.0,
-        "chunked_loss_logprobs": 0.0,
-        "custom_autograd_act": 25.0,
-        "custom_autograd_norm": 0.0,
-        "kernel_parity_bugfix": 29.17,
-        "moe_routing_dispatch": 52.94,
-        "packed_doc_isolation": 11.76
+        "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad": 7.69,
+        "custom_autograd_geglu_with_stochastic_depth_and_gradcheck": 10.0,
+        "custom_autograd_qk_rmsnorm_multihead_attention_backward": 0.0,
+        "expert_capacity_factor_dropless_scatter_gather_backward": 8.33,
+        "fused_kl_divergence_and_entropy_bonus_chunked_loss": 10.0,
+        "sequence_parallel_ring_attention_online_lse_merge": 0.0
       },
-      "elapsed_s": 1498.4,
+      "elapsed_s": 87.0,
       "failures_sample": [
         {
-          "task_id": "eval_f1_0000",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
-        },
-        {
-          "task_id": "eval_f1_0001",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
-        },
-        {
-          "task_id": "eval_f1_0002",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
-        },
-        {
-          "task_id": "eval_f1_0003",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
-        },
-        {
-          "task_id": "eval_f1_0004",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
-        },
-        {
-          "task_id": "eval_f1_0005",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
-        },
-        {
-          "task_id": "eval_f1_0006",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
-        },
-        {
-          "task_id": "eval_f1_0007",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0000",
+          "family": "custom_autograd_qk_rmsnorm_multihead_attention_backward",
           "compiled": true,
           "passed": false,
-          "error": "Greatest relative difference: 1540.739501953125 at index (2, 21, 83) (up to 0.03 allowed)"
+          "error": "AttributeError: 'NoneType' object has no attribute 'saved_tensors'"
         },
         {
-          "task_id": "eval_f1_0008",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0001",
+          "family": "custom_autograd_qk_rmsnorm_multihead_attention_backward",
           "compiled": false,
           "passed": false,
           "error": "SyntaxError: invalid syntax (line 1)"
         },
         {
-          "task_id": "eval_f1_0009",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0002",
+          "family": "custom_autograd_qk_rmsnorm_multihead_attention_backward",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "ft-hf_ev_0003",
+          "family": "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "ft-hf_ev_0004",
+          "family": "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "ft-hf_ev_0005",
+          "family": "custom_autograd_geglu_with_stochastic_depth_and_gradcheck",
+          "compiled": true,
+          "passed": false,
+          "error": "RuntimeError: expand(torch.FloatTensor{[2, 4, 6, 6, 1]}, size=[-1, -1, -1, 4]): the number of sizes provided (4) must be greater or equal to the number of dimensions in the tensor (5)"
+        },
+        {
+          "task_id": "ft-hf_ev_0006",
+          "family": "sequence_parallel_ring_attention_online_lse_merge",
+          "compiled": true,
+          "passed": false,
+          "error": " * (Tensor input, int dim, bool keepdim = False, *, tuple of Tensors out = None)"
+        },
+        {
+          "task_id": "ft-hf_ev_0007",
+          "family": "sequence_parallel_ring_attention_online_lse_merge",
+          "compiled": true,
+          "passed": false,
+          "error": "Greatest relative difference: 5.513349533081055 at index (1, 5) (up to 1e-05 allowed)"
+        },
+        {
+          "task_id": "ft-hf_ev_0009",
+          "family": "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad",
           "compiled": false,
           "passed": false,
           "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "ft-hf_ev_0010",
+          "family": "expert_capacity_factor_dropless_scatter_gather_backward",
+          "compiled": true,
+          "passed": false,
+          "error": "NameError: name 'math' is not defined. Did you forget to import 'math'?"
         }
       ]
     },
     {
       "seed": 1337,
-      "n_tasks": 163,
-      "compiled": 92,
-      "passed": 27,
-      "compile_rate_pct": 56.44,
-      "pass_rate_pct": 16.56,
+      "n_tasks": 59,
+      "compiled": 39,
+      "passed": 7,
+      "compile_rate_pct": 66.1,
+      "pass_rate_pct": 11.86,
       "by_family_pct": {
-        "attention_gqa_sink_rope": 0.0,
-        "block_scaled_quant": 40.0,
-        "chunked_loss_logprobs": 0.0,
-        "custom_autograd_act": 20.83,
-        "custom_autograd_norm": 0.0,
-        "kernel_parity_bugfix": 29.17,
-        "moe_routing_dispatch": 41.18,
-        "packed_doc_isolation": 23.53
+        "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad": 7.69,
+        "custom_autograd_geglu_with_stochastic_depth_and_gradcheck": 10.0,
+        "custom_autograd_qk_rmsnorm_multihead_attention_backward": 0.0,
+        "expert_capacity_factor_dropless_scatter_gather_backward": 16.67,
+        "fused_kl_divergence_and_entropy_bonus_chunked_loss": 20.0,
+        "sequence_parallel_ring_attention_online_lse_merge": 14.29
       },
-      "elapsed_s": 1499.1,
+      "elapsed_s": 86.1,
       "failures_sample": [
         {
-          "task_id": "eval_f1_0000",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0000",
+          "family": "custom_autograd_qk_rmsnorm_multihead_attention_backward",
+          "compiled": true,
+          "passed": false,
+          "error": "TypeError: allclose(): argument 'input' (position 1) must be Tensor, not tuple"
+        },
+        {
+          "task_id": "ft-hf_ev_0001",
+          "family": "custom_autograd_qk_rmsnorm_multihead_attention_backward",
+          "compiled": true,
+          "passed": false,
+          "error": "TypeError: custom_multihead_attention_backward() missing 1 required positional argument: 'v'"
+        },
+        {
+          "task_id": "ft-hf_ev_0002",
+          "family": "custom_autograd_qk_rmsnorm_multihead_attention_backward",
           "compiled": false,
           "passed": false,
           "error": "SyntaxError: invalid syntax (line 1)"
         },
         {
-          "task_id": "eval_f1_0001",
-          "family": "custom_autograd_norm",
-          "compiled": true,
-          "passed": false,
-          "error": "Greatest relative difference: 1924.4061279296875 at index (2, 13, 145) (up to 0.03 allowed)"
-        },
-        {
-          "task_id": "eval_f1_0002",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0003",
+          "family": "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad",
           "compiled": false,
           "passed": false,
           "error": "SyntaxError: invalid syntax (line 1)"
         },
         {
-          "task_id": "eval_f1_0003",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0004",
+          "family": "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad",
           "compiled": true,
           "passed": false,
-          "error": "Greatest relative difference: 3940.92724609375 at index (0, 38, 8) (up to 0.03 allowed)"
+          "error": "IndexError: The shape of the mask [5, 5] at index 0 does not match the shape of the indexed tensor [2, 5, 5] at index 0"
         },
         {
-          "task_id": "eval_f1_0004",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0005",
+          "family": "custom_autograd_geglu_with_stochastic_depth_and_gradcheck",
           "compiled": true,
           "passed": false,
-          "error": "RuntimeError: The size of tensor a (112) must match the size of tensor b (43) at non-singleton dimension 2"
+          "error": "AssertionError: expert_dim must equal head dimension"
         },
         {
-          "task_id": "eval_f1_0005",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0006",
+          "family": "sequence_parallel_ring_attention_online_lse_merge",
           "compiled": true,
           "passed": false,
-          "error": "TypeError: save_for_backward can only save variables, but argument 4 is of type float"
+          "error": "RuntimeError: The size of tensor a (16) must match the size of tensor b (3) at non-singleton dimension 1"
         },
         {
-          "task_id": "eval_f1_0006",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0007",
+          "family": "sequence_parallel_ring_attention_online_lse_merge",
+          "compiled": true,
+          "passed": false,
+          "error": "Greatest relative difference: 5.513349533081055 at index (1, 5) (up to 1e-05 allowed)"
+        },
+        {
+          "task_id": "ft-hf_ev_0009",
+          "family": "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad",
           "compiled": false,
           "passed": false,
           "error": "SyntaxError: invalid syntax (line 1)"
         },
         {
-          "task_id": "eval_f1_0007",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
-        },
-        {
-          "task_id": "eval_f1_0008",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
-        },
-        {
-          "task_id": "eval_f1_0009",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0010",
+          "family": "expert_capacity_factor_dropless_scatter_gather_backward",
           "compiled": true,
           "passed": false,
-          "error": "Greatest relative difference: 1718.4886474609375 at index (1, 1, 34) (up to 0.03 allowed)"
+          "error": "NameError: name 'math' is not defined. Did you forget to import 'math'?"
         }
       ]
     },
     {
       "seed": 2026,
-      "n_tasks": 163,
-      "compiled": 88,
-      "passed": 28,
-      "compile_rate_pct": 53.99,
-      "pass_rate_pct": 17.18,
+      "n_tasks": 59,
+      "compiled": 41,
+      "passed": 5,
+      "compile_rate_pct": 69.49,
+      "pass_rate_pct": 8.47,
       "by_family_pct": {
-        "attention_gqa_sink_rope": 0.0,
-        "block_scaled_quant": 40.0,
-        "chunked_loss_logprobs": 4.0,
-        "custom_autograd_act": 20.83,
-        "custom_autograd_norm": 0.0,
-        "kernel_parity_bugfix": 29.17,
-        "moe_routing_dispatch": 47.06,
-        "packed_doc_isolation": 17.65
+        "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad": 15.38,
+        "custom_autograd_geglu_with_stochastic_depth_and_gradcheck": 10.0,
+        "custom_autograd_qk_rmsnorm_multihead_attention_backward": 0.0,
+        "expert_capacity_factor_dropless_scatter_gather_backward": 8.33,
+        "fused_kl_divergence_and_entropy_bonus_chunked_loss": 10.0,
+        "sequence_parallel_ring_attention_online_lse_merge": 0.0
       },
-      "elapsed_s": 1497.3,
+      "elapsed_s": 86.5,
       "failures_sample": [
         {
-          "task_id": "eval_f1_0000",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0000",
+          "family": "custom_autograd_qk_rmsnorm_multihead_attention_backward",
           "compiled": false,
           "passed": false,
           "error": "SyntaxError: invalid syntax (line 1)"
         },
         {
-          "task_id": "eval_f1_0001",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0001",
+          "family": "custom_autograd_qk_rmsnorm_multihead_attention_backward",
           "compiled": true,
           "passed": false,
-          "error": "RuntimeError: Function CustomLlamaRMSNormBackward returned an invalid gradient at index 1 - got [3, 43, 1] but expected shape compatible with [176]"
+          "error": "TypeError: custom_multihead_attention_backward() missing 1 required positional argument: 'grad_output'"
         },
         {
-          "task_id": "eval_f1_0002",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0002",
+          "family": "custom_autograd_qk_rmsnorm_multihead_attention_backward",
           "compiled": true,
           "passed": false,
-          "error": "TypeError: save_for_backward can only save variables, but argument 4 is of type float"
+          "error": "AssertionError"
         },
         {
-          "task_id": "eval_f1_0003",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0003",
+          "family": "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad",
+          "compiled": true,
+          "passed": false,
+          "error": "AssertionError"
+        },
+        {
+          "task_id": "ft-hf_ev_0004",
+          "family": "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad",
+          "compiled": true,
+          "passed": false,
+          "error": "RuntimeError: The expanded size of the tensor (1) must match the existing size (2) at non-singleton dimension 1.  Target sizes: [2, 1, 5].  Tensor sizes: [2, 5]"
+        },
+        {
+          "task_id": "ft-hf_ev_0005",
+          "family": "custom_autograd_geglu_with_stochastic_depth_and_gradcheck",
           "compiled": false,
           "passed": false,
           "error": "SyntaxError: invalid syntax (line 1)"
         },
         {
-          "task_id": "eval_f1_0004",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0006",
+          "family": "sequence_parallel_ring_attention_online_lse_merge",
           "compiled": true,
           "passed": false,
-          "error": "Greatest relative difference: 7058.484375 at index (2, 23, 79) (up to 0.03 allowed)"
+          "error": "NameError: name 'q' is not defined"
         },
         {
-          "task_id": "eval_f1_0005",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0007",
+          "family": "sequence_parallel_ring_attention_online_lse_merge",
           "compiled": true,
           "passed": false,
-          "error": "RuntimeError: function CustomGemmaRMSBackward returned an incorrect number of gradients (expected 3, got 2)"
+          "error": "Greatest relative difference: 5.513349533081055 at index (1, 5) (up to 1e-05 allowed)"
         },
         {
-          "task_id": "eval_f1_0006",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0009",
+          "family": "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad",
           "compiled": false,
           "passed": false,
           "error": "SyntaxError: invalid syntax (line 1)"
         },
         {
-          "task_id": "eval_f1_0007",
-          "family": "custom_autograd_norm",
+          "task_id": "ft-hf_ev_0010",
+          "family": "expert_capacity_factor_dropless_scatter_gather_backward",
           "compiled": true,
           "passed": false,
-          "error": "Greatest relative difference: 632.6503295898438 at index (2, 21, 83) (up to 0.03 allowed)"
-        },
-        {
-          "task_id": "eval_f1_0008",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
-        },
-        {
-          "task_id": "eval_f1_0009",
-          "family": "custom_autograd_norm",
-          "compiled": false,
-          "passed": false,
-          "error": "SyntaxError: invalid syntax (line 1)"
+          "error": "NameError: name 'math' is not defined. Did you forget to import 'math'?"
         }
       ]
     }
   ],
-  "total_elapsed_s": 4529.7
+  "total_elapsed_s": 261.8
 }

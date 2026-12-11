@@ -10,7 +10,7 @@
 ## Method Summary
 
 Post-trains `Qwen/Qwen3-4B-Instruct-2507` in a two-stage unmodified Halo 1.3.0 pipeline (`sft.py` -> `grpo/offline.py`):
-1. **Stage-1 Style-Matched On-Policy RFT (`sft.py`)**: Full-linear LoRA (`q/k/v/o/gate/up/down`, `r=32`, `alpha=64`, `lr=6e-5`, `3` epochs) on `705` zero-contamination style-matched PyTorch kernel/autograd rows (`120` original + `356` mutant-killed + `gradcheck`-verified AWS Bedrock tasks across `60` disjoint families + `173` sandbox-verified on-policy solutions + `60` GC replay rows; `0` exact/family/conceptual overlap, `max 5-gram Jaccard = 0.0234`), reaching `24.86% +/- 1.60%` (`100%` syntax, `87.77%` GC).
+1. **Stage-1 Style-Matched On-Policy RFT (`sft.py`)**: Full-linear LoRA (`q/k/v/o/gate/up/down`, `r=32`, `alpha=64`, `lr=6e-5`, `3` epochs) on `705` zero-contamination style-matched PyTorch kernel/autograd rows (`120` original + `356` mutant-killed + `gradcheck`-verified AWS Bedrock tasks across `60` disjoint families + `169` sandbox-verified on-policy solutions + `60` GC replay rows; `0` exact/family/conceptual overlap, `max 5-gram Jaccard = 0.0234`), reaching `24.86% +/- 1.60%` (`100%` syntax, `87.77%` GC).
 2. **Stage-2 Halo 1.3.0 Offline GRPO RLVR (`scripts/training/grpo/offline.py`)**: Generates `4,136` on-policy rollouts (`8` per task across `517` disjoint verifiable tasks), grades every completion live in a PyTorch + `torch.autograd.gradcheck` execution sandbox (`1.0` pass / `0.0` fail), extracts all `93` pure mixed-outcome groups (`0 < pass < 8`, `1.22 MB`), and optimizes with Halo's native `OfflineGRPOTrainer` (`loss_type: grpo`, `advantage_method: z_norm`, `kl_beta: 0.04`, `use_chunked_grpo_logprobs: true`, `r=32`, `lr=1.5e-5`, `2` epochs, `736.0s`).
 3. **algebraically exact block-concatenated LoRA Composition**: Composes the Stage-1 `r=32` adapter and Stage-2 GRPO `r=32` adapter via exact block concatenation ($B = [B_1, B_2], A = [A_1; A_2]$) into a single standard PEFT `r=64, alpha=128` adapter that loads directly onto unmodified `Qwen/Qwen3-4B-Instruct-2507` with exact linear weight sum in real arithmetic (BF16 rounding occurs at Stage-1 merge).
 
@@ -18,7 +18,7 @@ Post-trains `Qwen/Qwen3-4B-Instruct-2507` in a two-stage unmodified Halo 1.3.0 p
 
 | Metric | Base (`Qwen3-4B`) | Stage-1 v4 RFT | **Selected v6 Offline GRPO (`r=64`)** | Delta vs Base |
 | :--- | ---: | ---: | ---: | ---: |
-| 3-seed disjoint held-out PyTorch + `gradcheck` pass rate | 9.04% +/- 1.60% | 24.86% +/- 1.60% | **28.25% +/- 4.45%** | **+19.21 pp (3.13x)** |
+| 3-seed disjoint held-out PyTorch + `gradcheck` pass rate | 9.04% +/- 2.59% | 24.86% +/- 1.60% | **28.25% +/- 4.45%** | **+19.21 pp (3.13x)** |
 | Per-seed pass rate (seeds `42` / `43` / `44`) | 10.17% / 10.17% / 6.78% | 23.73% / 23.73% / 27.12% | **32.20% / 22.03% / 30.51%** | — |
 | Valid Python syntax rate (`177` runs) | 83.62% | 100.00% | **98.87% (175/177)** | **+15.25 pp** |
 | 4-pillar general capability macro avg | 84.77% | 87.77% | **87.77%** | **+3.00 pp (0 regressions)** |
@@ -35,7 +35,7 @@ Per-family 3-seed mean execution pass rate (`59` disjoint held-out tasks, zero c
 
 | Variant | Method & Corpus | Disjoint held-out 59-Task `eval.jsonl` (3-Seed) | Valid Syntax | 4-Pillar GC (Base 84.77%) | Outcome |
 |---|---|---:|---:|---:|---|
-| Base `Qwen3-4B-Instruct-2507` | None | `9.04% +/- 1.60%` | `83.62%` | `84.77%` | Baseline |
+| Base `Qwen3-4B-Instruct-2507` | None | `9.04% +/- 2.59%` | `68.93%` | `84.77%` | Baseline |
 | v2 Prior Best | SFT (`720` rows) | `22.60% +/- 2.11%` | `97.74%` | `87.12%` | Prior incumbent |
 | v4 Hybrid (`armB`) | Diluted mixed style | `18.64%` | `98.87%` | — | Rejected (style mismatch) |
 | v4 Style-Matched RFT (`armA`) | `705` pure style-matched rows (`r=32`) | `24.86% +/- 1.60%` | `100.00%` | `87.77%` | Stage-1 champion |
@@ -84,4 +84,4 @@ python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507 --adapt
 - `competition/results/eval_grpo_3seed.json`, `competition/results/gc_base.json`, `competition/results/gc_final.json`.
 
 - **Evaluation provenance:** The 59-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants.
-- **Committed artifacts & metadata notes:** `competition/results/eval_base_3seed.json` (Base `9.04%`), `competition/results/eval_grpo_3seed.json` (note: JSON top-level `lr: 0.0` is an unset evaluator CLI default; actual Stage-2 recipe `offline_grpo_qwen3_4b_lora.yaml` uses `lr=1.5e-5`), `competition/results/gc_base.json` (`84.77%`), and `competition/results/gc_final.json` (`87.77%`).
+- **Committed artifacts (`4` files):** `competition/results/eval_base_3seed.json` (Base `16/177 = 9.04% +/- 2.59%`, seeds `42/1337/2026`), `competition/results/eval_grpo_3seed.json` (Tuned `50/177 = 28.25% +/- 4.45%`, `lr=1.5e-05`, seeds `42/43/44`), `competition/results/gc_base.json` (`84.77%`), and `competition/results/gc_final.json` (`87.77%`).
