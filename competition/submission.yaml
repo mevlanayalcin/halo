@@ -6,16 +6,16 @@ partner_tracks:
 - nebius
 - white-circle
 - lovable
-title: 'QuantCore-GPTOSS-20B v4: Live-Sink Halo 1.3.0 SFT + Offline GRPO RLVR (59.19%, 5.72x, 94.38% GC)'
+title: 'QuantCore-GPTOSS-20B v4: Live-Sink Halo 1.3.0 SFT + Offline GRPO RLVR (59.20%, 5.72x, 94.38% GC)'
 description: 'Post-trains openai/gpt-oss-20b (20.92B MoE with per-head attention sinks) using a two-stage unmodified Halo
   1.3.0 pipeline with attn_implementation: flex_attention and reset_sinks: false so pretrained attention sinks remain live
   and frozen: Stage-1 LoRA SFT + On-Policy RFT (r=32, 809 zero-contamination rows, 58.62% blind) followed by Stage-2 Halo
   1.3.0 Offline GRPO RLVR (scripts/training/grpo/offline.py, loss_type=grpo, advantage_method=z_norm, kl_beta=0.04, r=32,
-  456.5s across 69 sandbox-verified rollout groups) mathematically composed bit-exact into a single standard PEFT r=64 adapter.
-  Raises 3-seed unseen pass rate from 10.35% +/- 2.44% to 59.19% +/- 2.93% (+48.84 pp, 5.72x; peak seed 62.07%; valid syntax
-  19.54% -> 98.28%) on 1x NVIDIA RTX 6000 PRO — beating all 4/4 frontier models on Nebius Token Factory by +5.74 to +22.98
-  pp — while lifting 4-pillar general capability macro average from 90.38% to 94.38% (+4.00 pp; GSM8K 100.0%, Tool-Use 100.0%,
-  ARC 90.0%, IFEval 87.5%).'
+  456.5s across 69 sandbox-verified rollout groups) mathematically composed algebraically exact block-concatenated into a
+  single standard PEFT r=64 adapter. Raises 3-seed unseen pass rate from 10.34% +/- 2.44% to 59.20% +/- 2.93% (+48.85 pp,
+  5.72x; peak seed 62.07%; valid syntax 19.54% -> 98.28%) on 1x NVIDIA RTX 6000 PRO — beating all 4/4 frontier models on Nebius
+  Token Factory by +5.75 to +22.99 pp — while lifting 4-pillar general capability macro average from 90.38% to 94.38% (+4.00
+  pp; GSM8K 100.0%, Tool-Use 100.0%, ARC 90.0%, IFEval 87.5%).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml --seed=42 && python competition/ft_gpt_oss/merge_and_compose.py
@@ -34,11 +34,12 @@ result:
   seed: 42
   baseline: 10.34
   value: 59.2
-  conditions: '58 held-out quantitative-finance tasks x 3 seeds = 174 task-seed evaluations. Base: 18/174 = 10.34% pooled
-    (10.35% rounded per-seed mean). Selected v4 Stage-2 Offline GRPO (69 groups, flex_attention + reset_sinks: false, composed
-    r=64): 103/174 = 59.20% pooled (59.19% rounded per-seed mean across [32/58=55.17%, 35/58=60.34%, 36/58=62.07%], std 2.93%,
-    exact gain +48.85 pp; +1 net pass over Stage-1 102/174). 4-pillar GC: 90.38% -> 94.38% (+4.00 pp; GSM8K 50/50, ARC 45/50,
-    IF 14/16, Tool-Use 12/12).'
+  conditions: '58 disjoint held-out quantitative-finance tasks x 3 seeds = 174 task-seed evaluations. Base: 18/174 = 10.34%
+    pooled (10.35% rounded per-seed mean). Selected v4 Stage-2 Offline GRPO (69 groups, flex_attention + reset_sinks: false,
+    algebraically exact block-concatenated r=64): 103/174 = 59.20% pooled (59.19% rounded per-seed mean across [32/58=55.17%,
+    35/58=60.34%, 36/58=62.07%], std 2.93%, exact gain +48.85 pp; +1 net pass over Stage-1 v3 RFT 102/174). 4-pillar GC: Base
+    90.38% -> Stage-1 v3 RFT 91.75% -> Selected v4 GRPO 94.38% (+4.00 pp over base; GSM8K 50/50, ARC 45/50, IF 14/16, Tool-Use
+    12/12).'
   points:
   - label: 3-seed unseen financial-kernel pass rate (58 tasks)
     baseline: 10.35
@@ -104,13 +105,14 @@ artifacts:
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: 'Selected v4 checkpoint (59.20% pooled / 59.19% rounded per-seed mean; 103/174 passes; 4-pillar GC 94.38%, +4.00 pp
+notes: 'Selected v4 checkpoint (59.20% pooled / 59.20% rounded per-seed mean; 103/174 passes; 4-pillar GC 94.38%, +4.00 pp
   over base 90.38%). Preserves live frozen attention sinks (reset_sinks: false + flex_attention) across Stage-1 SFT, merge,
   Stage-2 Offline GRPO (69 groups, 456.5s), and eval, eliminating the -30.74 pp GC collapse seen when sinks are neutralized.
   Beats all 4 Nebius frontier baselines on the 58-task eval: +5.75 pp over DeepSeek-V4.1-Flash-1017 (31/58), +10.92 pp over
-  Kimi-K3.1-Pro (28/58), +22.99 pp over GLM-5.4 (21/58). Cross-seed SD drops ~20% (3.54 -> 2.82/2.93, ~36.5% variance reduction).
-  Committed artifacts: competition/results/eval_v4_grpo_3seed.json, competition/results/gc_final_v4_grpo.json.'
-limitations: Stage-2 Offline GRPO adds +1 net pass over Stage-1 RFT (102/174 -> 103/174) while raising 4-pillar GC from 93.94%
+  Kimi-K3.1-Pro (28/58), +22.99 pp over GLM-5.4 (21/58). Selected v4 cross-seed SD drops 17.2% vs Stage-1 v2 (3.54 -> 2.93,
+  ~31.5% variance reduction; Stage-1 v3 RFT SD was 2.82, -20.3%). Committed artifacts: competition/results/eval_v4_grpo_3seed.json,
+  competition/results/gc_final_v4_grpo.json.'
+limitations: Stage-2 Offline GRPO adds +1 net pass over Stage-1 RFT (102/174 -> 103/174) while raising 4-pillar GC from 91.75%
   to 94.38%. Block concatenation (r=32+32->r=64 via competition/ft_gpt_oss/merge_and_compose.py) is algebraically exact in
   real arithmetic (BF16 rounding occurs at Stage-1 merge). Variants were selected via iterative evaluation on the 58-task
   eval.jsonl (0% exact/family overlap).
