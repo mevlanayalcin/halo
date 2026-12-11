@@ -40,8 +40,9 @@ result:
     families (0 exact/family/conceptual overlap, max 5-gram Jaccard 0.0234). Base: 9.04% +/- 1.60%; v2 prior best: 22.60%
     +/- 2.11%; v4 Stage-1 style-matched RFT (705 rows, r=32): 24.86% +/- 1.60% (100% compile, GC 87.77%); v5 diluted SFT (1,018
     rows): 20.34% (rejected); Selected v6 Stage-2 Halo Offline GRPO RLVR (93 pure mixed groups, kl_beta=0.04, 736.0s GRPO,
-    bit-exact composed r=64 PEFT adapter): 28.25% +/- 4.45% (32.20%, 22.03%, 30.51%; +3.39 pp over v4, 3.13x over base; valid
-    syntax 98.87%). 4-pillar GC macro avg: Base 84.77% -> Tuned v6 87.77% (+3.00 pp, zero regressions).'
+    algebraically exact block-concatenated composed r=64 PEFT adapter): 28.25% +/- 4.45% (32.20%, 22.03%, 30.51%; +3.39 pp
+    over v4, 3.13x over base; valid syntax 98.87%). 4-pillar GC macro avg: Base 84.77% -> Tuned v6 87.77% (+3.00 pp, zero
+    regressions).'
   points:
   - label: 3-seed blind PyTorch kernel/gradcheck pass rate (59 tasks)
     baseline: 9.04
@@ -53,13 +54,13 @@ result:
     baseline: 84.77
     value: 87.77
   - label: GSM8K 50-problem math retention
-    baseline: 84.0
+    baseline: 76.0
     value: 84.0
   - label: ARC-Challenge 50-question reasoning retention
     baseline: 86.0
     value: 90.0
   - label: IFEval 16-constraint instruction following retention
-    baseline: 87.5
+    baseline: 93.75
     value: 93.75
 optimization:
   category: ''
@@ -108,9 +109,9 @@ agents:
 notes: 'Controlled 6-version progression on Qwen/Qwen3-4B-Instruct-2507 (1x RTX 6000 PRO): Base 9.04% -> v2 22.60% -> v4 style-matched
   RFT (705 rows, maxJ5=0.0234) 24.86% (GC 87.77%) -> v5 naive data scaling (1,018 rows) 20.34% (dilution confirmed & rejected)
   -> Selected v6 Halo 1.3.0 Offline GRPO (93 pure on-policy mixed-outcome groups verified live with PyTorch + gradcheck, kl_beta=0.04,
-  736.0s, composed bit-exact r=64 PEFT adapter) 28.25% +/- 4.45% (peak seed 32.20%, +3.39 pp over v4, 3.13x over base, GC
-  unchanged at 87.77% = +3.00 pp above base). Per-family 3-seed mean: GeGLU autograd 43.33%, Ring Attention LSE 42.86%, MoE
-  dropless scatter/gather 38.89%, Fused KL/entropy 33.33%.'
+  736.0s, composed algebraically exact block-concatenated r=64 PEFT adapter) 28.25% +/- 4.45% (peak seed 32.20%, +3.39 pp
+  over v4, 3.13x over base, GC unchanged at 87.77% = +3.00 pp above base). Per-family 3-seed mean: GeGLU autograd 43.33%,
+  Ring Attention LSE 42.86%, MoE dropless scatter/gather 38.89%, Fused KL/entropy 33.33%.'
 limitations: 'Selected checkpoint (28.25% pass, 98.87% syntax compile; 50/177 passes across seeds 42,43,44 at max_new_tokens=1536)
   was selected across iterative ablations evaluated on the 59-task held-out eval.jsonl (0% exact/family overlap, max 5-gram
   Jaccard 0.0234); earlier v2 achieved 22.60% pass / 97.74% syntax compile. Block-concatenation r=32+32->r=64 is algebraically

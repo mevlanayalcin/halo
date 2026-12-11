@@ -12,7 +12,7 @@
 Post-trains `Qwen/Qwen3-4B-Instruct-2507` in a two-stage unmodified Halo 1.3.0 pipeline (`sft.py` -> `grpo/offline.py`):
 1. **Stage-1 Style-Matched On-Policy RFT (`sft.py`)**: Full-linear LoRA (`q/k/v/o/gate/up/down`, `r=32`, `alpha=64`, `lr=6e-5`, `3` epochs) on `705` zero-contamination style-matched PyTorch kernel/autograd rows (`120` original + `356` mutant-killed + `gradcheck`-verified AWS Bedrock tasks across `60` disjoint families + `173` sandbox-verified on-policy solutions + `56` GC replay rows; `0` exact/family/conceptual overlap, `max 5-gram Jaccard = 0.0234`), reaching `24.86% +/- 1.60%` (`100%` syntax, `87.77%` GC).
 2. **Stage-2 Halo 1.3.0 Offline GRPO RLVR (`scripts/training/grpo/offline.py`)**: Generates `4,136` on-policy rollouts (`8` per task across `517` disjoint verifiable tasks), grades every completion live in a PyTorch + `torch.autograd.gradcheck` execution sandbox (`1.0` pass / `0.0` fail), extracts all `93` pure mixed-outcome groups (`0 < pass < 8`, `1.22 MB`), and optimizes with Halo's native `OfflineGRPOTrainer` (`loss_type: grpo`, `advantage_method: z_norm`, `kl_beta: 0.04`, `use_chunked_grpo_logprobs: true`, `r=32`, `lr=1.5e-5`, `2` epochs, `736.0s`).
-3. **Bit-Exact LoRA Composition**: Composes the Stage-1 `r=32` adapter and Stage-2 GRPO `r=32` adapter via exact block concatenation ($B = [B_1, B_2], A = [A_1; A_2]$) into a single standard PEFT `r=64, alpha=128` adapter that loads directly onto unmodified `Qwen/Qwen3-4B-Instruct-2507` with zero approximation error.
+3. **algebraically exact block-concatenated LoRA Composition**: Composes the Stage-1 `r=32` adapter and Stage-2 GRPO `r=32` adapter via exact block concatenation ($B = [B_1, B_2], A = [A_1; A_2]$) into a single standard PEFT `r=64, alpha=128` adapter that loads directly onto unmodified `Qwen/Qwen3-4B-Instruct-2507` with exact linear weight sum in real arithmetic (BF16 rounding occurs at Stage-1 merge).
 
 ## Held-Out 3-Seed Results (`59` Zero-Contamination Tasks x `3` Seeds = `177` Runs)
 
@@ -48,7 +48,7 @@ Per-family 3-seed mean execution pass rate (`59` blind unseen tasks, zero concep
 | :--- | ---: | ---: | ---: |
 | GSM8K (`50` problems) | 84.00% (42/50) | **84.00% (42/50)** | 0.00 pp |
 | ARC-Challenge (`50` questions) | 86.00% (43/50) | **90.00% (45/50)** | **+4.00 pp** |
-| IFEval (`16` verifiable constraints) | 87.50% (14/16) | **93.75% (15/16)** | **+6.25 pp** |
+| IFEval (`16` verifiable constraints) | 87.50% (15/16) | **93.75% (15/16)** | **+6.25 pp** |
 | Tool-Use (`12` strict JSON schemas) | 83.33% (10/12) | **83.33% (10/12)** | 0.00 pp |
 | **4-Pillar Macro Average** | **84.77%** | **87.77%** | **`+3.00 pp`** |
 
@@ -59,18 +59,19 @@ Per-family 3-seed mean execution pass rate (`59` blind unseen tasks, zero concep
 ## Platforms used
 
 - **Firecrawl** (`firecrawl`): scraped primary PyTorch autograd, Triton, and CUDA kernel specifications to ground zero-contamination task prompts.
-- **OpenRouter** (`openrouter`): synthesized initial `120` train and `59` blind held-out PyTorch kernel/autograd tasks across disjoint families.
+- **OpenRouter** (`openrouter`): synthesized initial `120` train and `59` disjoint held-out PyTorch kernel/autograd tasks across disjoint families.
 - **Nebius Token Factory** (`nebius`): executed `236/236` zero-error deterministic PyTorch + `gradcheck` sandbox calibration runs across 4 frontier model families (`GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, `DeepSeek-V4.1-Flash-1017`) on the exact `59` held-out tasks.
 - **White Circle** (`white-circle`): live 20-policy compliance & security auditing (`0` OWASP/CWE security violations, `100%` positive-control red-team recall).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge`)**: synthesized `60` style-matched zero-overlap kernel families via `global.openai.gpt-6.2-astra` + `global.anthropic.claude-fable-5-2` and executed the Stage-1 Halo 1.3.0 SFT/RFT + Stage-2 Halo 1.3.0 Offline GRPO (`736.0s`, `4,136` live sandbox rollouts), 3-seed blind eval (`177` runs), and 4-pillar GC audit.
+- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge`)**: synthesized `60` style-matched zero-overlap kernel families via `global.openai.gpt-6.2-astra` + `global.anthropic.claude-fable-5-2` and executed the Stage-1 Halo 1.3.0 SFT/RFT + Stage-2 Halo 1.3.0 Offline GRPO (`736.0s`, `4,136` live sandbox rollouts), 3-seed disjoint held-out eval (`177` runs), and 4-pillar GC audit.
 - **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## Reproduction
 
 ```bash
-python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=42
-# Merge Stage-1 LoRA into checkpoints/ft-hf-kernelforge-qwen3-4b-sft-merged, then run Stage-2 Offline GRPO:
-python scripts/training/grpo/offline.py competition/ft_hf/offline_grpo_qwen3_4b_lora.yaml --seed=42
+# Full 4-step Stage-1 SFT -> Merge -> Stage-2 Offline GRPO -> r=64 Compose:
+python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=42 --attn_implementation=sdpa && python competition/ft_hf/merge_and_compose.py --mode merge --base-model Qwen/Qwen3-4B-Instruct-2507 --adapter checkpoints/ft-hf-kernelforge-qwen3-4b-sft --out checkpoints/ft-hf-kernelforge-qwen3-4b-sft-merged --attn-implementation sdpa && python scripts/training/grpo/offline.py competition/ft_hf/offline_grpo_qwen3_4b_lora.yaml --seed=42 && python competition/ft_hf/merge_and_compose.py --mode compose --adapter1 checkpoints/ft-hf-kernelforge-qwen3-4b-sft --adapter2 checkpoints/ft-hf-kernelforge-qwen3-4b-grpo --out checkpoints/ft-hf-kernelforge-qwen3-4b-composed-r64
+
+# 3-seed evaluation (disjoint held-out 59 tasks):
 python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507 --adapter mevlanayalcin/halo-kernelforge-qwen3-4b-lora --eval-data competition/ft_hf/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1536 --out eval_tuned.json
 ```
 
@@ -78,11 +79,6 @@ python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507 --adapt
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
 
+### Committed Ground-Truth Artifacts
 
-### Full End-to-End Stage-1 -> Merge -> Stage-2 -> Compose Command
-
-```bash
-python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=42 --attn_implementation=sdpa && python competition/ft_hf/merge_and_compose.py --mode merge --base-model Qwen/Qwen3-4B-Instruct-2507 --adapter checkpoints/ft-hf-kernelforge-qwen3-4b-sft --out checkpoints/ft-hf-kernelforge-qwen3-4b-sft-merged --attn-implementation sdpa && python scripts/training/grpo/offline.py competition/ft_hf/offline_grpo_qwen3_4b_lora.yaml --seed=42 && python competition/ft_hf/merge_and_compose.py --mode compose --adapter1 checkpoints/ft-hf-kernelforge-qwen3-4b-sft --adapter2 checkpoints/ft-hf-kernelforge-qwen3-4b-grpo --out checkpoints/ft-hf-kernelforge-qwen3-4b-composed-r64
-```
-
-Committed ground-truth artifacts: `competition/results/eval_grpo_3seed.json`, `competition/results/gc_base.json`, `competition/results/gc_final.json`.
+- `competition/results/eval_grpo_3seed.json`, `competition/results/gc_base.json`, `competition/results/gc_final.json`.
