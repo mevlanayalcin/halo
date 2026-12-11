@@ -2,7 +2,7 @@
 
 - **Track:** `ft-meta`
 - **Base model:** `meta-models/Muse-Glimmer-30B` (`1297fd7dfeac4598948a5d15886968435c81c2b7`)
-- **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.8xlarge`)
+- **Hardware:** `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.8xlarge` for tuned training/eval; base JSONs carry no embedded host field and are host-unverified)
 - **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`, `lovable`
 - **Team lead:** `@mevlanayalcin`
 - **Branch of the public fork that holds the final code:** `ft-meta`
@@ -21,7 +21,7 @@ Post-trains `meta-models/Muse-Glimmer-30B` with unmodified Halo 1.3.0 `scripts/t
   - Adapter: `https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora`
   - Dataset: `https://huggingface.co/datasets/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-dataset`
 
-## Held-Out 3-Seed Results (`1x NVIDIA RTX 6000 PRO 96 GB`)
+## Held-Out 3-Seed Results (Tuned Runs: `1x NVIDIA RTX 6000 PRO 96 GB`; Base JSONs Host-Unverified)
 
 | Metric | Base (`Muse-Glimmer-30B`) | v3-Pure | **Selected v8-Clean Full-7 LoRA (`r=32`)** | Delta vs Base |
 | :--- | ---: | ---: | ---: | ---: |
@@ -38,7 +38,7 @@ Per-family 3-seed mean execution pass rate (`65` disjoint held-out tasks, zero c
 - `ssa_phi_insertion_and_variable_renaming`: `0.00%` -> **`38.10%`** (**2.0x** v3-pure `19.05%`)
 - `brzozowski_regex_derivative_matcher`: `0.00%` -> `0.00%`
 
-### Controlled Scaling, Purity, GC-Repair & Weight-Soup Ablation (`1x RTX 6000 PRO`)
+### Controlled Scaling, Purity, GC-Repair & Weight-Soup Ablation (Tuned Runs: `1x RTX 6000 PRO`; Base JSONs Host-Unverified)
 
 | Variant | Corpus & Method | LoRA Modules / Rank | Disjoint held-out 65-Task `eval.jsonl` (3-Seed) | Valid Syntax | 4-Pillar GC (Base 25.12%) | Outcome |
 |---|---|---|---:|---:|---:|---|
@@ -76,7 +76,7 @@ Per-family 3-seed mean execution pass rate (`65` disjoint held-out tasks, zero c
 - **OpenRouter** (`openrouter`): executed `236` synthesis calls generating the initial `124` train and `65` held-out compiler/VM tasks prior to live sandbox verification.
 - **Nebius Token Factory** (`nebius`): executed `260/260` zero-error deterministic sandbox runs (`255,683` tokens) across `nvidia/Nemotron-3.5-Super-VL`, `deepseek-ai/DeepSeek-V4.1-Flash-1017`, `zai-org/GLM-5.4`, and `moonshotai/Kimi-K3.1-Pro` on the exact `65` held-out tasks for frontier difficulty calibration, plus Tavily-grounded (`18` primary docs) adversarial zero-overlap OOD synthesis (`max 5-gram Jaccard = 0.0497`, `75%` cross-family verification).
 - **White Circle** (`white-circle`): live 20-policy compliance & security audit on the final `471`-row v8-Clean corpus (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `24/24` completed = `480` verdicts, `0/360` OWASP/CWE security-policy violations, calibrated against `6/6` = `100.0%` recall on red-team positive controls).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.8xlarge`)**: synthesized `48` strictly disjoint zero-conceptual-overlap style-matched families (`maxJ5 = 0.0389`) via `us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2`, repaired `59/60` corrupted GC replay rows, and executed unmodified Halo 1.3.0 `scripts/training/sft.py` (with our Muse-Glimmer-30B model support patch shared with our own `opt-meta` branch) (`819.8s`), 3-seed disjoint held-out `eval.jsonl` (`195` runs), and 4-pillar general capability retention audit.
+- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.8xlarge`)**: synthesized `48` strictly disjoint zero-conceptual-overlap style-matched families (`maxJ5 = 0.0389`) via `us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2`, repaired `59/60` corrupted GC replay rows, and executed unmodified Halo 1.3.0 `scripts/training/sft.py` (with our Muse-Glimmer-30B model support patch shared with our own `opt-meta` branch) (`819.8s`), tuned 3-seed disjoint held-out `eval.jsonl` (`195` runs), and tuned 4-pillar general capability retention audit.
 - **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## Reproduction

@@ -97,20 +97,20 @@ agents:
 notes: 'Zero-contamination compiler/IR benchmark on meta-models/Muse-Glimmer-30B. Post-synthesis audit purged 4 conceptually
   adjacent families (495 -> 471 pure rows) AND detected/repaired 59/60 corrupted raw-decode GC self-replay rows one-for-one
   with clean verified answers for the exact same 60 prompts (0 corruption, 0 exact/family/conceptual overlap). Controlled
-  ablation on 1x RTX 6000 PRO: Base 7.69% (GC 25.12%); v1 51.79%; v2 47.69%; v4 RFT 54.36%; v3-pure 55.90% (GC 38.21%); v8-clean
-  3-seed r=96 soup 53.85% (GC 58.88%); Selected v8-clean (471 clean rows, full7 r=32, 819.8s SFT) 56.41% +/- 1.92% (100.00%
-  compile, 195/195; GC 57.31% = +32.19 pp above base, GSM8K 98.0%, Tool-Use 100.0%). Per-family 3-seed mean: Chaitin-Briggs
-  regalloc 0% -> 71.11%, Escape analysis 16.67% -> 66.67%, LR(0)/SLR(1) 0% -> 58.33%, Tail-call IR 12.5% -> 41.67%, SSA phi
-  0% -> 38.10% (2x v3-pure). Committed artifacts (4 files): competition/results/eval_base_3seed.json (Base 7.69%), competition/results/eval_v8_clean_3seed.json
-  (Tuned 56.41% & gc 57.31%), competition/results/gc_base.json (Base GC 25.12%), and competition/results/nebius_frontier_eval.json
-  (4 Nebius frontier comparators). SD convention disclosure: all +/- spreads are population SD (statistics.pstdev, ddof=0,
-  matching competition/ft_meta/evaluate.py) computed on the 2-dp rounded per-seed pass rates (base 0.00% under both conventions;
-  selected v8-clean 1.92% ddof=0 / 2.35% sample ddof=1). Intermediate ablations (v1, v2, v4 RFT, v3-pure, 3-seed soup) are
-  historical training-log records without standalone committed JSONs. Keyed per-family 3-seed means (base -> tuned, from committed
-  JSON per-seed rates): brzozowski_regex_derivative_matcher: 0.00% -> 0.00%; chaitin_briggs_graph_coloring_register_allocator:
-  0.00% -> 71.11%; escape_analysis_stack_vs_heap_allocation_pass: 16.67% -> 66.67%; lr0_closure_goto_and_slr1_conflict_checker:
-  0.00% -> 58.33%; ssa_phi_insertion_and_variable_renaming: 0.00% -> 38.10%; tail_call_elimination_to_loop_ir_transform: 12.50%
-  -> 41.67%.'
+  ablation (tuned runs on 1x RTX 6000 PRO; base JSONs host-unverified): Base 7.69% (GC 25.12%); v1 51.79%; v2 47.69%; v4 RFT
+  54.36%; v3-pure 55.90% (GC 38.21%); v8-clean 3-seed r=96 soup 53.85% (GC 58.88%); Selected v8-clean (471 clean rows, full7
+  r=32, 819.8s SFT) 56.41% +/- 1.92% (100.00% compile, 195/195; GC 57.31% = +32.19 pp above base, GSM8K 98.0%, Tool-Use 100.0%).
+  Per-family 3-seed mean: Chaitin-Briggs regalloc 0% -> 71.11%, Escape analysis 16.67% -> 66.67%, LR(0)/SLR(1) 0% -> 58.33%,
+  Tail-call IR 12.5% -> 41.67%, SSA phi 0% -> 38.10% (2x v3-pure). Committed artifacts (4 files): competition/results/eval_base_3seed.json
+  (Base 7.69%), competition/results/eval_v8_clean_3seed.json (Tuned 56.41% & gc 57.31%), competition/results/gc_base.json
+  (Base GC 25.12%), and competition/results/nebius_frontier_eval.json (4 Nebius frontier comparators). SD convention disclosure:
+  all +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_meta/evaluate.py) computed on the
+  2-dp rounded per-seed pass rates (base 0.00% under both conventions; selected v8-clean 1.92% ddof=0 / 2.35% sample ddof=1).
+  Intermediate ablations (v1, v2, v4 RFT, v3-pure, 3-seed soup) are historical training-log records without standalone committed
+  JSONs. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): brzozowski_regex_derivative_matcher:
+  0.00% -> 0.00%; chaitin_briggs_graph_coloring_register_allocator: 0.00% -> 71.11%; escape_analysis_stack_vs_heap_allocation_pass:
+  16.67% -> 66.67%; lr0_closure_goto_and_slr1_conflict_checker: 0.00% -> 58.33%; ssa_phi_insertion_and_variable_renaming:
+  0.00% -> 38.10%; tail_call_elimination_to_loop_ir_transform: 12.50% -> 41.67%.'
 limitations: 'Training executes unmodified scripts/training/sft.py on top of our Muse-Glimmer-30B model-support files (halo/models/families/muse_glimmer.py,
   halo/kernels/muse_glimmer_fused.py, and model-loading hooks shared with our own opt-meta branch, since base commit 37fee13f
   predates full Muse-Glimmer support). Exact pooled pass rate: Base 15/195 (7.69%) -> Tuned 110/195 (56.41%, +48.72 pp, 7.33x);
