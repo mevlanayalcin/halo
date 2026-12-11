@@ -1,0 +1,225 @@
+{
+  "model": "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16",
+  "adapter": null,
+  "eval_items": 70,
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "mean_pass_rate": 36.66,
+  "std_pass_rate": 1.35,
+  "load_s": 35.9,
+  "per_seed": [
+    {
+      "seed": 42,
+      "pass_rate": 35.71,
+      "passed": 25,
+      "total": 70,
+      "syntax_rate": 100.0,
+      "elapsed_s": 597.4,
+      "per_family": {
+        "circuit_breaker_fsm": 25.0,
+        "consistent_hash_ring": 100.0,
+        "dag_priority_scheduler": 0.0,
+        "lru_ttl_cache": 0.0,
+        "sliding_watermark_aggregator": 91.67,
+        "token_bucket_rate_limiter": 25.0,
+        "varint_framed_codec": 0.0,
+        "vector_clock_lww_crdt": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "tb_eval_0000",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0001",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0003",
+          "family": "token_bucket_rate_limiter",
+          "error": "AssertionError: got [True, True, True]"
+        },
+        {
+          "task_id": "tb_eval_0004",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0005",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0007",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0012",
+          "family": "token_bucket_rate_limiter",
+          "error": "AssertionError: got [True, True, True, True, False, True]"
+        },
+        {
+          "task_id": "tb_eval_0015",
+          "family": "token_bucket_rate_limiter",
+          "error": "AssertionError: got [True, True, True, True, False, True]"
+        },
+        {
+          "task_id": "tb_eval_0017",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0021",
+          "family": "token_bucket_rate_limiter",
+          "error": "AssertionError: got [True, True, True, True, False, True]"
+        }
+      ]
+    },
+    {
+      "seed": 1337,
+      "pass_rate": 35.71,
+      "passed": 25,
+      "total": 70,
+      "syntax_rate": 98.57,
+      "elapsed_s": 604.2,
+      "per_family": {
+        "circuit_breaker_fsm": 37.5,
+        "consistent_hash_ring": 83.33,
+        "dag_priority_scheduler": 0.0,
+        "lru_ttl_cache": 0.0,
+        "sliding_watermark_aggregator": 91.67,
+        "token_bucket_rate_limiter": 18.75,
+        "varint_framed_codec": 0.0,
+        "vector_clock_lww_crdt": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "tb_eval_0000",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0001",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'bucket' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0002",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0003",
+          "family": "token_bucket_rate_limiter",
+          "error": "AssertionError: got [True, False, True, False, True, False, False, True]"
+        },
+        {
+          "task_id": "tb_eval_0004",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0005",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0007",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0015",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'bucket' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0017",
+          "family": "token_bucket_rate_limiter",
+          "error": "AssertionError: got [True, True, True, True, False, True]"
+        },
+        {
+          "task_id": "tb_eval_0018",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+        }
+      ]
+    },
+    {
+      "seed": 2026,
+      "pass_rate": 38.57,
+      "passed": 27,
+      "total": 70,
+      "syntax_rate": 100.0,
+      "elapsed_s": 604.4,
+      "per_family": {
+        "circuit_breaker_fsm": 37.5,
+        "consistent_hash_ring": 100.0,
+        "dag_priority_scheduler": 16.67,
+        "lru_ttl_cache": 0.0,
+        "sliding_watermark_aggregator": 91.67,
+        "token_bucket_rate_limiter": 12.5,
+        "varint_framed_codec": 0.0,
+        "vector_clock_lww_crdt": 25.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "tb_eval_0000",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0001",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'bucket' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0002",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0003",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'bucket' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0004",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0005",
+          "family": "token_bucket_rate_limiter",
+          "error": "AssertionError: got [True, True, True, True, False, True]"
+        },
+        {
+          "task_id": "tb_eval_0007",
+          "family": "token_bucket_rate_limiter",
+          "error": "AssertionError: got [True, True, True, True, False, True]"
+        },
+        {
+          "task_id": "tb_eval_0009",
+          "family": "token_bucket_rate_limiter",
+          "error": "AssertionError: got [True, True, True, True, False, True]"
+        },
+        {
+          "task_id": "tb_eval_0012",
+          "family": "token_bucket_rate_limiter",
+          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+        },
+        {
+          "task_id": "tb_eval_0015",
+          "family": "token_bucket_rate_limiter",
+          "error": "AssertionError: got [True, True, True, True, False, True]"
+        }
+      ]
+    }
+  ]
+}

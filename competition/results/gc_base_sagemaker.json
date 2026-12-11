@@ -1,0 +1,26 @@
+{
+  "model": "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16",
+  "adapter": null,
+  "elapsed_s": 45.2,
+  "gsm8k": {
+    "passed": 48,
+    "total": 50,
+    "pct": 96.0
+  },
+  "arc_challenge": {
+    "passed": 10,
+    "total": 50,
+    "pct": 20.0
+  },
+  "instruction_following": {
+    "passed": 2,
+    "total": 16,
+    "pct": 12.5
+  },
+  "tool_use": {
+    "passed": 4,
+    "total": 12,
+    "pct": 33.33
+  },
+  "macro_avg_pct": 40.46
+}
