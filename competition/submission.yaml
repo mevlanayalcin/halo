@@ -117,18 +117,28 @@ notes: 'Two-stage adapter architecture & exact reproduction: Stage-1 SFT (sft_mi
   White Circle 20-policy DAPO RLVR (whitecircle_dapo_rlvr.py -> published at mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora)
   merges Stage-1 into the base weights first and trains a Stage-2-only r=16, alpha=32 LoRA on q/k/v/o on top of the merged
   Stage-1 model (Stage-2-only adapter, not a single merged/composed adapter; finetune.eval_command therefore merges Stage-1
-  onto the base model via merge_and_compose.py --mode merge before applying the published Stage-2 adapter to reproduce 237/237
-  ID, 7/16 OOD, and 87.19% GC). Timing scope: run.minutes=36 covers ~6 min Stage-1 SFT + 29.8 min (1,785.9s) end-to-end Stage-2
-  Modal B200 RLVR wall time (304.3s DAPO training + 187.3s White Circle scoring + ~708.3s weight download/merge/rollout generation
-  + evals). Committed JSON scope (4 files): competition/results/whitecircle_patchguard_rlvr_b200.json stores Stage-2 ID 3-seed
-  (237/237), Stage-2 OOD (7/16 security, 6/8 general), White Circle telemetry (677/960 flagged), and 4-pillar GC for Base
-  (78.92%), Stage-1 (87.19%), and Stage-2 (87.19%); eval_base_3seed.json stores Base ID 3-seed (110/237 = 46.41%, sample SD
-  2.64% ddof=1 / pop SD 2.15% ddof=0); ood_base.json and ood_stage1_reg.json store Base and Stage-1 OOD (8/16 security, 7/8
-  general). The earlier unregularized-SFT OOD comparison (5/16 security, 7/8 general) and Stage-1 standalone ID eval (237/237)
-  are historical ablation records from earlier training logs without standalone committed JSON artifacts. Reproduction split:
-  finetune.eval_command runs the 79-task 3-seed ID eval via evaluate.py; OOD (24 tasks) is reproduced via competition/ft_mistral/ood_eval.py
-  --model checkpoints/ft-mistral-ministral3-8b-sft-merged --adapter mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora
-  --out ood_stage2.json; 4-pillar GC runs end-to-end inside modal run competition/ft_mistral/whitecircle_dapo_rlvr.py.'
+  onto the base model via merge_and_compose.py --mode merge before applying the published Stage-2 adapter to reproduce the
+  79-task 3-seed ID eval (237/237); OOD (7/16) is reproduced via ood_eval.py and 4-pillar GC (87.19%) via modal run competition/ft_mistral/whitecircle_dapo_rlvr.py).
+  Timing scope: run.minutes=36 covers ~6 min Stage-1 SFT + 29.8 min (1,785.9s) end-to-end Stage-2 Modal B200 RLVR wall time
+  (304.3s DAPO training + 187.3s White Circle scoring + ~708.3s weight download/merge/rollout generation + evals). Committed
+  JSON scope (4 files): competition/results/whitecircle_patchguard_rlvr_b200.json stores Stage-2 ID 3-seed (237/237), Stage-2
+  OOD (7/16 security, 6/8 general), White Circle telemetry (677/960 flagged), and 4-pillar GC for Base (78.92%), Stage-1 (87.19%),
+  and Stage-2 (87.19%); eval_base_3seed.json stores Base ID 3-seed (110/237 = 46.41%, sample SD 2.64% ddof=1 / pop SD 2.15%
+  ddof=0); ood_base.json and ood_stage1_reg.json store Base and Stage-1 OOD (8/16 security, 7/8 general). The earlier unregularized-SFT
+  OOD comparison (5/16 security, 7/8 general) and Stage-1 standalone ID eval (237/237) are historical ablation records from
+  earlier training logs without standalone committed JSON artifacts. Reproduction split: finetune.eval_command runs the 79-task
+  3-seed ID eval via evaluate.py; OOD (24 tasks) is reproduced via competition/ft_mistral/ood_eval.py --model checkpoints/ft-mistral-ministral3-8b-sft-merged
+  --adapter mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora --out ood_stage2.json; 4-pillar GC runs end-to-end inside
+  modal run competition/ft_mistral/whitecircle_dapo_rlvr.py. Cross-environment provenance disclosure: eval_base_3seed.json
+  (/content/work/ft_mistral/data/eval.jsonl, ~1,200 s/seed), ood_base.json, and ood_stage1_reg.json (adapter /content/work/ftmist_lora_reg,
+  unmerged Stage-1 LoRA) were executed on Google Colab Pro (/content/work GPU environment), whereas Stage-2 White Circle DAPO
+  training (304.3s), Stage-2 3-seed ID eval (237/237, 59-106 s/seed), Stage-2 merged OOD (7/16 security, 6/8 general Python),
+  and all three stages of 4-pillar GC (Base 78.92%, Stage-1 87.19%, Stage-2 87.19%) were executed identically on Modal 1x
+  NVIDIA B200 (whitecircle_patchguard_rlvr_b200.json). The Stage-1 (8/16, unmerged adapter on Colab) vs Stage-2 (7/16, merged
+  BF16 on Modal B200) OOD comparison is therefore cross-environment. Keyed per-family 3-seed means (base -> tuned, from committed
+  JSON per-seed rates): ai_agent_tool_guardrail: 75.00% -> 100.00%; command_injection_isolation: 97.78% -> 100.00%; crypto_password_hashing:
+  50.00% -> 100.00%; jwt_hmac_verification: 64.11% -> 100.00%; path_traversal_containment: 29.17% -> 100.00%; safe_deserialization:
+  16.67% -> 100.00%; sqli_parameterization: 0.00% -> 100.00%; ssrf_ip_validation: 0.00% -> 100.00%.'
 limitations: 'Stage-1 SFT already reaches 237/237 (100.00%) ID and 87.19% GC (+53.59 pp ID / +8.27 pp GC are vs base, not
   incremental from Stage-2). Stage-2 White Circle DAPO retains 237/237 ID and 87.19% GC while demonstrating live 20-policy
   RLVR training; OOD probe provenance & selection chronology: the 24-task hand-written OOD suite (16 unseen security CWEs
@@ -143,7 +153,12 @@ limitations: 'Stage-1 SFT already reaches 237/237 (100.00%) ID and 87.19% GC (+5
   count (677/960) spans all 20 active policies in env 775125a4-e084-4615-96ef-90b6a389fcc4, whereas the 15 named buckets in
   whitecircle_dapo_rlvr.py (13 security=276, Unfinished code=247, Degenerate repetition=2, sum=525) track a subset of those
   20 policies. 0.0076 max 5-gram Jaccard bounds the 160 Stage-2 RLVR prompts vs held-out eval. Stage-2 live rollout scoring
-  requires WHITECIRCLE_API_KEY and WHITECIRCLE_ENV_ID.'
+  requires WHITECIRCLE_API_KEY and WHITECIRCLE_ENV_ID. Cross-environment provenance disclosure: eval_base_3seed.json (/content/work/ft_mistral/data/eval.jsonl,
+  ~1,200 s/seed), ood_base.json, and ood_stage1_reg.json (adapter /content/work/ftmist_lora_reg, unmerged Stage-1 LoRA) were
+  executed on Google Colab Pro (/content/work GPU environment), whereas Stage-2 White Circle DAPO training (304.3s), Stage-2
+  3-seed ID eval (237/237, 59-106 s/seed), Stage-2 merged OOD (7/16 security, 6/8 general Python), and all three stages of
+  4-pillar GC (Base 78.92%, Stage-1 87.19%, Stage-2 87.19%) were executed identically on Modal 1x NVIDIA B200 (whitecircle_patchguard_rlvr_b200.json).
+  The Stage-1 (8/16, unmerged adapter on Colab) vs Stage-2 (7/16, merged BF16 on Modal B200) OOD comparison is therefore cross-environment.'
 extra:
   model: mistralai/Ministral-3-8B-Instruct-2512-BF16
   stage1_adapter: https://huggingface.co/mevlanayalcin/halo-patchguard-ministral3-8b-lora
