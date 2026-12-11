@@ -29,7 +29,7 @@ Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thi
 
 | Platform | Role in this track | Verified evidence |
 |---|---|---|
-| **White Circle** | Live 20-policy RLVR reward engine (`/api/session/check`) for Stage-2 Halo Offline GRPO (DAPO) | `960/960` rollouts scored live in `187.3s`; `677/960` (`70.52%`) flagged across 13 CWE security + quality/repetition policies; `142/160` (`88.75%`) non-zero-variance DAPO groups; verifiable `session_id`s logged |
+| **White Circle** | Live 20-policy RLVR reward engine (`/api/session/check`) for Stage-2 Halo Offline GRPO (DAPO) | `960/960` rollouts scored live in `187.3s`; `677/960` (`70.52%`) top-level flagged across all 20 deployed env policies (525 triggers in the 15 tracked security/quality/repetition buckets); `142/160` (`88.75%`) non-zero-variance DAPO groups; verifiable `session_id`s logged |
 | **Modal** | Supported-GPU (`1x NVIDIA B200`) training and evaluation in official `halo:blackwell-1.3.0` | Stage-2 DAPO training (`304.3s`), 3-seed ID sandbox eval (`234.3s`), OOD eval (`76.9s`), and 4-pillar Base/Stage-1/Stage-2 general capability eval (`274.8s`) |
 | **Firecrawl** | Live `/v1/scrape` grounding on primary OWASP / MITRE CWE security specifications | Grounded zero-overlap OWASP prompt generation without reusing eval templates |
 | **OpenRouter** | `deepseek/deepseek-v3.2` synthesis of 160 diverse OWASP remediation prompts for Stage-2 rollouts | `0` exact overlap and `0.0076` max 5-gram Jaccard against the 79-task held-out eval set |
