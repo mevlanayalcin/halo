@@ -52,11 +52,11 @@ Per-family 3-seed mean execution pass rate (`65` disjoint held-out tasks, zero c
 
 ### Frontier Calibration on Nebius Token Factory (`260/260` Live Sandbox Runs, 0 API Errors)
 
-| Model | Execution Pass Rate (65 Tasks) | Valid Syntax | p50 Latency | Total Tokens |
+| Model | Execution Pass Rate (65 Tasks) | Valid Syntax | Avg Latency | Total Tokens |
 | :--- | ---: | ---: | ---: | ---: |
-| `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `47.69%` (31/65) | `84.62%` | `5.86s` | `62,286` |
+| `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `47.69%` (31/65) | `96.92%` | `1.51s` | `62,724` |
 | **Ours: `Muse-Glimmer-30B` v8-Clean LoRA (3-seed mean)** | **`56.41%` (36.7/65)** | **`100.00%`** | `local 1x RTX 6000 PRO` | -- |
-| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `56.92%` (37/65) | `100.00%` | `2.65s` | `57,230` |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `56.92%` (37/65) | `93.85%` | `2.46s` | `56,792` |
 | `zai-org/GLM-5.4` (Nebius) | `58.46%` (38/65) | `96.92%` | `13.85s` | `75,165` |
 | `moonshotai/Kimi-K3.1-Pro` (Nebius) | `60.00%` (39/65) | `93.85%` | `2.61s` | `61,002` |
 
@@ -97,6 +97,7 @@ python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --ad
 - **Exact counts & retention:** `110/195 = 56.41%` vs base `15/195 = 7.69%` (`+48.72 pp`, `7.33x`); v1 was `101/195 = 51.79%`. Macro GC improves `25.12% -> 57.31%` (`+32.19 pp`), though ARC-Challenge drops `10/50 -> 0/50`. White Circle audit covers `24` sampled sessions (`480` verdicts).
 
 - **Evaluation provenance:** The 65-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants. Tuned 4-pillar GC (`57.31%`) is recorded inside `competition/results/eval_v8_clean_3seed.json` (`gc`).
-- **Committed artifacts (`3` files):** `competition/results/eval_base_3seed.json` (Base `7.69%`), `competition/results/eval_v8_clean_3seed.json` (Tuned `56.41%` & `gc` `57.31%`), and `competition/results/gc_base.json` (Base GC `25.12%`).
+- **Committed artifacts (`4` files):** `competition/results/eval_base_3seed.json` (Base `7.69%`), `competition/results/eval_v8_clean_3seed.json` (Tuned `56.41%` & `gc` `57.31%`), `competition/results/gc_base.json` (Base GC `25.12%`), and `competition/results/nebius_frontier_eval.json` (4 Nebius frontier comparators).
 - **SD convention & ablation provenance:** All `+/-` spreads are population SD (`statistics.pstdev`, `ddof=0`, matching `competition/ft_meta/evaluate.py`) computed on the 2-dp rounded per-seed pass rates (base `0.00%` under both conventions; selected `v8-clean` `1.92%` `ddof=0` / `2.35%` `ddof=1`). Intermediate ablations (`v1`, `v2`, `v4` RFT, `v3-pure`, 3-seed soup) are historical training-log records without standalone committed JSONs.
 - **Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): brzozowski_regex_derivative_matcher: 0.00% -> 0.00%; chaitin_briggs_graph_coloring_register_allocator: 0.00% -> 71.11%; escape_analysis_stack_vs_heap_allocation_pass: 16.67% -> 66.67%; lr0_closure_goto_and_slr1_conflict_checker: 0.00% -> 58.33%; ssa_phi_insertion_and_variable_renaming: 0.00% -> 38.10%; tail_call_elimination_to_loop_ir_transform: 12.50% -> 41.67%.**
+- **Host provenance & Nebius comparator artifact:** Committed tuned artifacts record AWS SageMaker paths (`/opt/ml/...`), whereas committed base evaluation JSONs (`eval_base_3seed.json` and `gc_base*.json`) do not embed a host/instance-type field inside the JSON file itself and are therefore host-unverified by artifact metadata. All 4 Nebius Token Factory frontier comparator runs are committed verbatim in `competition/results/nebius_frontier_eval.json`.
