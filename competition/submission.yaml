@@ -102,7 +102,8 @@ notes: 'Custom 1-GPU harness competition/bench_opt_nemotron.py (checks out base_
   Live HF Jobs RTX 6000 PRO (blackwell-1.3.0) verification at HEAD hit 2.0159x geomean with mean loss rel diff 0.0046%. Fast
   single-point judge check (~8 min): python competition/bench_opt_nemotron.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff
   --seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch. test_adamw_bf16_fused_launch.py includes an additive SM120 ((12,
-  0)) capability assertion.'
+  0)) capability assertion. Exact geomean recomputed across the 11 paired points in competition/results/result.json is 1.94490x
+  (reported as 1.9449x in YAML/MD and stored rounded to 3 decimals as geomean_speedup=1.945 in result.json).'
 limitations: Official nemotron-3.5-lightning-sft-lora-ep8 requires 8 GPUs; this submission benchmarks single-GPU (1x RTX 6000
   PRO 96 GB) LoRA SFT identically on base 37fee13f and head. Full 11-point 3-repeat sweep takes ~105 min; judges can verify
   quickly via --seqs 4096 --repeats 1 (~8 min).
