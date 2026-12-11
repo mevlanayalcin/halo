@@ -37,7 +37,7 @@ Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thi
 
 ## What changed and why
 
-Single-stage SFT on raw duplicated synthetic tasks (`2,000` rows built from `216` unique prompts) reaches `100%` on in-distribution security checks but drops `-18.75 pp` on unseen CWEs. Deduplicating to `216` unique tasks with regularized LoRA (`r=16`, `dropout=0.1`, `weight_decay=0.05`, `lr=4e-5`) removes that OOD regression, but once Stage-1 hits `100%` on the in-distribution harness, standard synthetic rollouts collapse to zero reward variance (`480/480` pass in an earlier diagnostic rollout log without a standalone committed JSON, so DAPO dynamic sampling skips every group).
+Single-stage SFT on raw duplicated synthetic tasks (`2,000` rows built from `216` unique prompts) reaches `100%` on in-distribution security checks but drops `-18.75 pp` on the 16 hand-written held-out security tasks (`ood_eval.py`). Deduplicating to `216` unique tasks with regularized LoRA (`r=16`, `dropout=0.1`, `weight_decay=0.05`, `lr=4e-5`) removes that OOD regression, but once Stage-1 hits `100%` on the in-distribution harness, standard synthetic rollouts collapse to zero reward variance (`480/480` pass in an earlier diagnostic rollout log without a standalone committed JSON, so DAPO dynamic sampling skips every group).
 
 To supply live security gradient signal without overfitting to eval templates, Stage-2 generates `6` stochastic rollouts per prompt across `160` Firecrawl+OpenRouter zero-overlap OWASP prompts (`960` rollouts total, `max_5gram_jaccard = 0.0076` vs eval) and scores every rollout live against **20 synced White Circle policies** (13 CWE vulnerability detectors + unfinished-code + repetition guards) via `POST /api/session/check`. Combining White Circle pass/flag telemetry with Python AST validity produced **142/160 (`88.75%`) non-zero-variance DAPO groups** and drove Halo Offline GRPO (`loss_type=dapo`, `beta=0.04`, `lr=8e-6`, `r=16`, `304.3s` on `1x NVIDIA B200`).
 
@@ -75,9 +75,9 @@ Evaluated identically across Base, Stage-1 SFT, and Stage-2 White Circle DAPO on
 
 ### 4. OOD Diagnostic & Stage-1 Selection Probe (`ood_eval.py`, 24 Hand-Written Tasks)
 
-*Selection-chronology disclosure:* This 24-task hand-written suite (`16` unseen CWEs + `8` general Python tasks) served as an OOD diagnostic and Stage-1 variant-selection probe (not an independent final test set): comparing unregularized SFT (`5/16` security) against regularized dedup Stage-1 SFT (`8/16` security) on this probe selected the regularized Stage-1 checkpoint, and Stage-2 White Circle DAPO was then evaluated on the same 24-task probe (`7/16` security, `6/8` general Python).
+*Selection-chronology disclosure:* This 24-task hand-written suite (`16` hand-written held-out security tasks spanning both novel CWEs and harder variants of ID weakness classes such as SQLi/SSRF/JWT + `8` general Python tasks) served as an OOD diagnostic and Stage-1 variant-selection probe (not an independent final test set): comparing unregularized SFT (`5/16` security) against regularized dedup Stage-1 SFT (`8/16` security) on this probe selected the regularized Stage-1 checkpoint, and Stage-2 White Circle DAPO was then evaluated on the same 24-task probe (`7/16` security, `6/8` general Python).
 
-| Variant | Held-Out ID (237 runs) | Unseen OOD Security (16 CWEs) | General Python (8 tasks) | 4-Pillar Macro Avg |
+| Variant | Held-Out ID (237 runs) | Held-Out Security Probe (16 tasks) | General Python (8 tasks) | 4-Pillar Macro Avg |
 |---|---:|---:|---:|---:|
 | Base (`Ministral-3-8B`) | 46.41% +/- 2.64% (`ddof=1`; `2.15%` `ddof=0`) | 50.00% (8/16) | 87.50% (7/8) | 78.92% |
 | Unregularized SFT (raw 2,000 rows, `r=32`; historical log, no standalone JSON) | 100.00% +/- 0.00% | 31.25% (5/16) | 87.50% (7/8) | - |
@@ -122,7 +122,7 @@ python competition/ft_mistral/evaluate.py \
   --eval-data competition/ft_mistral/data/eval.jsonl \
   --seeds 42,1337,2026 --out eval_tuned.json
 
-# 4b. 24-task OOD diagnostic/selection probe on merged Stage-2 weights (adapter=None, matching whitecircle_patchguard_rlvr_b200.json -> ood_stage2):
+# 4b. 24-task OOD diagnostic/selection probe (16 hand-written held-out security tasks + 8 general Python) on merged Stage-2 weights (adapter=None, matching whitecircle_patchguard_rlvr_b200.json -> ood_stage2):
 python competition/ft_mistral/ood_eval.py \
   --model checkpoints/ft-mistral-ministral3-8b-stage2-merged \
   --out ood_stage2.json
