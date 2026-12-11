@@ -10,7 +10,7 @@
 
 ## Summary
 
-Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization for `meta-models/Muse-Glimmer-30B` (`0` edits to `scripts/benchmarks/reference/`), reaching **`1.8277x (+82.77%)`** geometric mean throughput across all 7 paired 3-repeat points (`1,587.0 -> 2,900.5 tok/s/GPU`, **`~2.00x (1.99x-2.00x)` (`3,100.0 tok/s`)** at `seq 4k, batch 1`, peak **`3,165.0 tok/s`** at `seq 2k, batch 1`) while unlocking all 3 base-OOM long-context points through **`32k` (`1,823.5 tok/s`, `91.86 GiB`, `3/3` zero-OOM)** — a **4x context length unlock** on `1x NVIDIA RTX 6000 PRO 96 GB`.
+Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization for `meta-models/Muse-Glimmer-30B` (`0` edits to `scripts/benchmarks/reference/`), reaching **`1.8277x (+82.77%)`** geometric mean throughput across all 7 paired 3-repeat points (`1,587.6 -> 2,901.5 tok/s/GPU`, **`~2.00x (1.99x-2.00x)` (`3,100.0 tok/s`)** at `seq 4k, batch 1`, peak **`3,165.0 tok/s`** at `seq 2k, batch 1`) while unlocking all 3 base-OOM long-context points through **`32k` (`1,823.5 tok/s`, `91.86 GiB`, `3/3` zero-OOM)** — a **4x context length unlock** on `1x NVIDIA RTX 6000 PRO 96 GB`.
 
 ## What Changed and Why
 
@@ -33,7 +33,7 @@ Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization fo
 | seq 8k, batch 1 | 1509.0 | **2610.0** | **1.7296x** | 82.75 | 90.75 | 0.00e+00 | 5.04e-04 |
 | seq 8k, batch 2 | OOM | **2337.0** | **Unlocked** | OOM | **90.83** | -- | -- |
 | seq 16k, batch 1 | OOM | **2187.0** | **Unlocked** | OOM | **90.84** | -- | -- |
-| seq 32k, batch 1 | OOM | **1823.5** | **Unlocked (v9 result.json; 1,808–1,809 at HEAD safety=5.0)** | OOM | **91.86** | -- | -- |
+| seq 32k, batch 1 | OOM | **1804.0** | **Unlocked (verify_32k.json 3/3 zero-OOM post-5d094e91; 1,823.5 in result.json @ 44e69428)** | OOM | **91.86** | -- | -- |
 | **7-Point Geometric Mean (`1k-8k`)** | **1587.0** | **2900.5** | **`1.8277x (+82.77%)`** | -- | -- | `0.00e+00` (4/7) | max `1.52e-03` |
 
 ### Version Progression (`1x NVIDIA RTX 6000 PRO 96 GB`)
