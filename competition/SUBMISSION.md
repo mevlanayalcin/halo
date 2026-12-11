@@ -8,7 +8,7 @@
 
 ## Summary of Changes
 
-Primary `opt-hf` data-preparation edits live in `halo/data/preprocessed/fast_prep_engine.py`, `halo/data/preprocessed/preparation.py`, and `halo/data/preprocessed/prepare_dataset_tool.py` (with secondary Qwen3/GRPO GPU kernel & trainer files and additive SM120 `AdamWBF16` test coverage making up the full 27-file diff (24 code/manifest/test files + 3 committed result JSON artifacts); `0` changes to `scripts/benchmarks/reference/`):
+Primary `opt-hf` data-preparation edits live in `halo/data/preprocessed/fast_prep_engine.py`, `halo/data/preprocessed/preparation.py`, and `halo/data/preprocessed/prepare_dataset_tool.py` (with secondary Qwen3/GRPO GPU kernel & trainer files and the `tests/cpu/optimizers/test_adamw_bf16_fused_launch.py` (+1/-1) SM120 `(12, 0)` expectation update (`1 -> _MAX_TENSORS_PER_LAUNCH`) making up the full 27-file diff (24 code/manifest/test files + 3 committed result JSON artifacts); `0` changes to `scripts/benchmarks/reference/`):
 
 1. **Direct Rust Parquet streaming & immutable snapshot cache (`fast_prep_engine.py`):**
    - Streams local `.parquet` text columns directly through `gigatoken.ParquetFileSource`, bypassing intermediate Arrow string materialization and Python multiprocessing IPC.

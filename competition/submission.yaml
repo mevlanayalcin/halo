@@ -75,7 +75,9 @@ notes: 'Primary ranked metric is qwen3-4b-data-processing-cpu16 (41.30x on EuroH
   slower base throughput on shared CPU nodes and are explicitly caveated. Secondary GPU optimizations for Qwen3-4B offline
   GRPO (qwen3-4b-offline-grpo-1gpu) are also included on this branch (v6: 4.663->7.914 = 1.697x at 6k b1, 9.485->22.844 =
   2.408x at 6k b8; v7: 4.107->7.738 = 1.884x at 6k b1, 9.506->22.987 = 2.418x at 6k b8; exact compare.py JSONs committed in
-  competition/results/). test_adamw_bf16_fused_launch.py includes an additive SM120 ((12, 0)) capability assertion.'
+  competition/results/). tests/cpu/optimizers/test_adamw_bf16_fused_launch.py (+1/-1) updates the existing SM120 (12, 0) expectation
+  from 1 to _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once to match the intentional SM120
+  Blackwell multi-tensor launch optimization, leaving all other architecture assertions intact.'
 limitations: 'Branch diff covers 27 changed files total: 9 data-pipeline files for the primary opt-hf track (halo/data/preprocessed/fast_prep_engine.py,
   halo/data/preprocessed/preparation.py, halo/data/preprocessed/prepare_dataset_tool.py, halo/data/preprocessed/tokenization.py,
   halo/data/chat_render.py, halo/data/pipeline/coordinated_map.py, halo/data/pipeline/text_rows.py, halo/data/sources/loading.py,
