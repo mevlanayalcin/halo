@@ -120,12 +120,13 @@ notes: 'Selected v4 checkpoint (59.20% pooled (103/174) / 59.19% mean of rounded
   (Base GC 90.38%), competition/results/gc_final_v3_rft.json (Stage-1 v3 RFT GC 91.75%), and competition/results/gc_final_v4_grpo.json
   (Stage-2 v4 GRPO GC 94.38%). SD convention disclosure: all +/- spreads are population SD (statistics.pstdev, ddof=0, matching
   competition/ft_gpt_oss/evaluate.py) computed on the 2-dp rounded per-seed pass rates (base 2.44% ddof=0 / 2.98% sample ddof=1;
-  selected v4 GRPO 2.93% ddof=0 / 3.59% sample ddof=1). Intermediate pass-rate ablations (v1, v2, Stage-1 v3 102/174) are
-  historical training-log records without standalone eval JSONs (v3 GC is committed in gc_final_v3_rft.json). Keyed per-family
-  3-seed means (base -> tuned, from committed JSON per-seed rates): auction_uncrossing_indicative_equilibrium_price: 0.00%
-  -> 82.05%; binomial_american_option_early_exercise_pricer: 0.00% -> 60.00%; chained_hash_append_only_trade_blotter_verifier:
-  15.68% -> 49.02%; collateral_haircut_waterfall_and_margin_call: 29.17% -> 50.00%; cross_margin_span_scenario_risk_aggregator:
-  8.33% -> 44.44%; portfolio_rebalance_lot_rounding_cash_residual: 0.00% -> 100.00%.'
+  selected v4 GRPO 2.93% ddof=0 / 3.59% sample ddof=1). Intermediate ablations (SDPA+reset_sinks=true 48.28% / GC 59.64%,
+  v1, v2, and Stage-1 v3 pass rate 102/174) are historical training-log records without standalone committed JSONs (v3 GC
+  is committed in gc_final_v3_rft.json). Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates):
+  auction_uncrossing_indicative_equilibrium_price: 0.00% -> 82.05%; binomial_american_option_early_exercise_pricer: 0.00%
+  -> 60.00%; chained_hash_append_only_trade_blotter_verifier: 15.68% -> 49.02%; collateral_haircut_waterfall_and_margin_call:
+  29.17% -> 50.00%; cross_margin_span_scenario_risk_aggregator: 8.33% -> 44.44%; portfolio_rebalance_lot_rounding_cash_residual:
+  0.00% -> 100.00%.'
 limitations: 'Stage-2 Offline GRPO adds +1 net pass over Stage-1 RFT (102/174 -> 103/174) while raising 4-pillar GC from 91.75%
   to 94.38%. Block concatenation (r=32+32->r=64 via competition/ft_gpt_oss/merge_and_compose.py) is algebraically exact in
   real arithmetic (BF16 rounding occurs at Stage-1 merge). Variants were selected via iterative evaluation on the 58-task
@@ -135,10 +136,10 @@ limitations: 'Stage-2 Offline GRPO adds +1 net pass over Stage-1 RFT (102/174 ->
   is a disjoint held-out checkpoint-selection split (not a blind final evaluation). SD convention disclosure: all +/- spreads
   are population SD (statistics.pstdev, ddof=0, matching competition/ft_gpt_oss/evaluate.py) computed on the 2-dp rounded
   per-seed pass rates (base 2.44% ddof=0 / 2.98% sample ddof=1; selected v4 GRPO 2.93% ddof=0 / 3.59% sample ddof=1). Intermediate
-  pass-rate ablations (v1, v2, Stage-1 v3 102/174) are historical training-log records without standalone eval JSONs (v3 GC
-  is committed in gc_final_v3_rft.json). Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates):
-  auction_uncrossing_indicative_equilibrium_price: 0.00% -> 82.05%; binomial_american_option_early_exercise_pricer: 0.00%
-  -> 60.00%; chained_hash_append_only_trade_blotter_verifier: 15.68% -> 49.02%; collateral_haircut_waterfall_and_margin_call:
+  ablations (SDPA+reset_sinks=true 48.28% / GC 59.64%, v1, v2, and Stage-1 v3 pass rate 102/174) are historical training-log
+  records without standalone committed JSONs (v3 GC is committed in gc_final_v3_rft.json). Keyed per-family 3-seed means (base
+  -> tuned, from committed JSON per-seed rates): auction_uncrossing_indicative_equilibrium_price: 0.00% -> 82.05%; binomial_american_option_early_exercise_pricer:
+  0.00% -> 60.00%; chained_hash_append_only_trade_blotter_verifier: 15.68% -> 49.02%; collateral_haircut_waterfall_and_margin_call:
   29.17% -> 50.00%; cross_margin_span_scenario_risk_aggregator: 8.33% -> 44.44%; portfolio_rebalance_lot_rounding_cash_residual:
   0.00% -> 100.00%.'
 extra:
