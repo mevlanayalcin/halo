@@ -51,11 +51,38 @@ Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization fo
 
 ## Platforms used
 
+- **Hugging Face Jobs:** Four independent trainer launches on one RTX PRO 6000 in a single job, with a shared model cache. See [timings and input hashes](results/verify_1k.json).
+
 - **Modal** (`modal`): B200 `8k-32k` VRAM & step-time verification (`-42.71 GiB` at `32k`) and Triton numerical parity testing.
 - **AWS SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge` single-GPU pinned)**: Full 10-point 3-repeat interleaved benchmark sweeps (`v2 -> v3 -> v4 -> v5 -> v6b -> v8 -> v9`, `1.8277x` geomean, `~2.00x (1.99x-2.00x)` at `4k b1`, `3,165 tok/s` peak, `9/10` points `3/3` zero-OOM in `result.json` (`44e69428`, 1-repeat OOM at `32k b1`) + `32k b1` `3/3` zero-OOM (`1,804.0 tok/s`, `head_oom=false`) in `verify_32k.json` (post-`5d094e91`) at `91.86 GiB`).
 - **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
-## Reproduction
+## Reproduce
+
+From a clean checkout of this branch with its Git history available, run this Bash block in the Halo Blackwell 1.3.0 image. It extracts the command once and runs 12 steps at 1024 × 1 on each side twice.
+
+```bash
+(
+  set -euo pipefail
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  python -c 'import yaml
+cmd = yaml.safe_load(open("competition/submission.yaml"))["run"]["command"]
+if not isinstance(cmd, str) or not cmd.strip():
+    raise SystemExit("Missing run.command")
+print(cmd)' > "$tmp/check.sh"
+  bash -n "$tmp/check.sh"
+  mkdir "$tmp/base" "$tmp/head"
+  git archive 37fee13fca39a47b7ee4d3b357ec468f66b514ff | tar -x -C "$tmp/base"
+  git archive HEAD | tar -x -C "$tmp/head"
+  for side in base head base head; do
+    echo "Running $side"
+    (cd "$tmp/$side" && bash -e "$tmp/check.sh")
+  done
+)
+```
+
+Compare the printed input hashes and the last avg_tokens_per_second. The four launches in [the smoke test](results/verify_1k.json) check reproducibility only. To rerun the full three-repeat protocol, use a fresh scratch directory and the submitted branch. The original measurements and their limitations are reported separately.
 
 ```bash
 python competition/bench_opt_meta.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 1024,2048,4096,8192,16384,32768 --repeats 3 --steps 12 --probe-max-batch
@@ -65,10 +92,9 @@ python competition/bench_opt_meta.py --base-commit 37fee13fca39a47b7ee4d3b357ec4
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
 
-### Baseline Disclosure, Fast Verification & Committed Artifacts
+### Baseline and verification
 
 - **Baseline disclosure:** Because base commit `37fee13f` predates full Muse-Glimmer VLM support and crashes under Liger, the base side runs with `--use_liger_kernel=false`; our gain reflects both enabling Liger/chunked-CE compatibility and our 6 fused Triton kernels + selective GC. Observed max loss rel diff across 7 paired points is `0.1523%` (`<= 0.16%`).
-- **Exact `run.command`:** `python competition/bench_opt_meta.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 1024,2048,4096,8192,16384,32768 --repeats 3 --steps 12 --probe-max-batch` (fast ~8 min smoke: `--seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch`).
 - **HEAD live re-verification (`HALO_MUSE_GC_SAFETY_GIB=5.0`):** `5/5` `test_muse_glimmer_support.py` PASS; HF Jobs `rtx-pro-6000` `blackwell-1.3.0`: `4k b1` 3/3 (`3,066–3,072 tok/s @ 90.45 GiB`), `4k b2` 3/3 (`2,701–2,708 tok/s @ 89.83 GiB`), `32k b1` (`1,808–1,809 tok/s @ 90.23 GiB`) zero-OOM (compared against `1,823.5 tok/s` in the earlier `44e69428` `result.json` sweep).
-- **Committed artifacts:** `competition/results/result.json`, `competition/results/verify_4k.json`, `competition/results/verify_32k.json`.
+- **Sweep and long-context artifacts:** `competition/results/result.json`, `competition/results/verify_4k.json`, `competition/results/verify_32k.json`.
 - **SM120 test update:** `tests/cpu/optimizers/test_adamw_bf16_fused_launch.py` (`+1/-1`) updates the existing SM120 `(12, 0)` expectation from `1` to `_MAX_TENSORS_PER_LAUNCH` in `test_only_sm100_and_sm103_launch_many_tensors_at_once` to match the intentional SM120 Blackwell multi-tensor launch optimization, leaving all other architecture assertions intact.

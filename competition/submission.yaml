@@ -17,12 +17,105 @@ description: 'Adds first-class Halo 1.3.0 training support and GPU optimization 
   deferred gradient clip scaling.'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python competition/bench_opt_meta.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 1024,2048,4096,8192,16384,32768
-    --repeats 3 --steps 12 --probe-max-batch
+  command: |-
+    python -c 'import hashlib, json, os, sys, tempfile
+    from pathlib import Path
+    import yaml
+    from datasets import Dataset, DatasetDict, load_dataset
+    from transformers import AutoTokenizer
+    from halo.data.preprocessed.metadata import PreprocessedDatasetMetadata
+    from halo.data.preprocessed.shard_index import write_stamped_sidecar
+
+    cfg = yaml.safe_load(r"""
+    model_name_or_path: meta-models/Muse-Glimmer-30B
+    model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+    pad_token: "<|finetune_right_pad|>"
+    moe_balancing: none
+    use_liger_kernel: true
+    use_peft: true
+    lora_r: 16
+    lora_alpha: 32
+    lora_dropout: 0.0
+    lora_target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    learning_rate: 1.0e-04
+    gradient_checkpointing: true
+    gradient_checkpointing_kwargs:
+      use_reentrant: false
+    max_length: 1024
+    train_on_completions_only: false
+    remove_unused_columns: false
+    dataset: data
+    per_device_train_batch_size: 1
+    per_device_eval_batch_size: 1
+    gradient_accumulation_steps: 1
+    max_steps: 12
+    train_sampling_strategy: sequential
+    average_tokens_across_devices: true
+    optim: adamw_torch_fused
+    lr_scheduler_type: constant
+    warmup_steps: 0
+    weight_decay: 0.0
+    max_grad_norm: 1.0
+    bf16: true
+    seed: 42
+    data_seed: 42
+    save_strategy: "no"
+    eval_strategy: "no"
+    output_dir: ckpt
+    logging_steps: 1
+    logging_first_step: true
+    report_to: none
+    dataloader_num_workers: 2
+    enable_efficiency_metrics: true
+    """)
+    root = Path(tempfile.mkdtemp(prefix="opt-meta-"))
+    dataset = root / "data"
+    model = cfg["model_name_or_path"]
+    tokenizer = AutoTokenizer.from_pretrained(model, revision=cfg["model_revision"])
+    stream = load_dataset("HuggingFaceFW/fineweb-edu", name="sample-10BT", split="train", streaming=True)
+    n = 120
+    length = cfg["max_length"]
+    prefix = []
+    width = length - len(prefix)
+    eos = tokenizer.eos_token_id or 2
+    tokens = []
+    for sample in stream:
+        ids = tokenizer.encode(sample["text"], add_special_tokens=False)
+        if ids:
+            tokens.extend(ids)
+            tokens.append(eos)
+        if len(tokens) >= n * width:
+            break
+    if len(tokens) < n * width:
+        raise RuntimeError("Insufficient FineWeb-Edu tokens")
+    rows = [prefix + tokens[i*width:(i+1)*width] for i in range(n)]
+    print("input_ids_sha256", hashlib.sha256(json.dumps(rows).encode()).hexdigest(), flush=True)
+    DatasetDict(train=Dataset.from_dict(dict(input_ids=rows))).save_to_disk(str(dataset))
+    meta = PreprocessedDatasetMetadata(
+        model_name=model, tokenizer_vocab_size=len(tokenizer), max_length=length,
+        total_train_examples=n, config=dict(mode="text", max_length=length, pack_sequences=False))
+    write_stamped_sidecar(str(dataset / "metadata.json"), meta)
+    cfg.update(dataset=str(dataset), output_dir=str(root / "ckpt"))
+    config = root / "config.yaml"
+    config.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+    os.environ["PYTHONPATH"] = os.getcwd()
+    flags = []
+    if not Path("halo/models/families/muse_glimmer.py").is_file():
+        flags.append("--use_liger_kernel=false")
+    try:
+        import flash_attn
+    except ImportError:
+        flags.append("--attn_implementation=sdpa")
+    os.execv(sys.executable, [sys.executable, "-u", "scripts/training/sft.py", str(config), *flags])'
   config: competition/muse_glimmer_30b_sft_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 88
+  minutes: 2
 result:
   metric: SFT throughput geometric mean across paired (seq, batch) points
   unit: tok/s/GPU
@@ -101,29 +194,43 @@ trajectories:
 builds_on: []
 writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
 artifacts:
+- competition/results/verify_1k.json
 - competition/results/result.json
 - competition/results/verify_4k.json
 - competition/results/verify_32k.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: 'All committed artifacts match their measured commits: competition/results/result.json (commit 44e69428, 7 paired points
-  geomean 1,587.6 -> 2,901.5 tok/s = 1.8277x; 8k b2 2,337.0 & 16k b1 2,187.0 unlocked; 32k b1 1,823.5 with 1-repeat OOM prior
-  to 5d094e91), competition/results/verify_32k.json (post-5d094e91 32k b1 3/3 zero-OOM at 1,804.0 tok/s @ 91.86 GiB, head_oom=false),
-  and competition/results/verify_4k.json (post-802a89fa safety=5.0 GiB 4k b1 3,086.0 tok/s = 1.991x). An additional interactive
-  HF Jobs HEAD smoke check at safety=5.0 GiB observed 4k b1 3,066-3,072 tok/s @ 90.45 GiB, 4k b2 2,701-2,708 tok/s @ 89.83
-  GiB, and 32k b1 1,808-1,809 tok/s @ 90.23 GiB zero-OOM. Fast single-point judge smoke check (~8 min): python competition/bench_opt_meta.py
-  --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch.'
-limitations: Baseline runs with --use_liger_kernel=false because upstream Halo 37fee13f lacks Muse-Glimmer VLM support and
-  crashes with Liger enabled; therefore part of the 1.8277x gain reflects enabling fused Liger/chunked CE + 6 fused Triton
-  kernels over the non-Liger baseline (disclosed transparently). Observed max final-step loss rel diff across 7 paired points
-  is 0.1523% (<= 0.16%). Full 10-point 3-repeat sweep takes ~88 min; judges can verify quickly via --seqs 4096 --repeats 1
-  (~8 min). tests/cpu/optimizers/test_adamw_bf16_fused_launch.py (+1/-1) updates the existing SM120 (12, 0) expectation from
-  1 to _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once to match the intentional SM120 Blackwell
-  multi-tensor launch optimization, leaving all other architecture assertions intact. HEAD defaults to HALO_MUSE_GC_SAFETY_GIB=5.0
-  (raised from 3.6 in commit 802a89fa for cold-launch headroom; headline 1.8277x in result.json was measured at 44e69428 with
-  safety=3.6, while verify_4k.json at safety=5.0 measures 3,086.0 tok/s = 1.991x vs 3,100.0 = 2.0000x at 3.6). Custom-harness
-  result.json, verify_4k.json, and verify_32k.json record aggregated medians without per-repeat arrays; 3-repeat execution
-  and 3/3 zero-OOM on verify_32k were observed in harness logs.
+- name: Codex
+  model: GPT-6
+notes: >-
+  One 1024x1 launch per checkout, 12 steps, Halo blackwell-1.3.0. run.minutes rounds the first launch up to whole
+  minutes. The standalone command embeds the resolved run.config and uses only libraries and the SFT entry point
+  available at base_commit. Compare input_ids_sha256 across checkouts and read the last avg_tokens_per_second. In a
+  separate HF Jobs smoke test (two launches per checkout), the cold base launch took 106.12 s including download.
+  Four launches took 276.32 s in total, sharing the Hub cache and using fresh data and output directories. The
+  headline geomean uses the seven paired points of the original three-repeat sweep in result.json. The reported 32k
+  b1 value (1,804.0 tok/s) comes from the separate post-fix run in competition/results/verify_32k.json. See
+  extra.full_sweep_command and competition/results/verify_1k.json. All committed artifacts match their measured
+  commits: competition/results/result.json (commit 44e69428, 7 paired points geomean 1,587.6 -> 2,901.5 tok/s =
+  1.8277x; 8k b2 2,337.0 & 16k b1 2,187.0 unlocked; 32k b1 1,823.5 with 1-repeat OOM prior to 5d094e91),
+  competition/results/verify_32k.json (post-5d094e91 32k b1 3/3 zero-OOM at 1,804.0 tok/s @ 91.86 GiB,
+  head_oom=false), and competition/results/verify_4k.json (post-802a89fa safety=5.0 GiB 4k b1 3,086.0 tok/s =
+  1.991x). An additional interactive HF Jobs HEAD smoke check at safety=5.0 GiB observed 4k b1 3,066-3,072 tok/s @
+  90.45 GiB, 4k b2 2,701-2,708 tok/s @ 89.83 GiB, and 32k b1 1,808-1,809 tok/s @ 90.23 GiB zero-OOM.
+limitations: >-
+  Baseline runs with --use_liger_kernel=false because upstream Halo 37fee13f lacks Muse-Glimmer VLM support and
+  crashes with Liger enabled; therefore part of the 1.8277x gain reflects enabling fused Liger/chunked CE + 6 fused
+  Triton kernels over the non-Liger baseline (disclosed transparently). Observed max final-step loss rel diff across
+  7 paired points is 0.1523% (<= 0.16%). Full 10-point 3-repeat sweep takes ~88 min.
+  tests/cpu/optimizers/test_adamw_bf16_fused_launch.py (+1/-1) updates the existing SM120 (12, 0) expectation from 1
+  to _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once to match the intentional SM120
+  Blackwell multi-tensor launch optimization, leaving all other architecture assertions intact. HEAD defaults to
+  HALO_MUSE_GC_SAFETY_GIB=5.0 (raised from 3.6 in commit 802a89fa for cold-launch headroom; headline 1.8277x in
+  result.json was measured at 44e69428 with safety=3.6, while verify_4k.json at safety=5.0 measures 3,086.0 tok/s =
+  1.991x vs 3,100.0 = 2.0000x at 3.6). Custom-harness result.json, verify_4k.json, and verify_32k.json record
+  aggregated medians without per-repeat arrays; 3-repeat execution and 3/3 zero-OOM on verify_32k were observed in
+  harness logs.
 extra:
+  full_sweep_command: "python competition/bench_opt_meta.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 1024,2048,4096,8192,16384,32768 --repeats 3 --steps 12 --probe-max-batch"
   model: meta-models/Muse-Glimmer-30B
