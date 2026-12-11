@@ -59,7 +59,7 @@ Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks
 - **OpenRouter** (`openrouter`): synthesized `148` seed train and `58` held-out unseen financial-infrastructure tasks (`deepseek/deepseek-v3.2`).
 - **Nebius Token Factory** (`nebius`): executed `232/232` zero-error deterministic sandbox runs (`278,793` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks, confirming our v4 Offline GRPO model beats all 4/4 frontier models by `+5.75 pp` to `+22.99 pp`.
 - **White Circle** (`white-circle`): live 20-policy compliance audit (`env 775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/240` OWASP/CWE security violations, `6/6` red-team positive control recall).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`)**: synthesized `360` mutant-killed zero-overlap tasks across `60` families (`maxJ5=0.0061`) and executed Stage-1 SFT+RFT, Stage-2 unmodified Halo 1.3.0 `scripts/training/grpo/offline.py`, tuned 3-seed disjoint held-out eval, and tuned 4-pillar GC verification.
+- **AWS Bedrock (synthesis) & AWS SageMaker (tuned runs on `1x NVIDIA RTX 6000 PRO 96 GB`)**: synthesized `360` mutant-killed zero-overlap tasks across `60` families (`maxJ5=0.0061`) and executed Stage-1 SFT+RFT, Stage-2 unmodified Halo 1.3.0 `scripts/training/grpo/offline.py`, tuned 3-seed disjoint held-out eval, and tuned 4-pillar GC verification.
 
 ## Reproduction
 
