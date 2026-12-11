@@ -17,7 +17,8 @@ description: 'Post-trains Qwen/Qwen3-4B-Instruct-2507 in two unmodified Halo 1.3
   tasks), mathematically composed into one algebraically exact block-concatenated r=64 PEFT LoRA adapter. Raises 3-seed disjoint
   held-out execution pass rate from 9.04% +/- 2.11% (pop SD ddof=0; 2.59% sample SD ddof=1) to 28.25% +/- 4.45% (pop SD ddof=0;
   5.45% sample SD ddof=1) (+19.21 pp, 3.13x; peak seed 32.20%; valid syntax 98.87%, 175/177 compiles) on 1x NVIDIA RTX 6000
-  PRO while preserving 4-pillar general capability at 87.77% (+3.00 pp above base 84.77%, zero pillar regressions).'
+  PRO (tuned run; base JSONs host-unverified) while preserving 4-pillar general capability at 87.77% (+3.00 pp above base
+  84.77%, zero pillar regressions).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=42 --attn_implementation=sdpa &&
@@ -112,19 +113,19 @@ artifacts:
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: 'Controlled 5-stage progression (Base -> v2 -> v4 -> v5 -> v6) on Qwen/Qwen3-4B-Instruct-2507 (1x RTX 6000 PRO): Base
-  9.04% -> v2 22.60% -> v4 style-matched RFT (705 rows, maxJ5=0.0234) 24.86% (GC 87.77%) -> v5 naive data scaling (1,018 rows)
-  20.34% (dilution confirmed & rejected) -> Selected v6 Halo 1.3.0 Offline GRPO (93 pure on-policy mixed-outcome groups verified
-  live with PyTorch + gradcheck, kl_beta=0.04, 736.0s, composed algebraically exact block-concatenated r=64 PEFT adapter)
-  28.25% +/- 4.45% (pop SD ddof=0; 5.45% sample SD ddof=1; peak seed 32.20%, +3.39 pp over v4, 3.13x over base, GC unchanged
-  at 87.77% = +3.00 pp above base). Per-family 3-seed mean: GeGLU autograd 43.33%, Ring Attention LSE 42.86%, MoE dropless
-  scatter/gather 38.89%, Fused KL/entropy 33.33%. Corpus ledger verified directly on competition/ft_hf/data/train.jsonl: 705
-  total rows = 645 verifiable PyTorch/Triton kernel rows (120 initial OpenRouter seed + 169 on-policy RFT solutions + 356
-  mutant-killed AWS Bedrock rows across 60 disjoint families; 517 unique coding task prompts used for 517x8=4,136 Stage-2
-  GRPO rollouts) + 60 gc_self_replay rows. eval_grpo_3seed.json records lr=1.5e-05 matching offline_grpo_qwen3_4b_lora.yaml.
-  Base 3-seed eval (seeds 42/1337/2026; tuned uses 42/43/44) is committed in eval_base_3seed.json (16/177 = 9.04% +/- 2.11%
-  pop SD ddof=0 / 2.59% sample SD ddof=1). Committed artifacts (5 files): competition/results/eval_base_3seed.json, competition/results/eval_grpo_3seed.json,
-  competition/results/gc_base.json, competition/results/gc_final.json, and competition/results/nebius_frontier_eval.json.
+notes: 'Controlled 5-stage progression on Qwen/Qwen3-4B-Instruct-2507 (Base [host-unverified] -> v2 -> v4 -> v5 -> v6 [tuned
+  runs on 1x RTX 6000 PRO]): Base 9.04% -> v2 22.60% -> v4 style-matched RFT (705 rows, maxJ5=0.0234) 24.86% (GC 87.77%) ->
+  v5 naive data scaling (1,018 rows) 20.34% (dilution confirmed & rejected) -> Selected v6 Halo 1.3.0 Offline GRPO (93 pure
+  on-policy mixed-outcome groups verified live with PyTorch + gradcheck, kl_beta=0.04, 736.0s, composed algebraically exact
+  block-concatenated r=64 PEFT adapter) 28.25% +/- 4.45% (pop SD ddof=0; 5.45% sample SD ddof=1; peak seed 32.20%, +3.39 pp
+  over v4, 3.13x over base, GC unchanged at 87.77% = +3.00 pp above base). Per-family 3-seed mean: GeGLU autograd 43.33%,
+  Ring Attention LSE 42.86%, MoE dropless scatter/gather 38.89%, Fused KL/entropy 33.33%. Corpus ledger verified directly
+  on competition/ft_hf/data/train.jsonl: 705 total rows = 645 verifiable PyTorch/Triton kernel rows (120 initial OpenRouter
+  seed + 169 on-policy RFT solutions + 356 mutant-killed AWS Bedrock rows across 60 disjoint families; 517 unique coding task
+  prompts used for 517x8=4,136 Stage-2 GRPO rollouts) + 60 gc_self_replay rows. eval_grpo_3seed.json records lr=1.5e-05 matching
+  offline_grpo_qwen3_4b_lora.yaml. Base 3-seed eval (seeds 42/1337/2026; tuned uses 42/43/44) is committed in eval_base_3seed.json
+  (16/177 = 9.04% +/- 2.11% pop SD ddof=0 / 2.59% sample SD ddof=1). Committed artifacts (5 files): competition/results/eval_base_3seed.json,
+  competition/results/eval_grpo_3seed.json, competition/results/gc_base.json, competition/results/gc_final.json, and competition/results/nebius_frontier_eval.json.
   Intermediate ablation figures (v2, v4, v5, and extra.superseded_dapo_86group_ablation_pct=16.38%) are historical training-log
   records without standalone committed JSONs. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates):
   block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad: 10.25% -> 5.13%; custom_autograd_geglu_with_stochastic_depth_and_gradcheck:
