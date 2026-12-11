@@ -62,7 +62,7 @@ Per-family 3-seed mean execution pass rate (`48` disjoint held-out tasks, zero c
 - **OpenRouter** (`openrouter`): executed `218` synthesis calls generating `130` seed train and `48` held-out iterative algorithm tasks (`deepseek/deepseek-v3.2`).
 - **Nebius Token Factory** (`nebius`): executed `192/192` zero-error live sandbox evaluations (`205,570` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `48` held-out tasks, plus Tavily-grounded adversarial OOD synthesis (`maxJ5 = 0.0497`).
 - **White Circle** (`white-circle`): live 20-policy compliance & security audit on the final `769`-row v4-Pure corpus (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `24/24` completed = `480` verdicts, `0/360` OWASP/CWE security-policy violations, calibrated against `6/6` = `100.0%` recall on red-team positive controls).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.4xlarge`)**: synthesized `48` additional zero-conceptual-overlap style-matched algorithmic families and executed unmodified Halo 1.3.0 LoRA SFT (`3579.9s`), tuned 3-seed disjoint held-out eval (`144` runs), and tuned 4-pillar GC verification.
+- **AWS Bedrock (synthesis) & AWS SageMaker (tuned runs on `1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.4xlarge`)**: synthesized `48` additional zero-conceptual-overlap style-matched algorithmic families and executed unmodified Halo 1.3.0 LoRA SFT (`3579.9s`), tuned 3-seed disjoint held-out eval (`144` runs), and tuned 4-pillar GC verification.
 
 ## Reproduction
 
