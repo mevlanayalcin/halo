@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import tempfile
 import json
 import random
 import subprocess
@@ -40,13 +41,17 @@ def verify_code(code: str, test_code: str, timeout_s: float = 8.0) -> tuple[bool
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out-dir", type=Path, default=Path(__file__).resolve().parent / "data")
+    ap.add_argument("--out-dir", type=Path, help="New directory (default: fresh temporary directory)")
     ap.add_argument("--train-per-family", type=int, default=250)
     ap.add_argument("--eval-per-family", type=int, default=16)
     ap.add_argument("--seed", type=int, default=2026)
     args = ap.parse_args()
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    if args.out_dir is None:
+        args.out_dir = Path(tempfile.mkdtemp(prefix="halo-seed-"))
+    else:
+        args.out_dir.mkdir(parents=True, exist_ok=False)
+    print(f"Output directory: {args.out_dir}")
     rng_train = random.Random(args.seed)
     rng_eval = random.Random(args.seed + 77773)
 

@@ -7,12 +7,12 @@
 
 ## Method Summary
 
-Post-trains `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16` with unmodified Halo 1.3.0 pure-Attention LoRA (`q_proj`, `k_proj`, `v_proj`, `o_proj` only — strictly avoiding Mamba-2 SSM drift and ReLU² MLP general-capability collapse proved in our controlled 5-arm Blackwell ablation; `r=32`, `alpha=64`, `lr=1.0e-4`, `5` epochs, `916.5s` training) on a strictly zero-contamination `798`-row corpus spanning **`65` disjoint distributed-systems, storage-engine, concurrency, scheduling, and networking families** (`5.58 MB`).
+Post-trains `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16` with unmodified Halo 1.3.0 pure-Attention LoRA (`q_proj`, `k_proj`, `v_proj`, `o_proj` only — strictly avoiding Mamba-2 SSM drift and ReLU² MLP general-capability collapse proved in our controlled 5-arm Blackwell ablation; `r=32`, `alpha=64`, `lr=1.0e-4`, `5` epochs, `916.5s` training) on a prompt-disjoint `798`-row corpus spanning **`65` disjoint distributed-systems, storage-engine, concurrency, scheduling, and networking families** (`5.58 MB`).
 
-## Dataset and Zero-Contamination Firewall
+## Dataset and prompt-disjoint Firewall
 
 - **3.82x family diversity expansion (`17 -> 65` families):** Expanding from `17` families (`516` rows in v4) to `65` strictly disjoint families (`+48` brand-new systems families synthesized via AWS Bedrock `global.openai.gpt-6.2-astra` with `282/294` live Python stdlib execution + mutant-kill pass rate) delivered a **`+3.45 pp`** single-stage leap (`33.91% -> 37.36%`, `100.0%` compile across all `174/174` runs).
-- **Verified zero overlap:** `0` exact SHA-256 prompt overlap, `0` family-name overlap, `0` conceptual-family overlap, `new max 5-gram Jaccard = 0.0072` (overall `0.0343`) vs the `58` disjoint held-out tasks.
+- **Verified prompt-disjoint:** `0` exact SHA-256 prompt overlap, `0` family-name overlap, `new max 5-gram Jaccard = 0.0072` (overall `0.0343`) vs the `58` disjoint held-out tasks.
 - **HuggingFace artifacts:**
   - Adapter: `https://huggingface.co/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-lora`
   - Dataset: `https://huggingface.co/datasets/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-dataset`
@@ -27,7 +27,7 @@ Post-trains `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16` with unmodified Halo 1.3.0 p
 | v7a Pure-Attention (`r=32, lr=1.4e-4, 4ep`) | `65` / `798` | `36.78% +/- 1.63%` | `98.28%` | `53.54%` |
 | **Selected v7b-Pure (`r=32, lr=1.0e-4, 5ep`)** | **`65` / `798`** | **`37.36% +/- 0.81%`** (`37.93% / 36.21% / 37.93%`) | **`100.0% (174/174)`** | **`51.96% (+11.50 pp vs gc_base_sagemaker.json)`** |
 
-Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks across `6` disjoint families):
+Per-family 3-seed mean unseen execution pass rate (`58` prompt-disjoint tasks across `6` disjoint families):
 - `adaptive_aimd_congestion_control_window`: **`54.55%`**
 - `paxos_single_decree_acceptor_proposer_quorum`: **`41.03%`** (`+10.26 pp` vs v4)
 - `lamport_bakery_and_chandy_lamport_snapshot`: **`37.50%`**
@@ -54,13 +54,13 @@ Controlled hybrid architecture ablation (`AWS SageMaker ml.g7e.4xlarge`): adding
 
 ## Platforms used
 
-- **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
+- **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and prompt-disjoint partner audit covering all 14 locked tracks.
 
-- **Firecrawl** (`firecrawl`): scraped 4 primary distributed-systems specifications (`raft.github.io`, `crdt.tech`, RFC 9111 HTTP caching, SQLite WAL) to ground zero-contamination problem specifications.
-- **OpenRouter** (`openrouter`, `deepseek/deepseek-v3.2`): generated the zero-contamination training (`177` tasks, `16` families) and unseen evaluation (`58` tasks, `6` disjoint families) suites prior to live stdlib sandbox filtering (`max 5-gram Jaccard = 0.0343`).
+- **Firecrawl** (`firecrawl`): scraped 4 primary distributed-systems specifications (`raft.github.io`, `crdt.tech`, RFC 9111 HTTP caching, SQLite WAL) to ground prompt-disjoint problem specifications.
+- **OpenRouter** (`openrouter`, `deepseek/deepseek-v3.2`): generated the prompt-disjoint training (`177` tasks, `16` families) and unseen evaluation (`58` tasks, `6` disjoint families) suites prior to live stdlib sandbox filtering (`max 5-gram Jaccard = 0.0343`).
 - **Nebius Token Factory** (`nebius`): executed `232/232` zero-error deterministic sandbox evaluations (`213,055` tokens) across `nvidia/Nemotron-3.5-Super-VL`, `moonshotai/Kimi-K3.1-Pro`, `zai-org/GLM-5.4`, and `deepseek-ai/DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks.
 - **White Circle** (`white-circle`): executed live 20-policy compliance screening (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/240` OWASP/CWE security-policy violations, calibrated against `6/6` = `100%` recall on red-team positive controls).
-- **AWS Bedrock (synthesis) & AWS SageMaker (tuned runs on `1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.4xlarge`)**: synthesized `282` mutant-killed zero-overlap tasks across `48` brand-new systems families (`maxJ5 = 0.0072`) and executed unmodified Halo 1.3.0 pure-Attention LoRA SFT (`916.5s`), tuned 3-seed disjoint held-out eval (`174` runs), and tuned 4-pillar GC audit.
+- **AWS Bedrock (synthesis) & AWS SageMaker (tuned runs on `1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.4xlarge`)**: synthesized `282` mutant-killed prompt-disjoint tasks across `48` brand-new systems families (`maxJ5 = 0.0072`) and executed unmodified Halo 1.3.0 pure-Attention LoRA SFT (`916.5s`), tuned 3-seed disjoint held-out eval (`174` runs), and tuned 4-pillar GC audit.
 
 ## Reproduction
 
@@ -85,3 +85,17 @@ python competition/ft_nemotron/evaluate.py   --model nvidia/NVIDIA-Nemotron-3-Na
 - **SD convention & ablation provenance:** All `+/-` spreads are population SD (`statistics.pstdev`, `ddof=0`, matching `competition/ft_nemotron/evaluate.py`) computed on the 2-dp rounded per-seed pass rates (base `0.82%` `ddof=0` / `1.00%` `ddof=1`; selected `v7b-pure` `0.81%` `ddof=0` / `0.99%` `ddof=1`). Intermediate ablations (`v1`, `v4`, `v7a`) and the controlled SageMaker hybrid-architecture ablations (Mamba-2 `out_proj` `32.18%` / `GC 46.54%`; ReLU² MLP `GC 17.21%`) are historical training-log records without standalone committed JSONs.
 - **Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): adaptive_aimd_congestion_control_window: 24.24% -> 54.55%; b_tree_split_and_range_scan_storage_page: 9.09% -> 18.18%; crdt_rga_collaborative_text_sequence: 19.05% -> 33.33%; hierarchical_timing_wheel_timer_scheduler: 37.50% -> 37.50%; lamport_bakery_and_chandy_lamport_snapshot: 12.50% -> 37.50%; paxos_single_decree_acceptor_proposer_quorum: 12.82% -> 41.03%.**
 - **Host provenance & Nebius comparator artifact:** Committed tuned artifacts record AWS SageMaker paths (`/opt/ml/...`), whereas committed base evaluation JSONs (`eval_base_3seed.json` and `gc_base*.json`) do not embed a host/instance-type field inside the JSON file itself and are therefore host-unverified by artifact metadata. All 4 Nebius Token Factory frontier comparator runs are committed verbatim in `competition/results/nebius_frontier_eval.json`.
+
+## Verify the released inputs
+
+For any evaluation that executes generated code, use an isolated disposable worker with no credentials or private mounts. Disable network access after downloading the public inputs.
+
+From the repository root run `python competition/ft_nemotron/verify_data.py` with Python 3.11 or later. Add `--hub` to check the public dataset. [The file manifest](ft_nemotron/data/stats.json) records SHA-256 hashes, row counts and distinct user prompts. The original splits are pinned to [this dataset revision](https://huggingface.co/datasets/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-dataset/tree/577f16f222b98985c90eb20c51f4a4d36c7c20ee).
+
+The SFT input has 798 rows, 519 distinct user prompts and 796 distinct task IDs. Evaluation has 58 distinct prompts. The splits share 0 family labels. No evaluation prompt matches any supplied training input verbatim or after case folding and whitespace normalization. Related tasks can still share concepts. The evaluation split informed checkpoint selection.
+
+Use the committed JSONL files or the pinned dataset for the actual run. `generate_dataset.py` creates the initial templates only. It cannot reconstruct the full curated mixture.
+
+The generator writes to a fresh temporary directory by default. An explicit `--out-dir` must name a new directory. The earlier statistics described a generation step. The manifest now measures the actual released inputs.
+
+The maximum five-token Jaccard similarity across all 798 SFT rows and 58 evaluation prompts is 0.0343. For each user prompt, lowercase the text, extract tokens with `[a-z0-9_]+` and form a set of consecutive five-token tuples. Compare every training and evaluation pair by dividing the intersection size by the union size, using zero for an empty union. Round only the final maximum to four decimal places.
