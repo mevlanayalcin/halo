@@ -100,7 +100,14 @@ notes: 'Zero-contamination compiler/IR benchmark on meta-models/Muse-Glimmer-30B
   compile, 195/195; GC 57.31% = +32.19 pp above base, GSM8K 98.0%, Tool-Use 100.0%). Per-family 3-seed mean: Chaitin-Briggs
   regalloc 0% -> 71.11%, Escape analysis 16.67% -> 66.67%, LR(0)/SLR(1) 0% -> 58.33%, Tail-call IR 12.5% -> 41.67%, SSA phi
   0% -> 38.10% (2x v3-pure). Committed artifacts (3 files): competition/results/eval_base_3seed.json (Base 7.69%), competition/results/eval_v8_clean_3seed.json
-  (Tuned 56.41% & gc 57.31%), and competition/results/gc_base.json (Base GC 25.12%).'
+  (Tuned 56.41% & gc 57.31%), and competition/results/gc_base.json (Base GC 25.12%). SD convention disclosure: all +/- spreads
+  are population SD (statistics.pstdev, ddof=0, matching competition/ft_meta/evaluate.py) computed on the 2-dp rounded per-seed
+  pass rates (base 0.00% under both conventions; selected v8-clean 1.92% ddof=0 / 2.35% sample ddof=1). Intermediate ablations
+  (v1, v2, v4 RFT, v3-pure, 3-seed soup) are historical training-log records without standalone committed JSONs. Keyed per-family
+  3-seed means (base -> tuned, from committed JSON per-seed rates): brzozowski_regex_derivative_matcher: 0.00% -> 0.00%; chaitin_briggs_graph_coloring_register_allocator:
+  0.00% -> 71.11%; escape_analysis_stack_vs_heap_allocation_pass: 16.67% -> 66.67%; lr0_closure_goto_and_slr1_conflict_checker:
+  0.00% -> 58.33%; ssa_phi_insertion_and_variable_renaming: 0.00% -> 38.10%; tail_call_elimination_to_loop_ir_transform: 12.50%
+  -> 41.67%.'
 limitations: 'Training executes unmodified scripts/training/sft.py on top of our Muse-Glimmer-30B model-support files (halo/models/families/muse_glimmer.py,
   halo/kernels/muse_glimmer_fused.py, and model-loading hooks shared with our own opt-meta branch, since base commit 37fee13f
   predates full Muse-Glimmer support). Exact pooled pass rate: Base 15/195 (7.69%) -> Tuned 110/195 (56.41%, +48.72 pp, 7.33x);
@@ -108,7 +115,14 @@ limitations: 'Training executes unmodified scripts/training/sft.py on top of our
   drops 10/50 -> 0/50 (not uniform across all 4 pillars). Contamination scope: 0.0343 max 5-gram Jaccard on original OpenRouter
   split, 0.0389 on final 471-row v8-Clean corpus (all 60 GC replay rows replaced after finding 59/60 corrupted). White Circle
   audit covers 24 sampled sessions (480 verdicts, 0/360 security violations, 6/6 recall). Evaluation set is strictly disjoint
-  from training data and was used for checkpoint selection across candidate training variants.'
+  from training data and was used for checkpoint selection across candidate training variants. SD convention disclosure: all
+  +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_meta/evaluate.py) computed on the 2-dp
+  rounded per-seed pass rates (base 0.00% under both conventions; selected v8-clean 1.92% ddof=0 / 2.35% sample ddof=1). Intermediate
+  ablations (v1, v2, v4 RFT, v3-pure, 3-seed soup) are historical training-log records without standalone committed JSONs.
+  Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): brzozowski_regex_derivative_matcher:
+  0.00% -> 0.00%; chaitin_briggs_graph_coloring_register_allocator: 0.00% -> 71.11%; escape_analysis_stack_vs_heap_allocation_pass:
+  16.67% -> 66.67%; lr0_closure_goto_and_slr1_conflict_checker: 0.00% -> 58.33%; ssa_phi_insertion_and_variable_renaming:
+  0.00% -> 38.10%; tail_call_elimination_to_loop_ir_transform: 12.50% -> 41.67%.'
 extra:
   model: meta-models/Muse-Glimmer-30B
   hardware: NVIDIA RTX 6000 PRO 96GB
