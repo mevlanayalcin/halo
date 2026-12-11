@@ -33,11 +33,38 @@ Accelerates NVIDIA-Nemotron-3.5-Lightning-30B-A3B LoRA SFT (EP=1) across 1k-32k 
 
 ## Reproduce
 
+From a clean checkout of this branch with its Git history available, run this Bash block in the Halo Blackwell 1.3.0 image. It extracts the command once and runs 12 steps at 1024 × 1 on each side twice.
+
+```bash
+(
+  set -euo pipefail
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  python -c 'import yaml
+cmd = yaml.safe_load(open("competition/submission.yaml"))["run"]["command"]
+if not isinstance(cmd, str) or not cmd.strip():
+    raise SystemExit("Missing run.command")
+print(cmd)' > "$tmp/check.sh"
+  bash -n "$tmp/check.sh"
+  mkdir "$tmp/base" "$tmp/head"
+  git archive 37fee13fca39a47b7ee4d3b357ec468f66b514ff | tar -x -C "$tmp/base"
+  git archive HEAD | tar -x -C "$tmp/head"
+  for side in base head base head; do
+    echo "Running $side"
+    (cd "$tmp/$side" && bash -e "$tmp/check.sh")
+  done
+)
+```
+
+Compare the printed input hashes and the median of step_tokens_per_second after dropping its first five samples. The four launches in [the smoke test](results/verify_1k.json) check reproducibility only. To rerun the full three-repeat protocol, use a fresh scratch directory and the submitted branch. The original measurements and their limitations are reported separately.
+
 ```bash
 python competition/bench_opt_nemotron.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3 --steps 12 --probe-max-batch
 ```
 
 ## Platforms used
+
+- **Hugging Face Jobs:** Four independent trainer launches on one RTX PRO 6000 in a single job, with a shared model cache. See [timings and input hashes](results/verify_1k.json).
 
 - **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
 
@@ -49,9 +76,9 @@ python competition/bench_opt_nemotron.py --base-commit 37fee13fca39a47b7ee4d3b35
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
 
 
-### Custom 1-GPU Harness Justification, Live Re-Verification & Committed Artifact
+### Custom 1-GPU Harness Justification, Live Re-Verification & Artifacts
 
-- **Why custom 1-GPU harness:** Official `nemotron-3.5-lightning-sft-lora-ep8` requires 8 GPUs; `competition/bench_opt_nemotron.py` measures single-GPU (`1x RTX 6000 PRO 96 GB`) LoRA SFT against `37fee13f` (fast ~8 min check: `--seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch`).
+- **Why custom 1-GPU harness:** Official `nemotron-3.5-lightning-sft-lora-ep8` requires 8 GPUs; `competition/bench_opt_nemotron.py` measures single-GPU (`1x RTX 6000 PRO 96 GB`) LoRA SFT against `37fee13f`.
 - **Live HF Jobs HEAD verification:** Re-verified on HF Jobs `rtx-pro-6000` (`blackwell-1.3.0`) at `2.0159x` geomean with `mean_rel=0.000046`. `tests/cpu/optimizers/test_adamw_bf16_fused_launch.py` (+1/-1) updates the existing SM120 `(12, 0)` expectation from `1` to `_MAX_TENSORS_PER_LAUNCH` in `test_only_sm100_and_sm103_launch_many_tensors_at_once`.
-- **Committed artifact:** `competition/results/result.json`.
+- **Sweep artifact:** `competition/results/result.json`.
 - **Per-step loss transparency:** across all 11 matched points in competition/results/result.json, sweep-wide maxima are step-1 loss rel diff 0.0923% (at seq 1k batch 8), mean loss rel diff 0.1419% (at seq 1k batch 1), and peak single-step max_step_loss_rel_diff 1.1046% (at seq 1k batch 1, where step-1 rel diff is 0.0395% and mean loss rel diff is 0.1419%).
