@@ -1,0 +1,79 @@
+{
+  "track": "ft-hf",
+  "arm": "armA_pure_grpo",
+  "version": "v6_halo_offline_grpo_rlvr",
+  "groups": 93,
+  "mixed_groups": 93,
+  "anchored_groups": 0,
+  "loss_type": "grpo",
+  "lr": 1.5e-05,
+  "kl_beta": 0.04,
+  "train_seconds": 736.0,
+  "eval_final": {
+    "tag": "armA_pure_grpo",
+    "pass_mean_pct": 28.25,
+    "pass_std_pct": 4.45,
+    "compile_mean_pct": 98.87,
+    "by_family_mean": {
+      "block_fp8_e4m3_scale_inv_dequant_and_ste_linear_grad": 5.13,
+      "custom_autograd_geglu_with_stochastic_depth_and_gradcheck": 43.33,
+      "custom_autograd_qk_rmsnorm_multihead_attention_backward": 9.52,
+      "expert_capacity_factor_dropless_scatter_gather_backward": 38.89,
+      "fused_kl_divergence_and_entropy_bonus_chunked_loss": 33.33,
+      "sequence_parallel_ring_attention_online_lse_merge": 42.86
+    },
+    "per_seed": [
+      {
+        "seed": 42,
+        "n": 59,
+        "compiled": 59,
+        "passed": 19,
+        "compile_pct": 100.0,
+        "pass_pct": 32.2
+      },
+      {
+        "seed": 43,
+        "n": 59,
+        "compiled": 58,
+        "passed": 13,
+        "compile_pct": 98.31,
+        "pass_pct": 22.03
+      },
+      {
+        "seed": 44,
+        "n": 59,
+        "compiled": 58,
+        "passed": 18,
+        "compile_pct": 98.31,
+        "pass_pct": 30.51
+      }
+    ]
+  },
+  "gcap_final": {
+    "model": "Qwen/Qwen3-4B-Instruct-2507",
+    "adapter": "/opt/ml/model/armA_pure_grpo/final_composed_r64_adapter",
+    "elapsed_s": 90.6,
+    "gsm8k": {
+      "passed": 42,
+      "total": 50,
+      "pct": 84.0
+    },
+    "arc_challenge": {
+      "passed": 45,
+      "total": 50,
+      "pct": 90.0
+    },
+    "instruction_following": {
+      "passed": 15,
+      "total": 16,
+      "pct": 93.75
+    },
+    "tool_use": {
+      "passed": 10,
+      "total": 12,
+      "pct": 83.33
+    },
+    "macro_avg_pct": 87.77
+  },
+  "wall_seconds": 1193.3
+}

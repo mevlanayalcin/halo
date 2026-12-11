@@ -71,9 +71,18 @@ Per-family 3-seed mean execution pass rate (`59` blind unseen tasks, zero concep
 python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=42
 # Merge Stage-1 LoRA into checkpoints/ft-hf-kernelforge-qwen3-4b-sft-merged, then run Stage-2 Offline GRPO:
 python scripts/training/grpo/offline.py competition/ft_hf/offline_grpo_qwen3_4b_lora.yaml --seed=42
-python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507 --adapter mevlanayalcin/halo-kernelforge-qwen3-4b-lora --eval-data competition/ft_hf/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1536
+python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507 --adapter mevlanayalcin/halo-kernelforge-qwen3-4b-lora --eval-data competition/ft_hf/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1536 --out eval_tuned.json
 ```
 
 ## Acknowledgment
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
+
+
+### Full End-to-End Stage-1 -> Merge -> Stage-2 -> Compose Command
+
+```bash
+python scripts/training/sft.py competition/ft_hf/sft_qwen3_4b_lora.yaml --seed=42 --attn_implementation=sdpa && python competition/ft_hf/merge_and_compose.py --mode merge --base-model Qwen/Qwen3-4B-Instruct-2507 --adapter checkpoints/ft-hf-kernelforge-qwen3-4b-sft --out checkpoints/ft-hf-kernelforge-qwen3-4b-sft-merged --attn-implementation sdpa && python scripts/training/grpo/offline.py competition/ft_hf/offline_grpo_qwen3_4b_lora.yaml --seed=42 && python competition/ft_hf/merge_and_compose.py --mode compose --adapter1 checkpoints/ft-hf-kernelforge-qwen3-4b-sft --adapter2 checkpoints/ft-hf-kernelforge-qwen3-4b-grpo --out checkpoints/ft-hf-kernelforge-qwen3-4b-composed-r64
+```
+
+Committed ground-truth artifacts: `competition/results/eval_grpo_3seed.json`, `competition/results/gc_base.json`, `competition/results/gc_final.json`.

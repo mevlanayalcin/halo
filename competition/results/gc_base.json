@@ -1,0 +1,26 @@
+{
+  "model": "Qwen/Qwen3-4B-Instruct-2507",
+  "adapter": null,
+  "elapsed_s": 46.3,
+  "gsm8k": {
+    "passed": 38,
+    "total": 50,
+    "pct": 76.0
+  },
+  "arc_challenge": {
+    "passed": 43,
+    "total": 50,
+    "pct": 86.0
+  },
+  "instruction_following": {
+    "passed": 15,
+    "total": 16,
+    "pct": 93.75
+  },
+  "tool_use": {
+    "passed": 10,
+    "total": 12,
+    "pct": 83.33
+  },
+  "macro_avg_pct": 84.77
+}

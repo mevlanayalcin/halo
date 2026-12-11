@@ -1,0 +1,26 @@
+{
+  "model": "Qwen/Qwen3-4B-Instruct-2507",
+  "adapter": "/opt/ml/model/armA_pure_grpo/final_composed_r64_adapter",
+  "elapsed_s": 90.6,
+  "gsm8k": {
+    "passed": 42,
+    "total": 50,
+    "pct": 84.0
+  },
+  "arc_challenge": {
+    "passed": 45,
+    "total": 50,
+    "pct": 90.0
+  },
+  "instruction_following": {
+    "passed": 15,
+    "total": 16,
+    "pct": 93.75
+  },
+  "tool_use": {
+    "passed": 10,
+    "total": 12,
+    "pct": 83.33
+  },
+  "macro_avg_pct": 87.77
+}
