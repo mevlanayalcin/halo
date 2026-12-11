@@ -104,7 +104,8 @@ notes: 'Selected checkpoint is Stage-1 v7b pure-family Halo 1.3.0 LoRA SFT (sft_
 limitations: Evaluation measures deterministic single-file pure-stdlib distributed-systems implementations under 1024-token
   completions; multi-process network RPC chaos testing remains outside this sandbox scope. CRDT-RGA dipped on seed 42 (28.57%
   -> 14.29%) while Paxos (+30.77 pp), AIMD (+27.28 pp), Lamport/Chandy-Lamport (+25.00 pp), and B-tree (+9.09 pp) drove the
-  net gain.
+  net gain. Evaluation set is strictly disjoint from training data and was used for checkpoint selection across candidate
+  training variants.
 extra:
   model: nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
   train_examples: '798'

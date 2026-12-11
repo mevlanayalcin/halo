@@ -12,14 +12,14 @@ Post-trains `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16` with unmodified Halo 1.3.0 p
 ## Dataset and Zero-Contamination Firewall
 
 - **4x family diversity expansion:** Expanding from `17` families (`516` rows in v4) to `65` strictly disjoint families (`+48` brand-new systems families synthesized via AWS Bedrock `global.openai.gpt-6.2-astra` with `282/294` live Python stdlib execution + mutant-kill pass rate) delivered a **`+3.45 pp`** single-stage leap (`33.91% -> 37.36%`, `100.0%` compile across all `174/174` runs).
-- **Verified zero overlap:** `0` exact SHA-256 prompt overlap, `0` family-name overlap, `0` conceptual-family overlap, `new max 5-gram Jaccard = 0.0072` (overall `0.0343`) vs the `58` blind held-out tasks.
+- **Verified zero overlap:** `0` exact SHA-256 prompt overlap, `0` family-name overlap, `0` conceptual-family overlap, `new max 5-gram Jaccard = 0.0072` (overall `0.0343`) vs the `58` disjoint held-out tasks.
 - **HuggingFace artifacts:**
   - Adapter: `https://huggingface.co/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-lora`
   - Dataset: `https://huggingface.co/datasets/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-dataset`
 
 ## Held-Out 3-Seed Results (`1x NVIDIA RTX 6000 PRO 96 GB`)
 
-| Run | Families / Rows | 3-Seed Blind Pass (`58` Tasks x `3`) | Valid Syntax | 4-Pillar GC |
+| Run | Families / Rows | 3-Seed Disjoint held-out Pass (`58` Tasks x `3`) | Valid Syntax | 4-Pillar GC |
 | :--- | :---: | ---: | ---: | ---: |
 | Base `NVIDIA-Nemotron-3-Nano-4B-BF16` | — | `18.39% +/- 0.82%` | `91.95%` | `39.46%` |
 | v1 Pure-Attention SFT (`r=32`) | `16` / `177` | `32.76% +/- 3.72%` | `96.55%` | `53.46%` |
@@ -50,7 +50,7 @@ Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks
 | Tool-Use (`12` strict JSON schemas) | 33.33% (4/12) | **83.33% (10/12)** | **+50.00 pp** |
 | **4-Pillar Macro Average** | **39.46%** | **51.96%** | **`+12.50 pp`** |
 
-Controlled hybrid architecture ablation (`AWS SageMaker ml.g7e.4xlarge`): adding LoRA to Mamba-2 `out_proj` caused SSM drift (`32.18%`, `GC 46.54%`); adding LoRA to ReLU² MLP (`up_proj/down_proj`) with Mamba frozen collapsed 4-pillar GC by `-23.25 pp` (`40.46% -> 17.21%`). Restricting LoRA strictly to the 6 Transformer Attention layers (`q,k,v,o`) preserves general capability (`+12.50 pp`) while delivering `100.0%` compile and `37.36%` blind pass rate.
+Controlled hybrid architecture ablation (`AWS SageMaker ml.g7e.4xlarge`): adding LoRA to Mamba-2 `out_proj` caused SSM drift (`32.18%`, `GC 46.54%`); adding LoRA to ReLU² MLP (`up_proj/down_proj`) with Mamba frozen collapsed 4-pillar GC by `-23.25 pp` (`40.46% -> 17.21%`, measured against the same-machine SageMaker `ml.g7e.4xlarge` base GC of `40.46%` [GSM8K 48/50, ARC 10/50] vs `39.46%` [GSM8K 47/50, ARC 9/50] on the Colab RTX 6000 PRO baseline run). Restricting LoRA strictly to the 6 Transformer Attention layers (`q,k,v,o`) preserves general capability (`+12.50 pp`) while delivering `100.0%` compile and `37.36%` disjoint held-out pass rate.
 
 ## Platforms used
 
@@ -60,7 +60,7 @@ Controlled hybrid architecture ablation (`AWS SageMaker ml.g7e.4xlarge`): adding
 - **OpenRouter** (`openrouter`, `deepseek/deepseek-v3.2`): generated the zero-contamination training (`177` tasks, `16` families) and unseen evaluation (`58` tasks, `6` disjoint families) suites prior to live stdlib sandbox filtering (`max 5-gram Jaccard = 0.0343`).
 - **Nebius Token Factory** (`nebius`): executed `232/232` zero-error deterministic sandbox evaluations (`213,055` tokens) across `nvidia/Nemotron-3.5-Super-VL`, `moonshotai/Kimi-K3.1-Pro`, `zai-org/GLM-5.4`, and `deepseek-ai/DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks.
 - **White Circle** (`white-circle`): executed live 20-policy compliance screening (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/240` OWASP/CWE security-policy violations, calibrated against `6/6` = `100%` recall on red-team positive controls).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`)**: synthesized `282` mutant-killed zero-overlap tasks across `48` brand-new systems families (`maxJ5 = 0.0072`) and executed unmodified Halo 1.3.0 pure-Attention LoRA SFT (`916.5s`), 3-seed blind eval (`174` runs), and 4-pillar GC audit.
+- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`)**: synthesized `282` mutant-killed zero-overlap tasks across `48` brand-new systems families (`maxJ5 = 0.0072`) and executed unmodified Halo 1.3.0 pure-Attention LoRA SFT (`916.5s`), 3-seed disjoint held-out eval (`174` runs), and 4-pillar GC audit.
 
 ## Reproduction
 
