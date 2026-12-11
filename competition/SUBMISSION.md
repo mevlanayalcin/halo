@@ -95,7 +95,6 @@ python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --ad
 
 - **Halo code scope:** Uses unmodified `scripts/training/sft.py` together with our Muse-Glimmer-30B model support patch (`halo/models/families/muse_glimmer.py`, `halo/kernels/muse_glimmer_fused.py`, and loading hooks shared with our own `opt-meta` branch).
 - **Exact counts & retention:** `110/195 = 56.41%` vs base `15/195 = 7.69%` (`+48.72 pp`, `7.33x`); v1 was `101/195 = 51.79%`. Macro GC improves `25.12% -> 57.31%` (`+32.19 pp`), though ARC-Challenge drops `10/50 -> 0/50`. White Circle audit covers `24` sampled sessions (`480` verdicts).
-- **Committed artifact:** `competition/results/eval_v8_clean_3seed.json`.
 
 - **Evaluation provenance:** The 65-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants. Tuned 4-pillar GC (`57.31%`) is recorded inside `competition/results/eval_v8_clean_3seed.json` (`gc`).
 - **Committed artifacts (`3` files):** `competition/results/eval_base_3seed.json` (Base `7.69%`), `competition/results/eval_v8_clean_3seed.json` (Tuned `56.41%` & `gc` `57.31%`), and `competition/results/gc_base.json` (Base GC `25.12%`).

@@ -1,223 +1,217 @@
 {
   "model": "meta-models/Muse-Glimmer-30B",
   "adapter": null,
-  "eval_items": 128,
+  "eval_items": 65,
   "seeds": [
     42,
     1337,
     2026
   ],
-  "mean_pass_rate": 0.0,
+  "mean_pass_rate": 7.69,
   "std_pass_rate": 0.0,
-  "load_s": 195.9,
+  "load_s": 30.8,
   "per_seed": [
     {
       "seed": 42,
-      "pass_rate": 0.0,
-      "passed": 0,
-      "total": 128,
-      "syntax_rate": 0.0,
-      "elapsed_s": 620.0,
+      "pass_rate": 7.69,
+      "passed": 5,
+      "total": 65,
+      "syntax_rate": 13.85,
+      "elapsed_s": 1195.6,
       "per_family": {
-        "hindley_milner_unifier": 0.0,
-        "json_schema_validator": 0.0,
-        "liveness_register_allocator": 0.0,
-        "nfa_thompson_regex_matcher": 0.0,
-        "recursive_descent_expr_eval": 0.0,
-        "ssa_constant_folding_dce": 0.0,
-        "stack_bytecode_vm": 0.0,
-        "utf8_decoder_state_machine": 0.0
+        "brzozowski_regex_derivative_matcher": 0.0,
+        "chaitin_briggs_graph_coloring_register_allocator": 0.0,
+        "escape_analysis_stack_vs_heap_allocation_pass": 16.67,
+        "lr0_closure_goto_and_slr1_conflict_checker": 0.0,
+        "ssa_phi_insertion_and_variable_renaming": 0.0,
+        "tail_call_elimination_to_loop_ir_transform": 12.5
       },
       "sample_failures": [
         {
-          "task_id": "expr_eval_0000",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 19)"
+          "task_id": "ft-meta_ev_0000",
+          "family": "ssa_phi_insertion_and_variable_renaming",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "expr_eval_0001",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 25)"
+          "task_id": "ft-meta_ev_0001",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: unterminated string literal (detected at line 28)"
         },
         {
-          "task_id": "expr_eval_0002",
-          "family": "recursive_descent_expr_eval",
+          "task_id": "ft-meta_ev_0002",
+          "family": "escape_analysis_stack_vs_heap_allocation_pass",
           "error": "SyntaxError: unterminated string literal (detected at line 17)"
         },
         {
-          "task_id": "expr_eval_0004",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 19)"
+          "task_id": "ft-meta_ev_0003",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: unterminated string literal (detected at line 30)"
         },
         {
-          "task_id": "expr_eval_0005",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+          "task_id": "ft-meta_ev_0004",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: unterminated string literal (detected at line 34)"
         },
         {
-          "task_id": "expr_eval_0006",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 25)"
+          "task_id": "ft-meta_ev_0005",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: unterminated string literal (detected at line 26)"
         },
         {
-          "task_id": "expr_eval_0007",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 45)"
+          "task_id": "ft-meta_ev_0006",
+          "family": "tail_call_elimination_to_loop_ir_transform",
+          "error": "SyntaxError: unterminated string literal (detected at line 17)"
         },
         {
-          "task_id": "expr_eval_0009",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+          "task_id": "ft-meta_ev_0007",
+          "family": "ssa_phi_insertion_and_variable_renaming",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "expr_eval_0010",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+          "task_id": "ft-meta_ev_0008",
+          "family": "escape_analysis_stack_vs_heap_allocation_pass",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "expr_eval_0015",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 24)"
+          "task_id": "ft-meta_ev_0009",
+          "family": "escape_analysis_stack_vs_heap_allocation_pass",
+          "error": "SyntaxError: invalid syntax"
         }
       ]
     },
     {
       "seed": 1337,
-      "pass_rate": 0.0,
-      "passed": 0,
-      "total": 128,
-      "syntax_rate": 0.0,
-      "elapsed_s": 619.1,
+      "pass_rate": 7.69,
+      "passed": 5,
+      "total": 65,
+      "syntax_rate": 13.85,
+      "elapsed_s": 1195.5,
       "per_family": {
-        "hindley_milner_unifier": 0.0,
-        "json_schema_validator": 0.0,
-        "liveness_register_allocator": 0.0,
-        "nfa_thompson_regex_matcher": 0.0,
-        "recursive_descent_expr_eval": 0.0,
-        "ssa_constant_folding_dce": 0.0,
-        "stack_bytecode_vm": 0.0,
-        "utf8_decoder_state_machine": 0.0
+        "brzozowski_regex_derivative_matcher": 0.0,
+        "chaitin_briggs_graph_coloring_register_allocator": 0.0,
+        "escape_analysis_stack_vs_heap_allocation_pass": 16.67,
+        "lr0_closure_goto_and_slr1_conflict_checker": 0.0,
+        "ssa_phi_insertion_and_variable_renaming": 0.0,
+        "tail_call_elimination_to_loop_ir_transform": 12.5
       },
       "sample_failures": [
         {
-          "task_id": "expr_eval_0000",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+          "task_id": "ft-meta_ev_0000",
+          "family": "ssa_phi_insertion_and_variable_renaming",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "expr_eval_0001",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+          "task_id": "ft-meta_ev_0001",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: unterminated string literal (detected at line 52)"
         },
         {
-          "task_id": "expr_eval_0002",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+          "task_id": "ft-meta_ev_0002",
+          "family": "escape_analysis_stack_vs_heap_allocation_pass",
+          "error": "SyntaxError: unterminated string literal (detected at line 18)"
         },
         {
-          "task_id": "expr_eval_0004",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 26)"
+          "task_id": "ft-meta_ev_0003",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "expr_eval_0005",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+          "task_id": "ft-meta_ev_0004",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: unterminated string literal (detected at line 57)"
         },
         {
-          "task_id": "expr_eval_0006",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 33)"
+          "task_id": "ft-meta_ev_0005",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: unterminated string literal (detected at line 25)"
         },
         {
-          "task_id": "expr_eval_0007",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+          "task_id": "ft-meta_ev_0006",
+          "family": "tail_call_elimination_to_loop_ir_transform",
+          "error": "SyntaxError: unterminated string literal (detected at line 60)"
         },
         {
-          "task_id": "expr_eval_0009",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+          "task_id": "ft-meta_ev_0007",
+          "family": "ssa_phi_insertion_and_variable_renaming",
+          "error": "SyntaxError: unmatched ')'"
         },
         {
-          "task_id": "expr_eval_0010",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+          "task_id": "ft-meta_ev_0008",
+          "family": "escape_analysis_stack_vs_heap_allocation_pass",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "expr_eval_0015",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 33)"
+          "task_id": "ft-meta_ev_0009",
+          "family": "escape_analysis_stack_vs_heap_allocation_pass",
+          "error": "SyntaxError: invalid syntax"
         }
       ]
     },
     {
       "seed": 2026,
-      "pass_rate": 0.0,
-      "passed": 0,
-      "total": 128,
-      "syntax_rate": 0.0,
-      "elapsed_s": 620.6,
+      "pass_rate": 7.69,
+      "passed": 5,
+      "total": 65,
+      "syntax_rate": 13.85,
+      "elapsed_s": 1195.3,
       "per_family": {
-        "hindley_milner_unifier": 0.0,
-        "json_schema_validator": 0.0,
-        "liveness_register_allocator": 0.0,
-        "nfa_thompson_regex_matcher": 0.0,
-        "recursive_descent_expr_eval": 0.0,
-        "ssa_constant_folding_dce": 0.0,
-        "stack_bytecode_vm": 0.0,
-        "utf8_decoder_state_machine": 0.0
+        "brzozowski_regex_derivative_matcher": 0.0,
+        "chaitin_briggs_graph_coloring_register_allocator": 0.0,
+        "escape_analysis_stack_vs_heap_allocation_pass": 16.67,
+        "lr0_closure_goto_and_slr1_conflict_checker": 0.0,
+        "ssa_phi_insertion_and_variable_renaming": 0.0,
+        "tail_call_elimination_to_loop_ir_transform": 12.5
       },
       "sample_failures": [
         {
-          "task_id": "expr_eval_0000",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 24)"
-        },
-        {
-          "task_id": "expr_eval_0001",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 17)"
-        },
-        {
-          "task_id": "expr_eval_0002",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 26)"
-        },
-        {
-          "task_id": "expr_eval_0004",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 17)"
-        },
-        {
-          "task_id": "expr_eval_0005",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 21)"
-        },
-        {
-          "task_id": "expr_eval_0006",
-          "family": "recursive_descent_expr_eval",
+          "task_id": "ft-meta_ev_0000",
+          "family": "ssa_phi_insertion_and_variable_renaming",
           "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "expr_eval_0007",
-          "family": "recursive_descent_expr_eval",
+          "task_id": "ft-meta_ev_0001",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: unterminated string literal (detected at line 40)"
+        },
+        {
+          "task_id": "ft-meta_ev_0002",
+          "family": "escape_analysis_stack_vs_heap_allocation_pass",
           "error": "SyntaxError: unterminated string literal (detected at line 19)"
         },
         {
-          "task_id": "expr_eval_0009",
-          "family": "recursive_descent_expr_eval",
-          "error": "SyntaxError: unterminated string literal (detected at line 19)"
+          "task_id": "ft-meta_ev_0003",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: unterminated string literal (detected at line 24)"
         },
         {
-          "task_id": "expr_eval_0010",
-          "family": "recursive_descent_expr_eval",
+          "task_id": "ft-meta_ev_0004",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
+          "error": "SyntaxError: unterminated string literal (detected at line 22)"
+        },
+        {
+          "task_id": "ft-meta_ev_0005",
+          "family": "chaitin_briggs_graph_coloring_register_allocator",
           "error": "SyntaxError: unterminated string literal (detected at line 21)"
         },
         {
-          "task_id": "expr_eval_0015",
-          "family": "recursive_descent_expr_eval",
+          "task_id": "ft-meta_ev_0006",
+          "family": "tail_call_elimination_to_loop_ir_transform",
           "error": "SyntaxError: unterminated string literal (detected at line 19)"
+        },
+        {
+          "task_id": "ft-meta_ev_0007",
+          "family": "ssa_phi_insertion_and_variable_renaming",
+          "error": "SyntaxError: unmatched ')'"
+        },
+        {
+          "task_id": "ft-meta_ev_0008",
+          "family": "escape_analysis_stack_vs_heap_allocation_pass",
+          "error": "SyntaxError: invalid syntax"
+        },
+        {
+          "task_id": "ft-meta_ev_0009",
+          "family": "escape_analysis_stack_vs_heap_allocation_pass",
+          "error": "SyntaxError: invalid syntax"
         }
       ]
     }
