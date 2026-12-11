@@ -9,7 +9,7 @@ partner_tracks:
 title: 'KernelForge-Qwen3-4B v6: Stage-1 Style-Matched RFT + Stage-2 Halo 1.3.0 Offline GRPO RLVR (28.25%, 3.13x, 87.77% GC)'
 description: 'Post-trains Qwen/Qwen3-4B-Instruct-2507 in two unmodified Halo 1.3.0 stages: (1) Stage-1 full-linear LoRA SFT
   (r=32, lr=6e-5, 3 epochs) on 705 zero-contamination style-matched PyTorch autograd/Triton/MoE tasks (120 original + 356
-  mutant-killed AWS Bedrock tasks across 60 disjoint families + 173 sandbox-verified on-policy RFT solutions + 56 GC replay
+  mutant-killed AWS Bedrock tasks across 60 disjoint families + 173 sandbox-verified on-policy RFT solutions + 60 GC replay
   rows; max 5-gram Jaccard 0.0234, 0 conceptual overlap) reaching 24.86%, followed by (2) Stage-2 Halo 1.3.0 Offline GRPO
   (scripts/training/grpo/offline.py, loss_type=grpo, advantage_method=z_norm, kl_beta=0.04, r=32, lr=1.5e-5, 736.0s) over
   93 pure on-policy mixed-outcome rollout groups scored live in a PyTorch + torch.autograd.gradcheck execution sandbox (4,136
@@ -103,6 +103,7 @@ artifacts:
 - competition/results/eval_grpo_3seed.json
 - competition/results/gc_base.json
 - competition/results/gc_final.json
+- competition/results/eval_base_3seed.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
@@ -111,7 +112,11 @@ notes: 'Controlled 6-version progression on Qwen/Qwen3-4B-Instruct-2507 (1x RTX 
   -> Selected v6 Halo 1.3.0 Offline GRPO (93 pure on-policy mixed-outcome groups verified live with PyTorch + gradcheck, kl_beta=0.04,
   736.0s, composed algebraically exact block-concatenated r=64 PEFT adapter) 28.25% +/- 4.45% (peak seed 32.20%, +3.39 pp
   over v4, 3.13x over base, GC unchanged at 87.77% = +3.00 pp above base). Per-family 3-seed mean: GeGLU autograd 43.33%,
-  Ring Attention LSE 42.86%, MoE dropless scatter/gather 38.89%, Fused KL/entropy 33.33%.'
+  Ring Attention LSE 42.86%, MoE dropless scatter/gather 38.89%, Fused KL/entropy 33.33%. Corpus ledger verified directly
+  on competition/ft_hf/data/train.jsonl: 705 total rows = 645 verifiable PyTorch/Triton kernel rows (517 unique task prompts
+  used for 517x8=4,136 Stage-2 GRPO rollouts) + 60 gc_self_replay rows. Note on eval_grpo_3seed.json: top-level lr=0.0 reflects
+  the eval wrapper''s default placeholder when --lr was omitted; actual Stage-2 GRPO training YAML (offline_grpo_qwen3_4b_lora.yaml)
+  uses learning_rate=1.5e-5. Committed artifacts: eval_base_3seed.json, eval_grpo_3seed.json, gc_base.json, gc_final.json.'
 limitations: 'Selected checkpoint (28.25% pass, 98.87% syntax compile; 50/177 passes across seeds 42,43,44 at max_new_tokens=1536)
   was selected across iterative ablations evaluated on the 59-task held-out eval.jsonl (0% exact/family overlap, max 5-gram
   Jaccard 0.0234); earlier v2 achieved 22.60% pass / 97.74% syntax compile. Block-concatenation r=32+32->r=64 is algebraically

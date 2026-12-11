@@ -1,0 +1,289 @@
+{
+  "model": "Qwen/Qwen3-4B-Instruct-2507",
+  "adapter": null,
+  "eval_data": "/content/work/ft_hf/data/eval.jsonl",
+  "n_tasks": 163,
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "mean_pass_rate_pct": 16.97,
+  "std_pass_rate_pct": 0.36,
+  "per_seed": [
+    {
+      "seed": 42,
+      "n_tasks": 163,
+      "compiled": 87,
+      "passed": 28,
+      "compile_rate_pct": 53.37,
+      "pass_rate_pct": 17.18,
+      "by_family_pct": {
+        "attention_gqa_sink_rope": 0.0,
+        "block_scaled_quant": 40.0,
+        "chunked_loss_logprobs": 0.0,
+        "custom_autograd_act": 25.0,
+        "custom_autograd_norm": 0.0,
+        "kernel_parity_bugfix": 29.17,
+        "moe_routing_dispatch": 52.94,
+        "packed_doc_isolation": 11.76
+      },
+      "elapsed_s": 1498.4,
+      "failures_sample": [
+        {
+          "task_id": "eval_f1_0000",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0001",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0002",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0003",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0004",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0005",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0006",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0007",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "Greatest relative difference: 1540.739501953125 at index (2, 21, 83) (up to 0.03 allowed)"
+        },
+        {
+          "task_id": "eval_f1_0008",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0009",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        }
+      ]
+    },
+    {
+      "seed": 1337,
+      "n_tasks": 163,
+      "compiled": 92,
+      "passed": 27,
+      "compile_rate_pct": 56.44,
+      "pass_rate_pct": 16.56,
+      "by_family_pct": {
+        "attention_gqa_sink_rope": 0.0,
+        "block_scaled_quant": 40.0,
+        "chunked_loss_logprobs": 0.0,
+        "custom_autograd_act": 20.83,
+        "custom_autograd_norm": 0.0,
+        "kernel_parity_bugfix": 29.17,
+        "moe_routing_dispatch": 41.18,
+        "packed_doc_isolation": 23.53
+      },
+      "elapsed_s": 1499.1,
+      "failures_sample": [
+        {
+          "task_id": "eval_f1_0000",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0001",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "Greatest relative difference: 1924.4061279296875 at index (2, 13, 145) (up to 0.03 allowed)"
+        },
+        {
+          "task_id": "eval_f1_0002",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0003",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "Greatest relative difference: 3940.92724609375 at index (0, 38, 8) (up to 0.03 allowed)"
+        },
+        {
+          "task_id": "eval_f1_0004",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "RuntimeError: The size of tensor a (112) must match the size of tensor b (43) at non-singleton dimension 2"
+        },
+        {
+          "task_id": "eval_f1_0005",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "TypeError: save_for_backward can only save variables, but argument 4 is of type float"
+        },
+        {
+          "task_id": "eval_f1_0006",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0007",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0008",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0009",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "Greatest relative difference: 1718.4886474609375 at index (1, 1, 34) (up to 0.03 allowed)"
+        }
+      ]
+    },
+    {
+      "seed": 2026,
+      "n_tasks": 163,
+      "compiled": 88,
+      "passed": 28,
+      "compile_rate_pct": 53.99,
+      "pass_rate_pct": 17.18,
+      "by_family_pct": {
+        "attention_gqa_sink_rope": 0.0,
+        "block_scaled_quant": 40.0,
+        "chunked_loss_logprobs": 4.0,
+        "custom_autograd_act": 20.83,
+        "custom_autograd_norm": 0.0,
+        "kernel_parity_bugfix": 29.17,
+        "moe_routing_dispatch": 47.06,
+        "packed_doc_isolation": 17.65
+      },
+      "elapsed_s": 1497.3,
+      "failures_sample": [
+        {
+          "task_id": "eval_f1_0000",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0001",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "RuntimeError: Function CustomLlamaRMSNormBackward returned an invalid gradient at index 1 - got [3, 43, 1] but expected shape compatible with [176]"
+        },
+        {
+          "task_id": "eval_f1_0002",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "TypeError: save_for_backward can only save variables, but argument 4 is of type float"
+        },
+        {
+          "task_id": "eval_f1_0003",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0004",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "Greatest relative difference: 7058.484375 at index (2, 23, 79) (up to 0.03 allowed)"
+        },
+        {
+          "task_id": "eval_f1_0005",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "RuntimeError: function CustomGemmaRMSBackward returned an incorrect number of gradients (expected 3, got 2)"
+        },
+        {
+          "task_id": "eval_f1_0006",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0007",
+          "family": "custom_autograd_norm",
+          "compiled": true,
+          "passed": false,
+          "error": "Greatest relative difference: 632.6503295898438 at index (2, 21, 83) (up to 0.03 allowed)"
+        },
+        {
+          "task_id": "eval_f1_0008",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        },
+        {
+          "task_id": "eval_f1_0009",
+          "family": "custom_autograd_norm",
+          "compiled": false,
+          "passed": false,
+          "error": "SyntaxError: invalid syntax (line 1)"
+        }
+      ]
+    }
+  ],
+  "total_elapsed_s": 4529.7
+}
