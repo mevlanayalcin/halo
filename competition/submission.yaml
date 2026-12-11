@@ -9,7 +9,7 @@ partner_tracks:
 title: 'QuantCore-GPTOSS-20B v4: Live-Sink Halo 1.3.0 SFT + Offline GRPO RLVR (59.20%, 5.72x, 94.38% GC)'
 description: 'Post-trains openai/gpt-oss-20b (20.92B MoE with per-head attention sinks) using a two-stage unmodified Halo
   1.3.0 pipeline with attn_implementation: flex_attention and reset_sinks: false so pretrained attention sinks remain live
-  and frozen: Stage-1 LoRA SFT + On-Policy RFT (r=32, 809 zero-contamination rows, 58.62% disjoint held-out) followed by Stage-2
+  and frozen: Stage-1 LoRA SFT + On-Policy RFT (r=32, 809 prompt-disjoint rows, 58.62% disjoint held-out) followed by Stage-2
   Halo 1.3.0 Offline GRPO RLVR (scripts/training/grpo/offline.py, loss_type=grpo, advantage_method=z_norm, kl_beta=0.04, r=32,
   456.5s across 69 sandbox-verified rollout groups) composed via algebraically exact block-concatenation into a single standard
   PEFT r=64 adapter. Raises 3-seed unseen pass rate from 10.34% +/- 2.44% to 59.20% +/- 2.93% (+48.85 pp, 5.72x; peak seed
@@ -112,6 +112,8 @@ artifacts:
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
+- name: Codex
+  model: GPT-6
 notes: 'Selected v4 checkpoint (59.20% pooled (103/174) / 59.19% mean of rounded per-seed rates (55.17%, 60.34%, 62.07%);
   103/174 passes; 4-pillar GC 94.38%, +4.00 pp over base 90.38%). Preserves live frozen attention sinks (reset_sinks: false
   + flex_attention) across Stage-1 SFT, merge, Stage-2 Offline GRPO (69 groups, 456.5s), and eval, eliminating the -30.74
@@ -149,6 +151,9 @@ limitations: 'Stage-2 Offline GRPO adds +1 net pass over Stage-1 RFT (102/174 ->
   the JSON file itself and are therefore host-unverified by artifact metadata. Nebius frontier comparator results are committed
   verbatim in competition/results/nebius_frontier_eval.json.'
 extra:
+  max_5gram_jaccard: '0.0316'
+  data_audit: 'python competition/ft_gpt_oss/verify_data.py --hub'
+  data_revision: 'c901d0973ba18369dd790215b49d852b884050f3'
   model: openai/gpt-oss-20b
   selected_stage: v4_offline_grpo_69groups_composed_r64
   seed_train_families: '15'
