@@ -34,8 +34,11 @@ result:
     / 0.0072 on new Bedrock rows vs 798 train rows across 65 families) on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.4xlarge).
     Base: 18.39% +/- 0.82% (syntax 91.95%, GC 39.46%); v1 Pure-Attention SFT (177 rows): 32.76% +/- 3.72%; v4 RFT (516 rows,
     17 fams): 33.91% +/- 0.81% (99.43% compile, GC 53.04%); Selected v7b-pure (798 rows, 65 disjoint families, r=32, lr=1.0e-4,
-    5 epochs, 916.5s train): 37.36% +/- 0.81% (37.93%, 36.21%, 37.93%; 100.0% syntax = 174/174). 4-pillar GC macro avg: Base
-    39.46% -> Tuned v7b 51.96% (+12.50 pp; GSM8K 90.0%, ARC 22.0%, IFEval 12.5%, Tool-Use 83.33%).'
+    5 epochs, 916.5s train): 37.36% +/- 0.81% (37.93%, 36.21%, 37.93%; 100.0% syntax = 174/174). 4-pillar GC reaches 51.96%
+    on AWS SageMaker ml.g7e.4xlarge (+11.50 pp vs same-machine SageMaker ml.g7e.4xlarge base GC of 40.46% [GSM8K 48/50, ARC
+    10/50, IF 2/16, Tool-Use 4/12], and +12.50 pp cross-machine vs earlier Colab RTX 6000 PRO base GC of 39.46% [GSM8K 47/50,
+    ARC 9/50, IF 2/16, Tool-Use 4/12]).46% -> Tuned v7b 51.96% (+12.50 pp; GSM8K 90.0%, ARC 22.0%, IFEval 12.5%, Tool-Use
+    83.33%).'
   points:
   - label: Held-out unseen distributed-systems pass rate (58 tasks x 3 seeds = 174 runs)
     baseline: 18.39
@@ -101,11 +104,12 @@ notes: 'Selected checkpoint is Stage-1 v7b pure-family Halo 1.3.0 LoRA SFT (sft_
   train_2stage.sh and offline_grpo_nemotron3_nano_4b_lora.yaml are retained as Stage-2 RLVR ablations; selected checkpoint
   is Stage-1 SFT. Contamination scope: max 5-gram Jaccard 0.0072 on the 282 Bedrock-expanded rows and 0.0343 across the full
   798-row final corpus vs 58-task eval. Committed artifact: competition/results/eval_v7b_3seed.json.'
-limitations: Evaluation measures deterministic single-file pure-stdlib distributed-systems implementations under 1024-token
+limitations: 'Evaluation measures deterministic single-file pure-stdlib distributed-systems implementations under 1024-token
   completions; multi-process network RPC chaos testing remains outside this sandbox scope. CRDT-RGA dipped on seed 42 (28.57%
   -> 14.29%) while Paxos (+30.77 pp), AIMD (+27.28 pp), Lamport/Chandy-Lamport (+25.00 pp), and B-tree (+9.09 pp) drove the
   net gain. Evaluation set is strictly disjoint from training data and was used for checkpoint selection across candidate
-  training variants.
+  training variants. GC baseline provenance: tuned v7b-pure GC (51.96%) was measured on AWS SageMaker ml.g7e.4xlarge, giving
+  +11.50 pp same-machine vs SageMaker base GC (40.46%) and +12.50 pp cross-machine vs earlier Colab RTX 6000 PRO base GC (39.46%).'
 extra:
   model: nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16
   train_examples: '798'
