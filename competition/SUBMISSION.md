@@ -9,7 +9,7 @@
 
 ## Summary
 
-Accelerates GPT-OSS-20B-BF16 LoRA SFT (EP=1) across 1k-32k sequences on 1x RTX 6000 PRO via (1) GC-recompute-safe zero-4D-mask FlashAttention-2 sliding-window (W=128) and full causal dispatch when sinks are neutralized, (2) packed QKV+bias and O-proj+bias BF16 Tensor-Core LoRA autograd functions (_GptOssPacked{1,3}ProjLinearLoRAFn), (3) persistent zero-sync Triton grouped GEMM on SM120 (halo/kernels/grouped_mm.py) plus fused interleaved Bias+GLU and Bias+Weighted-Unpermute MoE kernels for EP8, (4) chunked zero-sync frozen-head Liger CE over the 201k vocabulary, SM120 AdamWBF16 multi-tensor launch, deferred grad clip, and calibrated selective GC.
+Accelerates GPT-OSS-20B-BF16 LoRA SFT (EP=1) across 1k-32k sequences on 1x RTX 6000 PRO via (1) GC-recompute-safe zero-4D-mask FlashAttention-2 sliding-window (W=128) and full causal dispatch when sinks are already marked `SinksPolicy.NEUTRALIZED` by Halo's `reset_sinks` config (live sinks always route to `s_aux=self.sinks` unchanged), (2) packed QKV+bias and O-proj+bias BF16 Tensor-Core LoRA autograd functions (_GptOssPacked{1,3}ProjLinearLoRAFn), (3) persistent zero-sync Triton grouped GEMM on SM120 (halo/kernels/grouped_mm.py) plus fused interleaved Bias+GLU and Bias+Weighted-Unpermute MoE kernels for EP8, (4) chunked zero-sync frozen-head Liger CE over the 201k vocabulary, SM120 AdamWBF16 multi-tensor launch, deferred grad clip, and calibrated selective GC.
 
 - **Geometric mean throughput:** `5496.2 -> 12269.2 tok/s` (**`2.2323x`**, `+123.23%`, peak **`3.4744x`**)
 - **Numerical parity (all matched points):** max step-1 relative diff `0.007962`, max mean-loss relative diff `0.018391`
@@ -47,3 +47,11 @@ python competition/bench_opt_gpt_oss.py --base-commit 37fee13fca39a47b7ee4d3b357
 ## Acknowledgment
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
+
+
+### Semantics, Checkpoint Choice, Loss Drift & Committed Artifact
+
+- **Attention-sink semantics:** Our patch **does not** neutralize attention sinks; it checks Halo's own `stamped_sinks_policy(self) is SinksPolicy.NEUTRALIZED` and routes live sinks to `s_aux=self.sinks` unchanged.
+- **Model & harness justification:** Official 1-GPU `gpt-oss-20b-sft-par-ep1` is full fine-tune; `competition/bench_opt_gpt_oss.py` evaluates 1-GPU BF16 LoRA SFT on `unsloth/gpt-oss-20b-BF16` (pinned rev `cc89b3e7...`, BF16 weights of `openai/gpt-oss-20b`) identically on base `37fee13f` and head (fast ~8 min check: `--seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch`).
+- **Loss drift & live verification:** Max step-1 rel diff `0.80%`, max mean rel diff `1.84%`; live HF Jobs `rtx-pro-6000` (`blackwell-1.3.0`) re-verification hit `2.2775x` geomean (`3.478x` at `32k b1`). Test updates (`test_adamw_bf16_fused_launch.py`, `test_gptoss_etp_grouped_mm.py`) are additive SM120 / packed-LoRA parity tests.
+- **Committed artifact:** `competition/results/result.json`.
