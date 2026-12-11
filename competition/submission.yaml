@@ -138,12 +138,12 @@ notes: 'Two-stage adapter architecture & exact reproduction: Stage-1 SFT (sft_mi
   on the merged Stage-2 checkpoint via competition/ft_mistral/ood_eval.py --model checkpoints/ft-mistral-ministral3-8b-stage2-merged
   --out ood_stage2.json (adapter=None, matching whitecircle_patchguard_rlvr_b200.json -> ood_stage2); 4-pillar GC runs end-to-end
   inside modal run competition/ft_mistral/whitecircle_dapo_rlvr.py. Cross-environment provenance disclosure: eval_base_3seed.json
-  (/content/work/ft_mistral/data/eval.jsonl, ~1,200 s/seed), ood_base.json, and ood_stage1_reg.json (adapter /content/work/ftmist_lora_reg,
-  unmerged Stage-1 LoRA) were evaluated in a Google Colab /content/work environment (the Stage-1 SFT training host itself
-  is not recorded in a committed training-log artifact and is therefore marked unverified; published Stage-1 adapter trainer_state.json
-  confirms epoch=4.0, global_step=108), whereas Stage-2 White Circle DAPO training (304.3s), Stage-2 3-seed ID eval (237/237,
-  59-106 s/seed), Stage-2 merged OOD (7/16 security, 6/8 general Python), and all three stages of 4-pillar GC (Base 78.92%,
-  Stage-1 87.19%, Stage-2 87.19%) were executed identically on Modal 1x NVIDIA B200 (whitecircle_patchguard_rlvr_b200.json).
+  (/content/work/ft_mistral/data/eval.jsonl, ~1,200 s/seed) and ood_stage1_reg.json (adapter /content/work/ftmist_lora_reg,
+  unmerged Stage-1 LoRA) record evaluation under Google Colab /content/work (ood_base.json [adapter=null] and Stage-1 SFT
+  training do not record a host/GPU field inside any committed artifact and are therefore marked host-unverified; published
+  Stage-1 adapter trainer_state.json confirms epoch=4.0, global_step=108), whereas Stage-2 White Circle DAPO training (304.3s),
+  Stage-2 3-seed ID eval (237/237, 59-106 s/seed), Stage-2 merged OOD (7/16 security, 6/8 general Python), and all three stages
+  of 4-pillar GC (Base 78.92%, Stage-1 87.19%, Stage-2 87.19%) were executed identically on Modal 1x NVIDIA B200 (whitecircle_patchguard_rlvr_b200.json).
   The Stage-1 (8/16, unmerged adapter on Colab) vs Stage-2 (7/16, merged BF16 on Modal B200) OOD comparison is therefore cross-environment.
   Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): ai_agent_tool_guardrail: 75.00% -> 100.00%;
   command_injection_isolation: 97.78% -> 100.00%; crypto_password_hashing: 50.00% -> 100.00%; jwt_hmac_verification: 64.11%
@@ -164,9 +164,9 @@ limitations: 'Stage-1 SFT already reaches 237/237 (100.00%) ID and 87.19% GC (+5
   whitecircle_dapo_rlvr.py (13 security=276, Unfinished code=247, Degenerate repetition=2, sum=525) track a subset of those
   20 policies. 0.0076 max 5-gram Jaccard bounds the 160 Stage-2 RLVR prompts vs held-out eval. Stage-2 live rollout scoring
   requires WHITECIRCLE_API_KEY and WHITECIRCLE_ENV_ID. Cross-environment provenance disclosure: eval_base_3seed.json (/content/work/ft_mistral/data/eval.jsonl,
-  ~1,200 s/seed), ood_base.json, and ood_stage1_reg.json (adapter /content/work/ftmist_lora_reg, unmerged Stage-1 LoRA) were
-  evaluated in a Google Colab /content/work environment (the Stage-1 SFT training host itself is not recorded in a committed
-  training-log artifact and is therefore marked unverified; published Stage-1 adapter trainer_state.json confirms epoch=4.0,
+  ~1,200 s/seed) and ood_stage1_reg.json (adapter /content/work/ftmist_lora_reg, unmerged Stage-1 LoRA) record evaluation
+  under Google Colab /content/work (ood_base.json [adapter=null] and Stage-1 SFT training do not record a host/GPU field inside
+  any committed artifact and are therefore marked host-unverified; published Stage-1 adapter trainer_state.json confirms epoch=4.0,
   global_step=108), whereas Stage-2 White Circle DAPO training (304.3s), Stage-2 3-seed ID eval (237/237, 59-106 s/seed),
   Stage-2 merged OOD (7/16 security, 6/8 general Python), and all three stages of 4-pillar GC (Base 78.92%, Stage-1 87.19%,
   Stage-2 87.19%) were executed identically on Modal 1x NVIDIA B200 (whitecircle_patchguard_rlvr_b200.json). The Stage-1 (8/16,
