@@ -12,7 +12,7 @@ Post-trains `openai/gpt-oss-20b` using a two-stage unmodified Halo 1.3.0 pipelin
 1. **Stage-1 Halo 1.3.0 LoRA SFT + On-Policy RFT (`sft_gptoss_20b_lora.yaml`):** `q_proj/k_proj/v_proj/o_proj` (`r=32`, `alpha=64`, `lr=6e-5`, `3` epochs, `443.0s`) on `809` strictly zero-contamination rows (`148` seed + `360` mutant-killed Bedrock rows across `60` disjoint quant-finance families + `241` sandbox-verified on-policy solutions + `60` GC self-replay rows) -> **`58.62% +/- 2.82%`**, `GC = 91.75%`.
 2. **Stage-2 Halo 1.3.0 Offline GRPO RLVR (`offline_grpo_gptoss_20b_lora.yaml`):** Runs unmodified `scripts/training/grpo/offline.py` (`loss_type: grpo`, `advantage_method: z_norm`, `kl_beta: 0.04`, `use_chunked_grpo_logprobs: true`, `r=32`, `lr=1.5e-5`, `456.5s`) over `69` live-sandbox-verified rollout groups (`648 KB`) on top of merged Stage-1, then composes both LoRA adapters via algebraically exact block-concatenation ($\Delta W = \frac{\alpha}{r}[B_1, B_2][A_1; A_2] = 2[B_1, B_2][A_1; A_2]$ for unscaled PEFT factors with $\alpha_1/r_1 = \alpha_2/r_2 = 64/32 = 128/64 = 2$) into a single standard PEFT `r=64, alpha=128` adapter (`https://huggingface.co/mevlanayalcin/halo-quantcore-gptoss-20b-lora`).
 
-## Controlled Progression & Live-Sink Ablation (`1x NVIDIA RTX 6000 PRO 96 GB`)
+## Controlled Progression & Live-Sink Ablation (Tuned Runs: `1x NVIDIA RTX 6000 PRO 96 GB`; Base JSONs Host-Unverified)
 
 | Run | 3-Seed Disjoint held-out Pass (`58` Tasks x `3`) | Valid Syntax | 4-Pillar GC Macro Avg |
 | :--- | ---: | ---: | ---: |
@@ -59,7 +59,7 @@ Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks
 - **OpenRouter** (`openrouter`): synthesized `148` seed train and `58` held-out unseen financial-infrastructure tasks (`deepseek/deepseek-v3.2`).
 - **Nebius Token Factory** (`nebius`): executed `232/232` zero-error deterministic sandbox runs (`278,793` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks, confirming our v4 Offline GRPO model beats all 4/4 frontier models by `+5.75 pp` to `+22.99 pp`.
 - **White Circle** (`white-circle`): live 20-policy compliance audit (`env 775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/240` OWASP/CWE security violations, `6/6` red-team positive control recall).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`)**: synthesized `360` mutant-killed zero-overlap tasks across `60` families (`maxJ5=0.0061`) and executed Stage-1 SFT+RFT, Stage-2 unmodified Halo 1.3.0 `scripts/training/grpo/offline.py`, 3-seed disjoint held-out eval, and 4-pillar GC verification.
+- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`)**: synthesized `360` mutant-killed zero-overlap tasks across `60` families (`maxJ5=0.0061`) and executed Stage-1 SFT+RFT, Stage-2 unmodified Halo 1.3.0 `scripts/training/grpo/offline.py`, tuned 3-seed disjoint held-out eval, and tuned 4-pillar GC verification.
 
 ## Reproduction
 

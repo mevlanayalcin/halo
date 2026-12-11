@@ -13,9 +13,9 @@ description: 'Post-trains openai/gpt-oss-20b (20.92B MoE with per-head attention
   Halo 1.3.0 Offline GRPO RLVR (scripts/training/grpo/offline.py, loss_type=grpo, advantage_method=z_norm, kl_beta=0.04, r=32,
   456.5s across 69 sandbox-verified rollout groups) composed via algebraically exact block-concatenation into a single standard
   PEFT r=64 adapter. Raises 3-seed unseen pass rate from 10.34% +/- 2.44% to 59.20% +/- 2.93% (+48.85 pp, 5.72x; peak seed
-  62.07%; valid syntax 19.54% -> 98.28%) on 1x NVIDIA RTX 6000 PRO — beating all 4/4 frontier models on Nebius Token Factory
-  by +5.75 to +22.99 pp — while lifting 4-pillar general capability macro average from 90.38% to 94.38% (+4.00 pp; GSM8K 100.0%,
-  Tool-Use 100.0%, ARC 90.0%, IFEval 87.5%).'
+  62.07%; valid syntax 19.54% -> 98.28%) (tuned runs on 1x NVIDIA RTX 6000 PRO; base JSONs host-unverified) — beating all
+  4/4 frontier models on Nebius Token Factory by +5.75 to +22.99 pp — while lifting 4-pillar general capability macro average
+  from 90.38% to 94.38% (+4.00 pp; GSM8K 100.0%, Tool-Use 100.0%, ARC 90.0%, IFEval 87.5%).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml --seed=42 && python competition/ft_gpt_oss/merge_and_compose.py
@@ -39,7 +39,9 @@ result:
     algebraically exact block-concatenated r=64): 103/174 = 59.20% pooled (59.19% rounded per-seed mean across [32/58=55.17%,
     35/58=60.34%, 36/58=62.07%], std 2.93%, pooled gain +48.85 pp (rounded from exact +85/174 = +48.850574... pp); +1 net
     pass over Stage-1 v3 RFT 102/174). 4-pillar GC: Base 90.38% -> Stage-1 v3 RFT 91.75% -> Selected v4 GRPO 94.38% (+4.00
-    pp over base; GSM8K 50/50, ARC 45/50, IF 14/16, Tool-Use 12/12).'
+    pp over base; GSM8K 50/50, ARC 45/50, IF 14/16, Tool-Use 12/12). Tuned runs on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker
+    /opt/ml/...); base eval_base_3seed.json and gc_base.json carry no embedded host field and are host-unverified by artifact
+    metadata.'
   points:
   - label: 3-seed disjoint held-out financial-kernel pass rate (58 tasks x 3 = 174 runs pooled; rounded per-seed mean 10.35%
       -> 59.19%)
