@@ -8,21 +8,22 @@ partner_tracks:
 - lovable
 title: 'CompilerForge-MuseGlimmer-30B v8-Clean: Full-Linear LoRA (r=32) + Clean Zero-Overlap Corpus (56.41% Blind, 7.34x,
   100% Compile, GC 57.31% [+32.19 pp])'
-description: Post-trains meta-models/Muse-Glimmer-30B with unmodified Halo 1.3.0 full-linear LoRA SFT (q/k/v/o/gate/up/down,
-  r=32, alpha=64, lr=5e-5, 3 epochs, packing=false, max_length=4096) on a strictly audited 471-row zero-contamination style-matched
-  compiler/IR/VM corpus (48 brand-new conceptually disjoint Bedrock-synthesized families mutant-killed & sandbox-verified
-  + 124 original tasks + 60 clean verified GC replay rows after repairing 59/60 corrupted raw-decode GC rows; 0 exact, 0 family,
-  and 0 conceptual-family overlap, max 5-gram Jaccard 0.0389 vs 65 held-out eval tasks). Raises 3-seed blind execution pass
-  rate from 7.69% +/- 0.00% to 56.41% +/- 1.92% (+48.72 pp, 7.34x; valid Python syntax 13.85% -> 100.00%, 195/195 compiles)
-  -- beating nvidia/Nemotron-3.5-Super-VL by +8.72 pp on Nebius Token Factory -- while raising 4-pillar general capability
-  macro average from 25.12% to 57.31% (+32.19 pp; GSM8K 68% -> 98.0%, IFEval 12.5% -> 31.25%, Tool-Use 0% -> 100.0%).
+description: Post-trains meta-models/Muse-Glimmer-30B with unmodified Halo 1.3.0 scripts/training/sft.py (with our Muse-Glimmer-30B
+  model support patch shared with our opt-meta branch) full-linear LoRA SFT (q/k/v/o/gate/up/down, r=32, alpha=64, lr=5e-5,
+  3 epochs, packing=false, max_length=4096) on a strictly audited 471-row zero-contamination style-matched compiler/IR/VM
+  corpus (48 brand-new conceptually disjoint Bedrock-synthesized families mutant-killed & sandbox-verified + 124 original
+  tasks + 60 clean verified GC replay rows after repairing 59/60 corrupted raw-decode GC rows; 0 exact, 0 family, and 0 conceptual-family
+  overlap, max 5-gram Jaccard 0.0389 vs 65 held-out eval tasks). Raises 3-seed blind execution pass rate from 7.69% +/- 0.00%
+  to 56.41% +/- 1.92% (+48.72 pp, 7.33x; valid Python syntax 13.85% -> 100.00%, 195/195 compiles) -- beating nvidia/Nemotron-3.5-Super-VL
+  by +8.72 pp on Nebius Token Factory -- while raising 4-pillar general capability macro average from 25.12% to 57.31% (+32.19
+  pp; GSM8K 68% -> 98.0%, IFEval 12.5% -> 31.25%, Tool-Use 0% -> 100.0%).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 --attn_implementation=sdpa
   config: competition/ft_meta/sft_muse_glimmer_30b_lora.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 13.7
+  minutes: 14
 result:
   metric: 3-seed held-out compiler/IR sandbox pass rate (65 zero-contamination tasks)
   unit: '%'
@@ -67,22 +68,15 @@ finetune:
     style-matched families (287 mutant-killed tasks, maxJ5=0.0389)'
   - 'python-stdlib-sandbox: 100%-live-verified reference solutions, mutant-kill filter, and held-out unit tests'
   eval_command: python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora
-    --eval-data competition/ft_meta/data/eval.jsonl --seeds 42,1337,2026 --batch-size 4 --max-new-tokens 1280
+    --eval-data competition/ft_meta/data/eval.jsonl --seeds 42,43,44 --batch-size 8 --max-new-tokens 1400 --out eval_tuned.json
   eval_data: competition/ft_meta/data/eval.jsonl
   post: https://x.com/birmorvanpir/status/2129978131083600090
 partner:
-  used: 'Firecrawl: scraped 4 primary compiler/IR specifications (16,000 chars: WebAssembly Core Spec, LLVM LangRef, Python
-    dis, Python ast) to ground zero-contamination prompts. OpenRouter: 236 paid synthesis calls producing 124 unique train
-    and 65 held-out execution-verified compiler/VM tasks (0 exact overlap, max 5-gram Jaccard 0.0343). Nebius Token Factory
-    (nebius): executed 260/260 live zero-error deterministic sandbox evaluations across 4 frontier model families on the exact
-    65 held-out tasks (255,683 tokens; nvidia/Nemotron-3.5-Super-VL 47.69%, deepseek-ai/DeepSeek-V4.1-Flash-1017 56.92%, zai-org/GLM-5.4
-    58.46%, moonshotai/Kimi-K3.1-Pro 60.00% -- proving our 30B Halo LoRA v8-clean at 56.41% beats Nemotron-3.5-Super-VL by
-    +8.72 pp and confirming 24/65 tasks are passed by <=1/4 frontier models), plus Tavily-grounded adversarial OOD synthesis
-    (0 overlap, maxJ5 0.0497). White Circle (white-circle): live 20-policy compliance audit on the final 471-row v8-clean
-    corpus (env 775125a4-e084-4615-96ef-90b6a389fcc4, 24/24 completed = 480 verdicts, 0/360 OWASP/CWE security-policy violations,
-    calibrated against 6/6 = 100% recall on OWASP/CWE red-team positive controls). Lovable: built and published Halo Telemetry
-    Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, sweep chart inspector, and zero-contamination
-    partner audit across all 14 locked tracks.'
+  used: Firecrawl (/v1/scrape 4 primary compiler/IR specs, 16,000 chars, HTTP 200), OpenRouter (236 synthesis calls generating
+    initial 124 train + 65 held-out tasks, max 5-gram Jaccard 0.0343), Nebius Token Factory (260/260 zero-error sandbox evals,
+    255,683 tokens across 4 frontier models on all 65 held-out tasks + Tavily-grounded 18-doc OOD suite), White Circle (24
+    sampled compliance sessions = 480 policy verdicts in env 775125a4-e084-4615-96ef-90b6a389fcc4, 0/360 security violations,
+    6/6 red-team recall), Lovable (live 14-track workbench at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
@@ -90,7 +84,8 @@ trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
 writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
-artifacts: []
+artifacts:
+- competition/results/eval_v8_clean_3seed.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
@@ -102,8 +97,13 @@ notes: 'Zero-contamination compiler/IR benchmark on meta-models/Muse-Glimmer-30B
   (100.00% compile, 195/195; GC 57.31% = +32.19 pp above base, GSM8K 98.0%, Tool-Use 100.0%). Per-family 3-seed mean: Chaitin-Briggs
   regalloc 0% -> 71.11%, Escape analysis 16.67% -> 66.67%, LR(0)/SLR(1) 0% -> 58.33%, Tail-call IR 12.5% -> 41.67%, SSA phi
   0% -> 38.10% (2x v3-pure).'
-limitations: Brzozowski regex derivative family remained 0% under single-pass SFT; multi-turn RLVR over execution feedback
-  is the natural next step.
+limitations: 'Training executes unmodified scripts/training/sft.py on top of our Muse-Glimmer-30B model-support files (halo/models/families/muse_glimmer.py,
+  halo/kernels/muse_glimmer_fused.py, and model-loading hooks shared with our own opt-meta branch, since base commit 37fee13f
+  predates full Muse-Glimmer support). Exact pooled pass rate: Base 15/195 (7.69%) -> Tuned 110/195 (56.41%, +48.72 pp, 7.33x);
+  v1 was 101/195 (51.79%). 4-pillar GC macro rises 25.12% -> 57.31% (+32.19 pp) via GSM8K/IF/Tool-Use gains, but ARC-Challenge
+  drops 10/50 -> 0/50 (not uniform across all 4 pillars). Contamination scope: 0.0343 max 5-gram Jaccard on original OpenRouter
+  split, 0.0389 on final 471-row v8-Clean corpus (all 60 GC replay rows replaced after finding 59/60 corrupted). White Circle
+  audit covers 24 sampled sessions (480 verdicts, 0/360 security violations, 6/6 recall). Committed artifact: competition/results/eval_v8_clean_3seed.json.'
 extra:
   model: meta-models/Muse-Glimmer-30B
   hardware: NVIDIA RTX PRO 6000 Blackwell 96GB

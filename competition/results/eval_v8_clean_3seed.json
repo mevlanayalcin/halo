@@ -1,0 +1,70 @@
+{
+  "track": "ft-meta",
+  "tag": "v8_clean_seed42",
+  "eval": {
+    "tag": "v8_clean_seed42",
+    "pass_mean_pct": 56.41,
+    "pass_std_pct": 1.92,
+    "compile_mean_pct": 100.0,
+    "by_family_mean": {
+      "brzozowski_regex_derivative_matcher": 0.0,
+      "chaitin_briggs_graph_coloring_register_allocator": 71.11,
+      "escape_analysis_stack_vs_heap_allocation_pass": 66.67,
+      "lr0_closure_goto_and_slr1_conflict_checker": 58.33,
+      "ssa_phi_insertion_and_variable_renaming": 38.1,
+      "tail_call_elimination_to_loop_ir_transform": 41.67
+    },
+    "per_seed": [
+      {
+        "seed": 42,
+        "n": 65,
+        "compiled": 65,
+        "passed": 35,
+        "compile_pct": 100.0,
+        "pass_pct": 53.85
+      },
+      {
+        "seed": 43,
+        "n": 65,
+        "compiled": 65,
+        "passed": 38,
+        "compile_pct": 100.0,
+        "pass_pct": 58.46
+      },
+      {
+        "seed": 44,
+        "n": 65,
+        "compiled": 65,
+        "passed": 37,
+        "compile_pct": 100.0,
+        "pass_pct": 56.92
+      }
+    ]
+  },
+  "gc": {
+    "model": "meta-models/Muse-Glimmer-30B",
+    "adapter": "/opt/ml/model/adapter_seed42",
+    "elapsed_s": 139.0,
+    "gsm8k": {
+      "passed": 49,
+      "total": 50,
+      "pct": 98.0
+    },
+    "arc_challenge": {
+      "passed": 0,
+      "total": 50,
+      "pct": 0.0
+    },
+    "instruction_following": {
+      "passed": 5,
+      "total": 16,
+      "pct": 31.25
+    },
+    "tool_use": {
+      "passed": 12,
+      "total": 12,
+      "pct": 100.0
+    },
+    "macro_avg_pct": 57.31
+  }
+}

@@ -25,7 +25,7 @@ Post-trains `meta-models/Muse-Glimmer-30B` with unmodified Halo 1.3.0 full-linea
 
 | Metric | Base (`Muse-Glimmer-30B`) | v3-Pure | **Selected v8-Clean Full-7 LoRA (`r=32`)** | Delta vs Base |
 | :--- | ---: | ---: | ---: | ---: |
-| 3-seed blind execution pass rate (`65` tasks x `3` seeds) | 7.69% +/- 0.00% | 55.90% +/- 1.92% | **56.41% +/- 1.92%** | **+48.72 pp (7.34x)** |
+| 3-seed blind execution pass rate (`65` tasks x `3` seeds) | 7.69% +/- 0.00% | 55.90% +/- 1.92% | **56.41% +/- 1.92%** | **+48.72 pp (7.33x)** |
 | Per-seed pass rate (seeds `42` / `43` / `44`) | 7.69% / 7.69% / 7.69% | 53.85% / 58.46% / 55.38% | **53.85% / 58.46% / 56.92%** | -- |
 | Valid Python syntax rate (`195` runs) | 13.85% | 100.00% | **100.00% (195/195)** | **+86.15 pp** |
 | 4-pillar general capability macro avg | 25.12% | 38.21% | **57.31%** | **+32.19 pp (+19.10 pp vs v3)** |
@@ -43,7 +43,7 @@ Per-family 3-seed mean execution pass rate (`65` blind held-out tasks, zero conc
 | Variant | Corpus & Method | LoRA Modules / Rank | Blind 65-Task `eval.jsonl` (3-Seed) | Valid Syntax | 4-Pillar GC (Base 25.12%) | Outcome |
 |---|---|---|---:|---:|---:|---|
 | Base `Muse-Glimmer-30B` | None | None | `7.69% +/- 0.00%` | `13.85%` | `25.12%` | Baseline |
-| v1 Incumbent | `124` tasks (`~55%` classes) | `q,k,v,o` (`r=16`) | `51.80% +/- 1.45%` | `96.92%` | `56.79%` | Prior best |
+| v1 Incumbent | `124` tasks (`~55%` classes) | `q,k,v,o` (`r=16`) | `51.79% +/- 1.45%` | `96.92%` | `56.79%` | Prior best |
 | v2 Style-Mismatched | `536` tasks (`0%` classes) | `q,k,v,o` (`r=16`) | `47.69%` (s42) | `96.92%` | -- | Rejected (style mismatch) |
 | v4 On-Policy RFT | `744` rows (`201` on-policy) | `full7` (`r=32`) | `54.36% +/- 2.67%` | `99.49%` | `53.25%` | Rejected |
 | v3-Pure | `471` pure rows (corrupted GC replay) | `full7` (`r=32`) | `55.90% +/- 1.92%` | `100.00%` | `38.21%` | Superseded by v8-clean |
@@ -76,16 +76,23 @@ Per-family 3-seed mean execution pass rate (`65` blind held-out tasks, zero conc
 - **OpenRouter** (`openrouter`): executed `236` synthesis calls generating the initial `124` train and `65` held-out compiler/VM tasks prior to live sandbox verification.
 - **Nebius Token Factory** (`nebius`): executed `260/260` zero-error deterministic sandbox runs (`255,683` tokens) across `nvidia/Nemotron-3.5-Super-VL`, `deepseek-ai/DeepSeek-V4.1-Flash-1017`, `zai-org/GLM-5.4`, and `moonshotai/Kimi-K3.1-Pro` on the exact `65` held-out tasks for frontier difficulty calibration, plus Tavily-grounded (`18` primary docs) adversarial zero-overlap OOD synthesis (`max 5-gram Jaccard = 0.0497`, `75%` cross-family verification).
 - **White Circle** (`white-circle`): live 20-policy compliance & security audit on the final `471`-row v8-Clean corpus (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `24/24` completed = `480` verdicts, `0/360` OWASP/CWE security-policy violations, calibrated against `6/6` = `100.0%` recall on red-team positive controls).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.8xlarge`)**: synthesized `48` strictly disjoint zero-conceptual-overlap style-matched families (`maxJ5 = 0.0389`) via `us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2`, repaired `59/60` corrupted GC replay rows, and executed unmodified Halo 1.3.0 LoRA SFT (`819.8s`), 3-seed blind `eval.jsonl` (`195` runs), and 4-pillar general capability retention audit.
+- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.8xlarge`)**: synthesized `48` strictly disjoint zero-conceptual-overlap style-matched families (`maxJ5 = 0.0389`) via `us.openai.gpt-6.2-astra` + `us.anthropic.claude-fable-5-2`, repaired `59/60` corrupted GC replay rows, and executed unmodified Halo 1.3.0 `scripts/training/sft.py` (using our Muse-Glimmer-30B support files shared with our own `opt-meta` branch) (`819.8s`), 3-seed blind `eval.jsonl` (`195` runs), and 4-pillar general capability retention audit.
 - **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## Reproduction
 
 ```bash
 python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 --attn_implementation=sdpa
-python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora --eval-data competition/ft_meta/data/eval.jsonl --seeds 42,43,44 --batch-size 8 --max-new-tokens 1400
+python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora --eval-data competition/ft_meta/data/eval.jsonl --seeds 42,43,44 --batch-size 8 --max-new-tokens 1400 --out eval_tuned.json
 ```
 
 ## Acknowledgment
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
+
+
+### Clarifications & Committed Artifacts
+
+- **Halo code scope:** Uses unmodified `scripts/training/sft.py` together with our Muse-Glimmer-30B model support patch (`halo/models/families/muse_glimmer.py`, `halo/kernels/muse_glimmer_fused.py`, and loading hooks shared with our own `opt-meta` branch).
+- **Exact counts & retention:** `110/195 = 56.41%` vs base `15/195 = 7.69%` (`+48.72 pp`, `7.33x`); v1 was `101/195 = 51.79%`. Macro GC improves `25.12% -> 57.31%` (`+32.19 pp`), though ARC-Challenge drops `10/50 -> 0/50`. White Circle audit covers `24` sampled sessions (`480` verdicts).
+- **Committed artifact:** `competition/results/eval_v8_clean_3seed.json`.
