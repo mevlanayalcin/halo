@@ -2,13 +2,12 @@
 
 - **Track:** `ft-mistral`
 - **Model:** `mistralai/Ministral-3-8B-Instruct-2512-BF16`
-- **Best-use tracks: `modal`, `white-circle`, `openrouter`, `firecrawl`, `nebius`, `lovable`
+- **Best-use tracks:** `modal`, `white-circle`, `openrouter`, `firecrawl`, `nebius`, `lovable`
 - **Hardware:** `1x NVIDIA B200` (Modal, `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`)
 - **Stage-2 Adapter:** `mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora`
 - **Stage-1 Adapter:** `mevlanayalcin/halo-patchguard-ministral3-8b-lora`
 - **Team lead:** `@mevlanayalcin`
 - **Branch of the public fork that holds the final code:** `ft-mistral`
-- **Branch:** `ft-mistral`
 
 
 ### Frontier Calibration on Nebius Token Factory (`316/316` Live Exploit-Sandbox Runs, 0 API Errors)
@@ -93,6 +92,8 @@ python scripts/training/sft.py competition/ft_mistral/sft_ministral3_8b_lora.yam
 
 # Stage-2: Live White Circle 20-policy rollout scoring + Halo Offline GRPO (DAPO) on Modal B200
 # Requires WHITECIRCLE_API_KEY and WHITECIRCLE_ENV_ID in environment
+python competition/ft_mistral/merge_and_compose.py --mode merge --base-model mistralai/Ministral-3-8B-Instruct-2512-BF16 --adapter checkpoints/patchguard_stage1 --out checkpoints/patchguard_stage1_merged
+# Note: modal run below consumes the Stage-1 adapter (mevlanayalcin/halo-patchguard-ministral3-8b-lora) directly and handles Stage-2 merge internally (~29.8 min wall time = 1,785.9s); merge_and_compose.py provides the standalone local Stage-1 merge + r=64 composition path for scripts/training/grpo/offline.py.
 modal run competition/ft_mistral/whitecircle_dapo_rlvr.py
 
 # Held-out 3-seed sandbox evaluation

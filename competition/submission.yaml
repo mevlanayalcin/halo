@@ -25,7 +25,7 @@ run:
   config: competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml
   gpus: 1
   hardware: B200
-  minutes: 8
+  minutes: 30
 result:
   metric: 3-seed exploit-resistance sandbox pass rate (79 held-out security tasks)
   unit: '%'
@@ -108,7 +108,14 @@ agents:
   model: Gemini 4 Neon
 notes: '0% SHA-256 prompt overlap between train (216 unique), 160 OWASP RLVR prompts (max 5-gram Jaccard 0.0076), and 79 held-out
   eval tasks. Stage-2 White Circle 20-Policy DAPO adapter: mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora; Stage-1
-  SFT adapter: mevlanayalcin/halo-patchguard-ministral3-8b-lora.'
+  SFT adapter: mevlanayalcin/halo-patchguard-ministral3-8b-lora. Timing scope: run.minutes=30 covers the full end-to-end Stage-2
+  Modal B200 RLVR run (1,785.9s = 29.8 min wall time: 304.3s DAPO training + 187.3s White Circle scoring + ~708.3s model download/merge/rollout
+  generation + evals; Stage-1 SFT is ~6 min). Pipeline provenance: modal run competition/ft_mistral/whitecircle_dapo_rlvr.py
+  consumes the Stage-1 adapter (mevlanayalcin/halo-patchguard-ministral3-8b-lora), runs 20-policy White Circle DAPO RLVR,
+  and internally merges/evaluates the Stage-2 checkpoint; competition/ft_mistral/merge_and_compose.py additionally provides
+  the standalone local Stage-1 merge + r=64 composition step for offline scripts/training/grpo/offline.py. All raw ID 3-seed
+  (237/237), OOD Stage-2 (7/16), White Circle (677/960), and 4-pillar GC (base & stage2) results are committed inside competition/results/whitecircle_patchguard_rlvr_b200.json
+  (with base/stage-1 OOD in ood_base.json and ood_stage1_reg.json).'
 limitations: Stage-1 SFT already reaches 237/237 (100.00%) ID and 87.19% GC (+53.59 pp ID / +8.27 pp GC are vs base, not incremental
   from Stage-2). Stage-2 White Circle DAPO retains 237/237 ID and 87.19% GC while demonstrating live 20-policy RLVR training;
   on the small 24-task OOD probe, Stage-2 scores 7/16 OOD security and 6/8 general Python vs Stage-1 8/16 and 7/8 (all raw
