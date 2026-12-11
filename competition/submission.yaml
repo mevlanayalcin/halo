@@ -114,9 +114,11 @@ notes: 'Custom 1-GPU harness competition/bench_opt_gpt_oss.py (checks out base_c
   so that unit test keeps verifying the unfused MoEExpertBiasGather failure path), and (4) tests/cpu/parallelism/test_gptoss_etp_grouped_mm.py
   (+21/-6, parametrizes test_grouped_gemm_outside_etp_reads_the_gmm_pair over fused=(True, False), preserving every legacy
   split-GMM assertion verbatim while adding fused gate_up_proj, gate_up_proj_bias, and down_proj_bias gradient checks).'
-limitations: Max step-1 loss rel diff is 0.7962% and max mean loss rel diff is 1.8391% (BF16 kernel reduction ordering across
+limitations: 'Max step-1 loss rel diff is 0.7962% and max mean loss rel diff is 1.8391% (BF16 kernel reduction ordering across
   12 steps). Full 11-point 3-repeat sweep takes ~68 min; judges can verify quickly via --seqs 4096 --repeats 1 (~8 min). Benchmark
   uses unsloth/gpt-oss-20b-BF16 identically on both base and head to measure BF16 LoRA SFT without MXFP4 dequantization overhead.
+  Per-step loss transparency: while step-1 rel diff <= 0.796% and mean loss rel diff <= 0.625%, peak single-step max_step_loss_rel_diff
+  in result.json reaches 4.39% at seq 2k batch 1 (bf16 MoE routing/step drift over 12 steps).'
 extra:
   model: unsloth/gpt-oss-20b-BF16
   revision: cc89b3e7fd423253264883a80a4fa5abc619649f
