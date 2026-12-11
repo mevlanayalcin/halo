@@ -105,7 +105,7 @@ notes: 'Full 9-point official compare.py 3-repeat sweep (competition/results/res
   compare.py run takes ~115 min. test_adamw_bf16_fused_launch.py has an additive SM120 ((12, 0)) assertion.'
 limitations: 'Of the 9 row points in competition/results/result.json, 7 are paired (1k b1/b8, 2k b1/b5, 4k b1/b2, 8k b1 —
   all 7 pass all 7 official checks), 1 is head-only unlocked (16k b1: 3,913.4 tok/s), and 1 OOMs on both sides (32k b1). Selective
-  no-GC saves 5.9 GiB at 2k b5 (92.9 -> 87.0 GiB peak allocated (93.7 -> 87.3 GiB reserved, -5.9 GiB in competition/results/result.json))
+  no-GC saves 5.9 GiB at 2k b5 (92.9 -> 87.0 GiB peak allocated (-5.9 GiB); 93.7 -> 87.3 GiB peak reserved (-6.4 GiB) in competition/results/result.json)
   and unlocks 16k b1, while intentionally trading available 96 GB VRAM headroom for throughput at other points (e.g., +4.4
   GiB at 8k b1: 84.2 -> 88.6 GiB, and up to ~+23 GiB at short batch-1 points).'
 extra:
