@@ -14,7 +14,7 @@ Post-trains `openai/gpt-oss-20b` using a two-stage unmodified Halo 1.3.0 pipelin
 
 ## Controlled Progression & Live-Sink Ablation (`1x NVIDIA RTX 6000 PRO 96 GB`)
 
-| Run | 3-Seed Blind Pass (`58` Tasks x `3`) | Valid Syntax | 4-Pillar GC Macro Avg |
+| Run | 3-Seed Disjoint held-out Pass (`58` Tasks x `3`) | Valid Syntax | 4-Pillar GC Macro Avg |
 | :--- | ---: | ---: | ---: |
 | Base `openai/gpt-oss-20b` | `10.34% +/- 2.44%` | `19.54%` | `90.38%` |
 | Ablation: Halo default `SDPA + reset_sinks=true` | `48.28%` | — | `59.64%` (**-30.74 pp collapse**) |
