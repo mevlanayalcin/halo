@@ -26,7 +26,7 @@ Post-trains `meta-models/Muse-Glimmer-30B` with unmodified Halo 1.3.0 `scripts/t
 | Metric | Base (`Muse-Glimmer-30B`) | v3-Pure | **Selected v8-Clean Full-7 LoRA (`r=32`)** | Delta vs Base |
 | :--- | ---: | ---: | ---: | ---: |
 | 3-seed disjoint held-out execution pass rate (`65` tasks x `3` seeds) | 7.69% +/- 0.00% | 55.90% +/- 1.92% | **56.41% +/- 1.92%** | **+48.72 pp (7.33x)** |
-| Per-seed pass rate (seeds `42` / `43` / `44`) | 7.69% / 7.69% / 7.69% | 53.85% / 58.46% / 55.38% | **53.85% / 58.46% / 56.92%** | -- |
+| Per-seed pass rate (Base: seeds `42` / `1337` / `2026`; v3-Pure & v8-Clean: seeds `42` / `43` / `44`) | 7.69% / 7.69% / 7.69% | 53.85% / 58.46% / 55.38% | **53.85% / 58.46% / 56.92%** | -- |
 | Valid Python syntax rate (`195` runs) | 13.85% | 100.00% | **100.00% (195/195)** | **+86.15 pp** |
 | 4-pillar general capability macro avg | 25.12% | 38.21% | **57.31%** | **+32.19 pp (+19.10 pp vs v3)** |
 
