@@ -23,7 +23,7 @@ Post-trains `thinkingmachines/Inkling-2-Mini` with unmodified Halo 1.3.0 LoRA SF
 | Metric | Base (`Inkling-2-Mini`) | v3-Pure (`488` rows) | Selected v4-Pure (`769` rows, `115` fams) | Delta vs Base |
 | :--- | ---: | ---: | ---: | ---: |
 | 3-seed disjoint held-out execution pass rate (`48` tasks x `3` seeds) | 9.03% +/- 0.99% | 60.42% +/- 1.70% | **62.50% +/- 2.95%** | **+53.47 pp (6.92x)** |
-| Per-seed pass rate (seeds `42` / `43` / `44`) | 8.33% / 10.42% / 8.33% | 58.33% / 60.42% / 62.50% | **64.58% / 64.58% / 58.33%** | — |
+| Per-seed pass rate (Base: seeds `42` / `1337` / `2026`; v3-Pure & v4-Pure: seeds `42` / `43` / `44`) | 8.33% / 10.42% / 8.33% | 58.33% / 60.42% / 62.50% | **64.58% / 64.58% / 58.33%** | — |
 | Valid Python syntax rate (`144` runs) | 18.06% | 95.83% (138/144) | **96.53% (139/144)** | **+78.47 pp** |
 
 Per-family 3-seed mean execution pass rate (`48` disjoint held-out tasks, zero conceptual overlap):
