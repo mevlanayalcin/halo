@@ -38,11 +38,11 @@ Per-family 3-seed mean execution pass rate (`48` disjoint held-out tasks, zero c
 
 | Model | Execution Pass Rate (`48` Tasks) | Valid Syntax |
 | :--- | ---: | ---: |
-| `zai-org/GLM-5.4` (Nebius) | `56.25%` (27/48) | `91.67%` |
+| `zai-org/GLM-5.4` (Nebius) | `56.25%` (27/48) | `93.75%` |
 | `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `58.33%` (28/48) | `95.83%` |
-| `moonshotai/Kimi-K3.1-Pro` (Nebius) | `60.42%` (29/48) | `93.75%` |
+| `moonshotai/Kimi-K3.1-Pro` (Nebius) | `60.42%` (29/48) | `95.83%` |
 | **Ours: `Inkling-2-Mini` v4-Pure LoRA (3-seed mean)** | **`62.50%` (30.0/48; 2/3 seeds `64.58%`)** | **`96.53%`** |
-| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `64.58%` (31/48) | `97.92%` |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `64.58%` (31/48) | `93.75%` |
 
 ## 4-Pillar General Capability Retention
 
@@ -80,8 +80,9 @@ python competition/ft_inkling/evaluate.py --model thinkingmachines/Inkling-2-Min
 - **Family ledger:** `68` initial OpenRouter/Firecrawl algorithm families + `48` AWS Bedrock disjoint algorithm families − `2` purged eval-adjacent families = **`114` retained algorithm families** (`709` rows), plus `1` `gc_self_replay` family (`60` rows) = **`115` total distinct family labels** (`769` rows) (`0%` overlap with the `6` held-out eval families).
 - **Row ledger:** **`769` deterministic sandbox-verified rows** in `competition/ft_inkling/data/train.jsonl` (synthesized from `130` OpenRouter seed prompts + Bedrock family expansions + `60` GC replay rows, after deduplication and purging the `2` eval-adjacent families).
 - **Exact GC delta:** `49.125% -> 58.729166...%` (`+9.60 pp`, rounded from `+9.604166... pp` unrounded; Tool-Use `12/12 -> 11/12`). White Circle audit covers `24` sampled sessions (`480` verdicts, `0/360` security violations, `6/6` recall).
-- **Committed artifacts (`3` files):** `competition/results/eval_base_3seed.json` (`9.03%`), `competition/results/eval_v4_pure_3seed.json` (contains `eval_final` and `gcap_final`), and `competition/results/gc_base.json` (`49.12%`).
+- **Committed artifacts (`4` files):** `competition/results/eval_base_3seed.json` (`9.03%`), `competition/results/eval_v4_pure_3seed.json` (contains `eval_final` and `gcap_final`), `competition/results/gc_base.json` (`49.12%`), and `competition/results/nebius_frontier_eval.json` (4 Nebius frontier comparators).
 - **Evaluation provenance:** The 48-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants.
 - **Legacy JSON tag disclosure:** Immutable historical artifact `competition/results/eval_v4_pure_3seed.json` contains the legacy harness run-tag string (`BLIND_PURE_ft-inkling`) from initial logging; as disclosed above, the 48-task `eval.jsonl` is a disjoint held-out checkpoint-selection split, not a blind final test set.
 - **SD convention & ablation provenance:** All `+/-` spreads are population SD (`statistics.pstdev`, `ddof=0`, matching `competition/ft_inkling/evaluate.py`) computed on the 2-dp rounded per-seed pass rates (base `0.99%` `ddof=0` / `1.21%` `ddof=1`; selected `v4-pure` `2.95%` `ddof=0` / `3.61%` `ddof=1`). Intermediate ablations (`v1`, `v3-pure`) are historical training-log records without standalone committed JSONs.
 - **Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cyk_context_free_grammar_membership_parser: 0.00% -> 33.33%; johnsons_all_pairs_shortest_paths_reweighting: 0.00% -> 42.42%; kahn_lexicographic_dag_and_feedback_arc_check: 30.77% -> 92.31%; simplex_dual_feasibility_and_sensitivity: 0.00% -> 40.00%; suffix_automaton_distinct_substrings_and_lcs: 0.00% -> 33.33%; tarjan_biconnected_components_and_bridges: 3.03% -> 78.79%.**
+- **Host provenance & Nebius comparator artifact:** Committed tuned artifacts record AWS SageMaker paths (`/opt/ml/...`), whereas committed base evaluation JSONs (`eval_base_3seed.json` and `gc_base*.json`) do not embed a host/instance-type field inside the JSON file itself and are therefore host-unverified by artifact metadata. All 4 Nebius Token Factory frontier comparator runs are committed verbatim in `competition/results/nebius_frontier_eval.json`.

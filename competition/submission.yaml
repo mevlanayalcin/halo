@@ -32,11 +32,12 @@ result:
   value: 62.5
   conditions: '3 deterministic seeds (base eval_base_3seed.json: seeds 42, 1337, 2026; tuned eval_v4_pure_3seed.json: seeds
     42, 43, 44; 144 total runs each) on 48 zero-overlap held-out Python tasks (0 exact/family/conceptual overlap, max 5-gram
-    Jaccard=0.1209 vs 769 pure train rows across 115 families) on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.4xlarge).
-    Base: 9.03% +/- 0.99% (syntax 18.06%); v3-pure (488 rows): 60.42% +/- 1.70% (syntax 95.83%); Selected v4-pure Halo 1.3.0
-    LoRA SFT (r=32, lr=1e-4, 4 epochs, 3579.9s train, 769 zero-conceptual-overlap rows across 115 families): 62.50% +/- 2.95%
-    (64.58%, 64.58%, 58.33%; syntax 96.53%). 4-pillar GC macro avg: Base 49.12% -> Tuned v4-pure 58.73% (+9.60 pp; GSM8K 76%,
-    ARC 36%, IFEval 31.25%, Tool-Use 91.67%).'
+    Jaccard=0.1209 vs 769 pure train rows across 115 families) (tuned runs on 1x NVIDIA RTX 6000 PRO 96 GB, AWS SageMaker
+    ml.g7e.4xlarge; base eval_base_3seed.json & gc_base.json have no embedded host field and are host-unverified by artifact
+    metadata). Base: 9.03% +/- 0.99% (syntax 18.06%); v3-pure (488 rows): 60.42% +/- 1.70% (syntax 95.83%); Selected v4-pure
+    Halo 1.3.0 LoRA SFT (r=32, lr=1e-4, 4 epochs, 3579.9s train, 769 zero-conceptual-overlap rows across 115 families): 62.50%
+    +/- 2.95% (64.58%, 64.58%, 58.33%; syntax 96.53%). 4-pillar GC macro avg: Base 49.12% -> Tuned v4-pure 58.73% (+9.60 pp;
+    GSM8K 76%, ARC 36%, IFEval 31.25%, Tool-Use 91.67%).'
   points:
   - label: Held-out iterative algorithm pass rate (48 tasks x 3 seeds = 144 runs)
     baseline: 9.03
@@ -98,6 +99,7 @@ artifacts:
 - competition/results/eval_v4_pure_3seed.json
 - competition/results/gc_base.json
 - competition/results/eval_base_3seed.json
+- competition/results/nebius_frontier_eval.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
@@ -117,17 +119,21 @@ limitations: '4-pillar GC macro exact fractions: Base = 393/800 = 49.125% (exact
   inside competition/results/eval_v4_pure_3seed.json -> gcap_final). Unrounded delta = +2305/24000 = +9.604166... pp (rounds
   to +9.60 pp), whereas subtracting the 2-dp displayed values 58.73% - 49.12% yields 9.61 pp. Evaluation set (48 tasks) is
   strictly disjoint from training data and was used for checkpoint selection across candidate training variants. Committed
-  artifacts (3 files): competition/results/eval_base_3seed.json (9.03%), competition/results/eval_v4_pure_3seed.json (62.50%
-  & gcap_final 58.73%), and competition/results/gc_base.json (49.12%). Legacy JSON tag disclosure: immutable historical artifact
-  competition/results/eval_v4_pure_3seed.json contains the legacy run-tag string ''BLIND_PURE_ft-inkling'' from initial harness
-  logging; as stated above, eval.jsonl is a disjoint held-out checkpoint-selection split (not a blind final evaluation). SD
-  convention disclosure: all +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_inkling/evaluate.py)
-  computed on the 2-dp rounded per-seed pass rates (base 0.99% ddof=0 / 1.21% sample ddof=1; selected v4-pure 2.95% ddof=0
-  / 3.61% sample ddof=1). Intermediate ablations (v1, v3-pure) are historical training-log records without standalone committed
-  JSONs. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cyk_context_free_grammar_membership_parser:
-  0.00% -> 33.33%; johnsons_all_pairs_shortest_paths_reweighting: 0.00% -> 42.42%; kahn_lexicographic_dag_and_feedback_arc_check:
-  30.77% -> 92.31%; simplex_dual_feasibility_and_sensitivity: 0.00% -> 40.00%; suffix_automaton_distinct_substrings_and_lcs:
-  0.00% -> 33.33%; tarjan_biconnected_components_and_bridges: 3.03% -> 78.79%.'
+  artifacts (4 files): competition/results/eval_base_3seed.json (9.03%), competition/results/eval_v4_pure_3seed.json (62.50%
+  & gcap_final 58.73%), competition/results/gc_base.json (49.12%), and competition/results/nebius_frontier_eval.json (4 Nebius
+  frontier comparators). Legacy JSON tag disclosure: immutable historical artifact competition/results/eval_v4_pure_3seed.json
+  contains the legacy run-tag string ''BLIND_PURE_ft-inkling'' from initial harness logging; as stated above, eval.jsonl is
+  a disjoint held-out checkpoint-selection split (not a blind final evaluation). SD convention disclosure: all +/- spreads
+  are population SD (statistics.pstdev, ddof=0, matching competition/ft_inkling/evaluate.py) computed on the 2-dp rounded
+  per-seed pass rates (base 0.99% ddof=0 / 1.21% sample ddof=1; selected v4-pure 2.95% ddof=0 / 3.61% sample ddof=1). Intermediate
+  ablations (v1, v3-pure) are historical training-log records without standalone committed JSONs. Keyed per-family 3-seed
+  means (base -> tuned, from committed JSON per-seed rates): cyk_context_free_grammar_membership_parser: 0.00% -> 33.33%;
+  johnsons_all_pairs_shortest_paths_reweighting: 0.00% -> 42.42%; kahn_lexicographic_dag_and_feedback_arc_check: 30.77% ->
+  92.31%; simplex_dual_feasibility_and_sensitivity: 0.00% -> 40.00%; suffix_automaton_distinct_substrings_and_lcs: 0.00% ->
+  33.33%; tarjan_biconnected_components_and_bridges: 3.03% -> 78.79%. Host provenance disclosure: committed tuned artifacts
+  record AWS SageMaker paths (/opt/ml/...), whereas committed base evaluation JSONs (eval_base_3seed.json and gc_base*.json)
+  do not embed a host/instance-type field inside the JSON file itself and are therefore host-unverified by artifact metadata.
+  Nebius frontier comparator results are committed verbatim in competition/results/nebius_frontier_eval.json.'
 extra:
   model: thinkingmachines/Inkling-2-Mini
   train_examples: '769'
