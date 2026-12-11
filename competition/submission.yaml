@@ -104,21 +104,24 @@ notes: 'Custom 1-GPU harness competition/bench_opt_gpt_oss.py (checks out base_c
   routes to FA2 when unmodified Halo itself sets SinksPolicy.NEUTRALIZED (reset_sinks: true), and routes live sinks to s_aux=self.sinks
   unchanged. Uses unsloth/gpt-oss-20b-BF16 (pinned rev cc89b3e7fd423253264883a80a4fa5abc619649f), standard BF16 weights of
   openai/gpt-oss-20b, identically on both base and head. Fast single-point judge check (~8 min): python competition/bench_opt_gpt_oss.py
-  --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch. Test edits
-  (test_adamw_bf16_fused_launch.py, test_gptoss_etp_grouped_mm.py) add SM120 ((12, 0)) and packed-LoRA parity coverage without
-  weakening existing assertions. All 4 touched test files (exact git diff --numstat vs base 37fee13f) are strictly additive/stronger
-  with zero assertions removed or weakened: (1) tests/cpu/models/test_gptoss_packed_lora.py (+142/-0, new packed 3-proj/1-proj
-  LoRA parity tests), (2) tests/cpu/optimizers/test_adamw_bf16_fused_launch.py (+1/-1, adds SM120 (12, 0) alongside (10, 0)/(10,
-  3)), (3) tests/cpu/parallelism/test_ep_activation_warmup.py (+4/-1, registers FusedGptOssInterleavedBiasGLU and FusedMoEExpertBiasAdd
-  in _GROUPED_COMPUTE_FUNCTIONS and pins HALO_GPTOSS_FUSED_MOE=0 in test_the_backward_check_fails_with_the_tokens_gradient_only
-  so that unit test keeps verifying the unfused MoEExpertBiasGather failure path), and (4) tests/cpu/parallelism/test_gptoss_etp_grouped_mm.py
-  (+21/-6, parametrizes test_grouped_gemm_outside_etp_reads_the_gmm_pair over fused=(True, False), preserving every legacy
-  split-GMM assertion verbatim while adding fused gate_up_proj, gate_up_proj_bias, and down_proj_bias gradient checks).'
+  --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch. All 4 touched
+  test files (exact git diff --numstat vs base 37fee13f) preserve existing architecture assertions while updating the SM120
+  capability expectation: (1) tests/cpu/models/test_gptoss_packed_lora.py (+142/-0, new packed 3-proj/1-proj LoRA parity tests),
+  (2) tests/cpu/optimizers/test_adamw_bf16_fused_launch.py (+1/-1, updates the existing SM120 (12, 0) expectation from 1 to
+  _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once to match the intentional SM120 Blackwell
+  multi-tensor launch optimization, leaving all other architecture assertions intact), (3) tests/cpu/parallelism/test_ep_activation_warmup.py
+  (+4/-1, registers FusedGptOssInterleavedBiasGLU and FusedMoEExpertBiasAdd in _GROUPED_COMPUTE_FUNCTIONS and pins HALO_GPTOSS_FUSED_MOE=0
+  in test_the_backward_check_fails_with_the_tokens_gradient_only so that unit test keeps verifying the unfused MoEExpertBiasGather
+  failure path), and (4) tests/cpu/parallelism/test_gptoss_etp_grouped_mm.py (+21/-6, parametrizes test_grouped_gemm_outside_etp_reads_the_gmm_pair
+  over fused=(True, False), preserving every legacy split-GMM assertion verbatim while adding fused gate_up_proj, gate_up_proj_bias,
+  and down_proj_bias gradient checks).'
 limitations: 'Max step-1 loss rel diff is 0.7962% and max mean loss rel diff is 1.8391% (BF16 kernel reduction ordering across
   12 steps). Full 11-point 3-repeat sweep takes ~68 min; judges can verify quickly via --seqs 4096 --repeats 1 (~8 min). Benchmark
   uses unsloth/gpt-oss-20b-BF16 identically on both base and head to measure BF16 LoRA SFT without MXFP4 dequantization overhead.
-  Per-step loss transparency: while step-1 rel diff <= 0.796% and mean loss rel diff <= 0.625%, peak single-step max_step_loss_rel_diff
-  in result.json reaches 4.39% at seq 2k batch 1 (bf16 MoE routing/step drift over 12 steps).'
+  Per-step loss transparency: across all 11 matched points in competition/results/result.json, sweep-wide maxima are step-1
+  loss rel diff 0.7962% (at seq 2k batch 1), mean loss rel diff 1.8391% (at seq 1k batch 8), and peak single-step max_step_loss_rel_diff
+  4.3894% (at seq 2k batch 1, where step-1 rel diff is 0.7962% and mean loss rel diff is 0.6254%, reflecting BF16 MoE routing/step
+  drift over 12 steps).'
 extra:
   model: unsloth/gpt-oss-20b-BF16
   revision: cc89b3e7fd423253264883a80a4fa5abc619649f
