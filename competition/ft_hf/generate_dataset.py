@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import tempfile
 import json
 from pathlib import Path
 from typing import Any
@@ -50,7 +51,7 @@ def task_to_eval_row(task: KernelTask) -> dict[str, Any]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out-dir", type=Path, default=Path("competition/ft_hf/data"))
+    ap.add_argument("--out-dir", type=Path, help="New directory (default: fresh temporary directory)")
     ap.add_argument("--train-per-family", type=int, default=200)
     ap.add_argument("--eval-per-family", type=int, default=20)
     ap.add_argument("--train-seed", type=int, default=1000)
@@ -58,7 +59,11 @@ def main() -> None:
     ap.add_argument("--verify-all", action="store_true")
     args = ap.parse_args()
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    if args.out_dir is None:
+        args.out_dir = Path(tempfile.mkdtemp(prefix="halo-seed-"))
+    else:
+        args.out_dir.mkdir(parents=True, exist_ok=False)
+    print(f"Output directory: {args.out_dir}")
     train_tasks = generate_split("train", args.train_per_family, base_seed=args.train_seed)
     eval_tasks = generate_split("eval", args.eval_per_family, base_seed=args.eval_seed)
 

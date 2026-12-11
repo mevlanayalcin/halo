@@ -8,10 +8,10 @@ partner_tracks:
 - lovable
 title: 'KernelForge-Qwen3-4B v6: Stage-1 Style-Matched RFT + Stage-2 Halo 1.3.0 Offline GRPO RLVR (28.25%, 3.13x, 87.77% GC)'
 description: 'Post-trains Qwen/Qwen3-4B-Instruct-2507 in two unmodified Halo 1.3.0 stages: (1) Stage-1 full-linear LoRA SFT
-  (r=32, lr=6e-5, 3 epochs) on 705 zero-contamination style-matched PyTorch autograd/Triton/MoE tasks (120 original OpenRouter
-  seed + 169 sandbox-verified on-policy RFT solutions + 356 mutant-killed AWS Bedrock tasks across 60 disjoint families =
+  (r=32, lr=6e-5, 3 epochs) on 705 prompt-disjoint style-matched PyTorch autograd/Triton/MoE tasks (161 original
+  training rows + 128 sandbox-verified on-policy RFT solutions + 356 mutant-killed AWS Bedrock tasks across 60 disjoint families =
   645 verifiable kernel coding rows (517 unique coding prompts) + 60 gc_self_replay rows = 705 total rows; max 5-gram Jaccard
-  0.0234, 0 conceptual overlap) reaching 24.86%, followed by (2) Stage-2 Halo 1.3.0 Offline GRPO (scripts/training/grpo/offline.py,
+  0.0823) reaching 24.86%, followed by (2) Stage-2 Halo 1.3.0 Offline GRPO (scripts/training/grpo/offline.py,
   loss_type=grpo, advantage_method=z_norm, kl_beta=0.04, r=32, lr=1.5e-5, 736.0s) over 93 pure on-policy mixed-outcome rollout
   groups scored live in a PyTorch + torch.autograd.gradcheck execution sandbox (4,136 rollouts across 517 disjoint training
   tasks), mathematically composed into one algebraically exact block-concatenated r=64 PEFT LoRA adapter. Raises 3-seed disjoint
@@ -31,7 +31,7 @@ run:
   hardware: RTX 6000 PRO
   minutes: 20
 result:
-  metric: 3-seed live PyTorch autograd & kernel execution pass rate (59 held-out zero-contamination tasks)
+  metric: 3-seed live PyTorch autograd & kernel execution pass rate (59 held-out prompt-disjoint tasks)
   unit: '%'
   repeats: 3
   seed: 42
@@ -40,8 +40,8 @@ result:
   conditions: 'Tuned runs on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.12xlarge), unmodified Halo 1.3.0 (sft.py
     -> grpo/offline.py); base eval_base_3seed.json and gc_base.json carry no embedded host field and are host-unverified by
     artifact metadata. 3 deterministic seeds (base eval_base_3seed.json: seeds 42, 1337, 2026; tuned eval_grpo_3seed.json:
-    seeds 42, 43, 44; 177 runs each) on 59 zero-contamination unseen PyTorch kernel/autograd tasks across 6 disjoint families
-    (0 exact/family/conceptual overlap, max 5-gram Jaccard 0.0234). Base (seeds 42/1337/2026, eval_base_3seed.json): 9.04%
+    seeds 42, 43, 44; 177 runs each) on 59 prompt-disjoint unseen PyTorch kernel/autograd tasks across 6 disjoint families
+    (0 exact prompt or family-label overlap, max 5-gram Jaccard 0.0823). Base (seeds 42/1337/2026, eval_base_3seed.json): 9.04%
     +/- 2.11% pop SD ddof=0 / 2.59% sample SD ddof=1 (16/177, syntax 68.93%); v2 prior best: 22.60% (historical log; SD omitted
     without committed per-seed JSON); v4 Stage-1 style-matched RFT (705 rows, r=32): 24.86% +/- 1.60% pop SD ddof=0 (100%
     compile, GC 87.77%); v5 diluted SFT (1,018 rows): 20.34% (rejected); Selected v6 Stage-2 Halo Offline GRPO RLVR (93 pure
@@ -83,17 +83,18 @@ finetune:
     --adapter1 checkpoints/ft-hf-kernelforge-qwen3-4b-sft --adapter2 checkpoints/ft-hf-kernelforge-qwen3-4b-grpo --out checkpoints/ft-hf-kernelforge-qwen3-4b-composed-r64
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-kernelforge-qwen3-4b-dataset
   dataset_code: competition/ft_hf/generate_dataset.py
-  generated_with: Firecrawl /v1/scrape primary PyTorch/Triton/CUDA docs + OpenRouter initial 120-task seed + AWS Bedrock (global.openai.gpt-6.2-astra
-    + global.anthropic.claude-fable-5-2) 60 retained zero-overlap families (from 100 generated candidates) + 60 verified GC
-    replay rows = 705-row final SFT corpus (max 5-gram Jaccard 0.0234 vs 59-task eval) + 4,136 live PyTorch+gradcheck rollouts
-    yielding 93 mixed-variance Offline GRPO groups
+  generated_with:
+  - 'Firecrawl and OpenRouter: primary PyTorch, Triton and CUDA documentation and seed generation. The original training file contributes 161 rows'
+  - 'AWS Bedrock: global.openai.gpt-6.2-astra and global.anthropic.claude-fable-5-2, 356 mutant-tested rows across 60 retained families from 100 candidates'
+  - 'On-policy RFT: 128 sandbox-verified solutions with _rft_ task IDs'
+  - 'GC replay: 60 rows. The SFT mixture totals 161 + 356 + 128 + 60 = 705 rows with 517 distinct coding prompts plus 60 replay prompts'
+  - 'Offline GRPO: 4,136 live PyTorch and gradcheck rollouts on the 517 coding prompts yielded 93 mixed-outcome groups'
   eval_command: python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507 --adapter mevlanayalcin/halo-kernelforge-qwen3-4b-lora
     --eval-data competition/ft_hf/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1536 --out eval_tuned.json
   eval_data: competition/ft_hf/data/eval.jsonl
   post: https://x.com/birmorvanpir/status/2129978147172925742
 partner:
-  used: Firecrawl (/v1/scrape primary PyTorch/Triton specs, HTTP 200, competition/ft_hf/generate_dataset.py), OpenRouter (120
-    seed task generation + live OOD probe; seed max 5-gram Jaccard 0.0567 -> pruned to 0.0234 in final 705-row corpus), Nebius
+  used: Firecrawl (/v1/scrape primary PyTorch/Triton specs, HTTP 200, competition/ft_hf/generate_dataset.py), OpenRouter (seed task generation + live OOD probe; the original 161 rows and the full 705-row set have the same maximum 5-gram Jaccard), Nebius
     Token Factory (236/236 live zero-error sandbox evals across 4 frontier models on all 59 held-out tasks), White Circle
     (20-policy compliance audit in env 775125a4-e084-4615-96ef-90b6a389fcc4, 0 OWASP/CWE violations, 6/6 red-team recall),
     Lovable (live 14-track telemetry & leaderboard workbench at https://halo-gain-keeper.lovable.app).
@@ -113,15 +114,17 @@ artifacts:
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
+- name: Codex
+  model: GPT-6
 notes: 'Controlled 5-stage progression on Qwen/Qwen3-4B-Instruct-2507 (Base [host-unverified] -> v2 -> v4 -> v5 -> v6 [tuned
-  runs on 1x RTX 6000 PRO]): Base 9.04% -> v2 22.60% -> v4 style-matched RFT (705 rows, maxJ5=0.0234) 24.86% (GC 87.77%) ->
+  runs on 1x RTX 6000 PRO]): Base 9.04% -> v2 22.60% -> v4 style-matched RFT (705 rows, maxJ5=0.0823) 24.86% (GC 87.77%) ->
   v5 naive data scaling (1,018 rows) 20.34% (dilution confirmed & rejected) -> Selected v6 Halo 1.3.0 Offline GRPO (93 pure
   on-policy mixed-outcome groups verified live with PyTorch + gradcheck, kl_beta=0.04, 736.0s, composed algebraically exact
   block-concatenated r=64 PEFT adapter) 28.25% +/- 4.45% (pop SD ddof=0; 5.45% sample SD ddof=1; peak seed 32.20%, +3.39 pp
   over v4, 3.13x over base, GC unchanged at 87.77% = +3.00 pp above base). Per-family 3-seed mean: GeGLU autograd 43.33%,
   Ring Attention LSE 42.86%, MoE dropless scatter/gather 38.89%, Fused KL/entropy 33.33%. Corpus ledger verified directly
-  on competition/ft_hf/data/train.jsonl: 705 total rows = 645 verifiable PyTorch/Triton kernel rows (120 initial OpenRouter
-  seed + 169 on-policy RFT solutions + 356 mutant-killed AWS Bedrock rows across 60 disjoint families; 517 unique coding task
+  on competition/ft_hf/data/train.jsonl: 705 total rows = 645 verifiable PyTorch/Triton kernel rows (161 original
+  training rows + 128 on-policy RFT solutions + 356 mutant-killed AWS Bedrock rows across 60 disjoint families; 517 unique coding task
   prompts used for 517x8=4,136 Stage-2 GRPO rollouts) + 60 gc_self_replay rows. eval_grpo_3seed.json records lr=1.5e-05 matching
   offline_grpo_qwen3_4b_lora.yaml. Base 3-seed eval (seeds 42/1337/2026; tuned uses 42/43/44) is committed in eval_base_3seed.json
   (16/177 = 9.04% +/- 2.11% pop SD ddof=0 / 2.59% sample SD ddof=1). Committed artifacts (5 files): competition/results/eval_base_3seed.json,
@@ -134,7 +137,7 @@ notes: 'Controlled 5-stage progression on Qwen/Qwen3-4B-Instruct-2507 (Base [hos
   4.76% -> 42.86%.'
 limitations: 'Selected checkpoint (28.25% pass, 98.87% syntax compile; 50/177 passes across seeds 42,43,44 at max_new_tokens=1536)
   was selected across iterative ablations evaluated on the 59-task held-out eval.jsonl (0% exact/family overlap, max 5-gram
-  Jaccard 0.0234); earlier v2 achieved 22.60% pass / 97.74% syntax compile. Block-concatenation r=32+32->r=64 is algebraically
+  Jaccard 0.0823); earlier v2 achieved 22.60% pass / 97.74% syntax compile. Block-concatenation r=32+32->r=64 is algebraically
   exact in real arithmetic (BF16 rounding occurs at Stage-1 merge). General-capability pillars from committed gc_base.json/gc_final.json:
   Base 38/50 GSM8K (76.00%), 43/50 ARC (86.00%), 15/16 IF (93.75%), 10/12 Tool-Use (83.33%) = 84.77% -> Tuned 42/50 (84.00%),
   45/50 (90.00%), 15/16 (93.75%), 10/12 (83.33%) = 87.77% (+3.00 pp, 0 pillar regression). Evaluation set is strictly disjoint
@@ -147,13 +150,16 @@ limitations: 'Selected checkpoint (28.25% pass, 98.87% syntax compile; 50/177 pa
   do not embed a host/instance-type field inside the JSON file itself and are therefore host-unverified by artifact metadata.
   Nebius frontier comparator results are committed verbatim in competition/results/nebius_frontier_eval.json.'
 extra:
+  max_5gram_jaccard: '0.0823'
+  data_audit: 'python competition/ft_hf/verify_data.py --hub'
+  data_revision: '844c1c332c87e3223b17ab595dd36ba3cb43d288'
   model: Qwen/Qwen3-4B-Instruct-2507
   selected_stage: stage2_offline_grpo_93groups_composed_r64
   eval_seeds: 42,43,44
   eval_max_new_tokens: '1536'
   train_rows: '705'
   train_families_retained: '60'
-  max_5gram_jaccard_final: '0.0234'
+  max_5gram_jaccard_augmented_only: '0.0234'
   gcap_macro_base: '84.77'
   gcap_macro_tuned: '87.77'
   superseded_dapo_86group_ablation_pct: '16.38'
