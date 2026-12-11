@@ -45,7 +45,7 @@ Per-family 3-seed mean execution pass rate (`65` disjoint held-out tasks, zero c
 | Base `Muse-Glimmer-30B` | None | None | `7.69% +/- 0.00%` | `13.85%` | `25.12%` | Baseline |
 | v1 Incumbent | `124` tasks (`~55%` classes) | `q,k,v,o` (`r=16`) | `51.79% +/- 1.45%` | `96.92%` | `56.79%` | Prior best |
 | v2 Style-Mismatched | `536` tasks (`0%` classes) | `q,k,v,o` (`r=16`) | `47.69%` (s42) | `96.92%` | -- | Rejected (style mismatch) |
-| v4 On-Policy RFT | `744` rows (`201` on-policy) | `full7` (`r=32`) | `54.36% +/- 2.67%` | `99.49%` | `53.25%` | Rejected |
+| v4 On-Policy RFT | `744` rows (`201` on-policy) | `full7` (`r=32`) | `54.36%` (hist. log) | `99.49%` | `53.25%` | Rejected |
 | v3-Pure | `471` pure rows (corrupted GC replay) | `full7` (`r=32`) | `55.90% +/- 1.92%` | `100.00%` | `38.21%` | Superseded by v8-clean |
 | v8-Clean 3-Seed Soup | `471` clean rows (uniform 3-seed concat) | `full7` (`r=96`) | `53.85% +/- 1.25%` | `100.00%` | `58.88%` | Rejected (subspace damping) |
 | **v8-Clean (Selected)** | **`471` clean zero-overlap rows (`0` corruption)** | **`q,k,v,o,gate,up,down` (`r=32`)** | **`56.41% +/- 1.92%`** | **`100.00%`** | **`57.31%` (`+32.19 pp`)** | **Promoted (+0.51 pp disjoint held-out, +19.10 pp GC)** |
