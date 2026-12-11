@@ -1,0 +1,225 @@
+{
+  "model": "openai/gpt-oss-20b",
+  "adapter": null,
+  "eval_items": 128,
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "mean_pass_rate": 28.12,
+  "std_pass_rate": 1.28,
+  "load_s": 72.9,
+  "per_seed": [
+    {
+      "seed": 42,
+      "pass_rate": 28.12,
+      "passed": 36,
+      "total": 128,
+      "syntax_rate": 28.12,
+      "elapsed_s": 908.5,
+      "per_family": {
+        "amm_constant_product_fee": 12.5,
+        "clmm_tick_liquidity_math": 75.0,
+        "clob_price_time_matcher": 0.0,
+        "fixed_point_interest_accrual": 100.0,
+        "merkle_proof_verifier": 0.0,
+        "perp_margin_liquidation": 37.5,
+        "settlement_netting_clearing": 0.0,
+        "twap_vwap_oracle_guard": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "amm_eval_0000",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 9)"
+        },
+        {
+          "task_id": "amm_eval_0002",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 7)"
+        },
+        {
+          "task_id": "amm_eval_0003",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 19)"
+        },
+        {
+          "task_id": "amm_eval_0004",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "amm_eval_0008",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "amm_eval_0009",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+        },
+        {
+          "task_id": "amm_eval_0010",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 21)"
+        },
+        {
+          "task_id": "amm_eval_0011",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 1)"
+        },
+        {
+          "task_id": "amm_eval_0013",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 5)"
+        },
+        {
+          "task_id": "amm_eval_0014",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 3)"
+        }
+      ]
+    },
+    {
+      "seed": 1337,
+      "pass_rate": 29.69,
+      "passed": 38,
+      "total": 128,
+      "syntax_rate": 29.69,
+      "elapsed_s": 905.8,
+      "per_family": {
+        "amm_constant_product_fee": 6.25,
+        "clmm_tick_liquidity_math": 93.75,
+        "clob_price_time_matcher": 0.0,
+        "fixed_point_interest_accrual": 100.0,
+        "merkle_proof_verifier": 0.0,
+        "perp_margin_liquidation": 37.5,
+        "settlement_netting_clearing": 0.0,
+        "twap_vwap_oracle_guard": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "amm_eval_0000",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 11)"
+        },
+        {
+          "task_id": "amm_eval_0001",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 11)"
+        },
+        {
+          "task_id": "amm_eval_0002",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 13)"
+        },
+        {
+          "task_id": "amm_eval_0003",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 9)"
+        },
+        {
+          "task_id": "amm_eval_0004",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 9)"
+        },
+        {
+          "task_id": "amm_eval_0008",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 15)"
+        },
+        {
+          "task_id": "amm_eval_0009",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 5)"
+        },
+        {
+          "task_id": "amm_eval_0010",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 11)"
+        },
+        {
+          "task_id": "amm_eval_0011",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 23)"
+        },
+        {
+          "task_id": "amm_eval_0013",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 7)"
+        }
+      ]
+    },
+    {
+      "seed": 2026,
+      "pass_rate": 26.56,
+      "passed": 34,
+      "total": 128,
+      "syntax_rate": 26.56,
+      "elapsed_s": 908.1,
+      "per_family": {
+        "amm_constant_product_fee": 6.25,
+        "clmm_tick_liquidity_math": 75.0,
+        "clob_price_time_matcher": 0.0,
+        "fixed_point_interest_accrual": 93.75,
+        "merkle_proof_verifier": 0.0,
+        "perp_margin_liquidation": 37.5,
+        "settlement_netting_clearing": 0.0,
+        "twap_vwap_oracle_guard": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "amm_eval_0000",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 3)"
+        },
+        {
+          "task_id": "amm_eval_0002",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 13)"
+        },
+        {
+          "task_id": "amm_eval_0003",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+        },
+        {
+          "task_id": "amm_eval_0004",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 3)"
+        },
+        {
+          "task_id": "amm_eval_0008",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 25)"
+        },
+        {
+          "task_id": "amm_eval_0009",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 17)"
+        },
+        {
+          "task_id": "amm_eval_0010",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 15)"
+        },
+        {
+          "task_id": "amm_eval_0011",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 9)"
+        },
+        {
+          "task_id": "amm_eval_0013",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 3)"
+        },
+        {
+          "task_id": "amm_eval_0014",
+          "family": "amm_constant_product_fee",
+          "error": "SyntaxError: unterminated string literal (detected at line 1)"
+        }
+      ]
+    }
+  ]
+}

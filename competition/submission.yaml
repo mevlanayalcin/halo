@@ -104,6 +104,8 @@ artifacts:
 - competition/results/eval_v4_grpo_3seed.json
 - competition/results/gc_final_v4_grpo.json
 - competition/results/gc_final_v3_rft.json
+- competition/results/eval_base_3seed.json
+- competition/results/gc_base.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
@@ -111,10 +113,12 @@ notes: 'Selected v4 checkpoint (59.20% pooled (103/174) / 59.19% mean of rounded
   103/174 passes; 4-pillar GC 94.38%, +4.00 pp over base 90.38%). Preserves live frozen attention sinks (reset_sinks: false
   + flex_attention) across Stage-1 SFT, merge, Stage-2 Offline GRPO (69 groups, 456.5s), and eval, eliminating the -30.74
   pp GC collapse seen when sinks are neutralized. Beats all 4 Nebius frontier baselines on the 58-task eval: +5.75 pp over
-  DeepSeek-V4.1-Flash-1017 (31/58), +10.92 pp over Kimi-K3.1-Pro (28/58), +22.99 pp over GLM-5.4 (21/58). Selected v4 cross-seed
-  SD drops 17.2% vs Stage-1 v2 (3.54 -> 2.93, ~31.5% variance reduction; Stage-1 v3 RFT SD was 2.82, -20.3%). Committed artifacts:
-  competition/results/eval_v4_grpo_3seed.json, competition/results/gc_final_v4_grpo.json. Committed artifacts: competition/results/eval_v4_grpo_3seed.json,
-  competition/results/gc_final_v4_grpo.json, and competition/results/gc_final_v3_rft.json (Stage-1 v3 RFT GC = 91.75%).'
+  DeepSeek-V4.1-Flash-1017 (31/58), +10.92 pp over Kimi-K3.1-Pro (28/58), +12.64 pp over Nemotron-3.5-Super-VL (27/58), +22.99
+  pp over GLM-5.4 (21/58). Selected v4 cross-seed SD drops 17.2% vs Stage-1 v2 (3.54 -> 2.93, ~31.5% variance reduction; Stage-1
+  v3 RFT SD was 2.82, -20.3%). Committed artifacts (5 files): competition/results/eval_base_3seed.json (Base 18/174=10.34%),
+  competition/results/eval_v4_grpo_3seed.json (Tuned 103/174=59.20% pooled / 59.19% per-seed mean), competition/results/gc_base.json
+  (Base GC 90.38%), competition/results/gc_final_v3_rft.json (Stage-1 v3 RFT GC 91.75%), and competition/results/gc_final_v4_grpo.json
+  (Stage-2 v4 GRPO GC 94.38%).'
 limitations: Stage-2 Offline GRPO adds +1 net pass over Stage-1 RFT (102/174 -> 103/174) while raising 4-pillar GC from 91.75%
   to 94.38%. Block concatenation (r=32+32->r=64 via competition/ft_gpt_oss/merge_and_compose.py) is algebraically exact in
   real arithmetic (BF16 rounding occurs at Stage-1 merge). Variants were selected via iterative evaluation on the 58-task

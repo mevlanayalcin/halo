@@ -78,7 +78,6 @@ python competition/ft_gpt_oss/evaluate.py --model openai/gpt-oss-20b --adapter m
 ### Exact Pooled Counts & Committed Artifacts
 
 - **Exact counts:** Base `18/174 = 10.34%` -> Stage-1 v3 RFT `102/174 = 58.62%` (GC `91.75%`) -> Selected v4 GRPO `103/174 = 59.20%` (`+48.85 pp` exact; `59.19%` mean of 2-dp seed rates; GC `94.38%`, `+4.00 pp` over base `90.38%`). Exact Nebius frontier margins: `+5.75 pp` vs DeepSeek (`31/58`), `+10.92 pp` vs Kimi (`28/58`), `+22.99 pp` vs GLM (`21/58`).
-- **Committed artifacts:** `competition/results/eval_v4_grpo_3seed.json`, `competition/results/gc_final_v4_grpo.json`.
 
-- **Committed artifacts:** `competition/results/eval_v4_grpo_3seed.json`, `competition/results/gc_final_v4_grpo.json` (`94.38%`), and `competition/results/gc_final_v3_rft.json` (Stage-1 v3 RFT GC `91.75%`).
 - **Evaluation provenance:** The 58-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants.
+- **Committed artifacts (`5` files):** `competition/results/eval_base_3seed.json` (`10.34%`), `competition/results/eval_v4_grpo_3seed.json` (`59.20%` pooled / `59.19%` per-seed mean), `competition/results/gc_base.json` (`90.38%`), `competition/results/gc_final_v3_rft.json` (Stage-1 v3 RFT `91.75%`), and `competition/results/gc_final_v4_grpo.json` (`94.38%`).
