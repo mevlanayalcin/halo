@@ -37,9 +37,9 @@ result:
   conditions: '58 disjoint held-out quantitative-finance tasks x 3 seeds = 174 task-seed evaluations. Base: 18/174 = 10.34%
     pooled (10.35% rounded per-seed mean). Selected v4 Stage-2 Offline GRPO (69 groups, flex_attention + reset_sinks: false,
     algebraically exact block-concatenated r=64): 103/174 = 59.20% pooled (59.19% rounded per-seed mean across [32/58=55.17%,
-    35/58=60.34%, 36/58=62.07%], std 2.93%, exact gain +48.85 pp; +1 net pass over Stage-1 v3 RFT 102/174). 4-pillar GC: Base
-    90.38% -> Stage-1 v3 RFT 91.75% -> Selected v4 GRPO 94.38% (+4.00 pp over base; GSM8K 50/50, ARC 45/50, IF 14/16, Tool-Use
-    12/12).'
+    35/58=60.34%, 36/58=62.07%], std 2.93%, pooled gain +48.85 pp (rounded from exact +85/174 = +48.850574... pp); +1 net
+    pass over Stage-1 v3 RFT 102/174). 4-pillar GC: Base 90.38% -> Stage-1 v3 RFT 91.75% -> Selected v4 GRPO 94.38% (+4.00
+    pp over base; GSM8K 50/50, ARC 45/50, IF 14/16, Tool-Use 12/12).'
   points:
   - label: 3-seed disjoint held-out financial-kernel pass rate (58 tasks x 3 = 174 runs pooled; rounded per-seed mean 10.35%
       -> 59.19%)
