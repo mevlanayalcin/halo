@@ -52,6 +52,6 @@ python competition/bench_opt_nemotron.py --base-commit 37fee13fca39a47b7ee4d3b35
 ### Custom 1-GPU Harness Justification, Live Re-Verification & Committed Artifact
 
 - **Why custom 1-GPU harness:** Official `nemotron-3.5-lightning-sft-lora-ep8` requires 8 GPUs; `competition/bench_opt_nemotron.py` measures single-GPU (`1x RTX 6000 PRO 96 GB`) LoRA SFT against `37fee13f` (fast ~8 min check: `--seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch`).
-- **Live HF Jobs HEAD verification:** Re-verified on HF Jobs `rtx-pro-6000` (`blackwell-1.3.0`) at `2.0159x` geomean with `mean_rel=0.000046`. `test_adamw_bf16_fused_launch.py` adds SM120 `(12, 0)` coverage.
+- **Live HF Jobs HEAD verification:** Re-verified on HF Jobs `rtx-pro-6000` (`blackwell-1.3.0`) at `2.0159x` geomean with `mean_rel=0.000046`. `tests/cpu/optimizers/test_adamw_bf16_fused_launch.py` (+1/-1) updates the existing SM120 `(12, 0)` expectation from `1` to `_MAX_TENSORS_PER_LAUNCH` in `test_only_sm100_and_sm103_launch_many_tensors_at_once`.
 - **Committed artifact:** `competition/results/result.json`.
-- **Per-step loss transparency:** while step-1 rel diff <= 0.040% and mean loss rel diff <= 0.142%, peak single-step max_step_loss_rel_diff in result.json reaches 1.10% at seq 1k batch 1.
+- **Per-step loss transparency:** across all 11 matched points in competition/results/result.json, sweep-wide maxima are step-1 loss rel diff 0.0923% (at seq 1k batch 8), mean loss rel diff 0.1419% (at seq 1k batch 1), and peak single-step max_step_loss_rel_diff 1.1046% (at seq 1k batch 1, where step-1 rel diff is 0.0395% and mean loss rel diff is 0.1419%).
