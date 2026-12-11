@@ -17,7 +17,7 @@ Post-trains `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16` with unmodified Halo 1.3.0 p
   - Adapter: `https://huggingface.co/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-lora`
   - Dataset: `https://huggingface.co/datasets/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-dataset`
 
-## Held-Out 3-Seed Results (`1x NVIDIA RTX 6000 PRO 96 GB`)
+## Held-Out 3-Seed Results (Tuned Runs: `1x NVIDIA RTX 6000 PRO 96 GB`; Base JSONs Host-Unverified)
 
 | Run | Families / Rows | 3-Seed Disjoint held-out Pass (`58` Tasks x `3`) | Valid Syntax | 4-Pillar GC |
 | :--- | :---: | ---: | ---: | ---: |
