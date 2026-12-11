@@ -82,3 +82,5 @@ python competition/ft_hf/evaluate.py --model Qwen/Qwen3-4B-Instruct-2507 --adapt
 ### Committed Ground-Truth Artifacts
 
 - `competition/results/eval_grpo_3seed.json`, `competition/results/gc_base.json`, `competition/results/gc_final.json`.
+
+- **Evaluation provenance:** The 59-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants.
