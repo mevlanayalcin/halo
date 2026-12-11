@@ -21,11 +21,11 @@ Post-trains `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16` with unmodified Halo 1.3.0 p
 
 | Run | Families / Rows | 3-Seed Disjoint held-out Pass (`58` Tasks x `3`) | Valid Syntax | 4-Pillar GC |
 | :--- | :---: | ---: | ---: | ---: |
-| Base `NVIDIA-Nemotron-3-Nano-4B-BF16` | — | `18.39% +/- 0.82%` | `91.95%` | `39.46%` |
+| Base `NVIDIA-Nemotron-3-Nano-4B-BF16` | — | `18.39% +/- 0.82%` | `91.95%` | `40.46%` (SageMaker) / `39.46%` (Colab) |
 | v1 Pure-Attention SFT (`r=32`) | `16` / `177` | `32.76% +/- 3.72%` | `96.55%` | `53.46%` |
 | v4 Pure-Attention On-Policy RFT (`r=24`) | `17` / `516` | `33.91% +/- 0.81%` | `99.43%` | `53.04%` |
 | v7a Pure-Attention (`r=32, lr=1.4e-4, 4ep`) | `65` / `798` | `36.78% +/- 1.63%` | `98.28%` | `53.54%` |
-| **Selected v7b-Pure (`r=32, lr=1.0e-4, 5ep`)** | **`65` / `798`** | **`37.36% +/- 0.81%`** (`37.93% / 36.21% / 37.93%`) | **`100.0% (174/174)`** | **`51.96% (+12.50 pp)`** |
+| **Selected v7b-Pure (`r=32, lr=1.0e-4, 5ep`)** | **`65` / `798`** | **`37.36% +/- 0.81%`** (`37.93% / 36.21% / 37.93%`) | **`100.0% (174/174)`** | **`51.96% (+11.50 pp same-machine)`** |
 
 Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks across `6` disjoint families):
 - `adaptive_aimd_congestion_control_window`: **`54.55%`**
@@ -44,8 +44,8 @@ Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks
 
 | Pillar | Base (`Nemotron-3-Nano-4B`) | Selected v7b-Pure (`r=32`) | Delta |
 | :--- | ---: | ---: | ---: |
-| GSM8K (`50` problems) | 96.00% (48/50, SageMaker) | **90.00% (45/50)** | -4.00 pp |
-| ARC-Challenge (`50` questions) | 20.00% (10/50, SageMaker) | **22.00% (11/50)** | **+4.00 pp** |
+| GSM8K (`50` problems) | 96.00% (48/50, SageMaker) | **90.00% (45/50)** | -6.00 pp |
+| ARC-Challenge (`50` questions) | 20.00% (10/50, SageMaker) | **22.00% (11/50)** | **+2.00 pp** |
 | IFEval (`16` constraints) | 12.50% (2/16) | **12.50% (2/16)** | 0.00 pp |
 | Tool-Use (`12` strict JSON schemas) | 33.33% (4/12) | **83.33% (10/12)** | **+50.00 pp** |
 | **4-Pillar Macro Average** | **39.46%** (Colab) / **40.46%** (SageMaker) | **51.96%** (SageMaker) | **`+11.50 pp`** same-machine (`+12.50 pp` cross-machine) |
@@ -76,9 +76,8 @@ python competition/ft_nemotron/evaluate.py   --model nvidia/NVIDIA-Nemotron-3-Na
 
 ### Clarifications & Committed Artifacts
 
-- **Selected recipe & deltas:** Selected checkpoint is Stage-1 v7b LoRA SFT (`sft_nemotron3_nano_4b_lora.yaml`, `37.36%` = `65/174`, `+18.97 pp` over base `18.39%`; 4-pillar GC `40.46% -> 51.96%` (same-machine SageMaker; `39.46%` on earlier Colab baseline), `+12.50 pp`, with GSM8K `47/50 -> 45/50`). It trails the much larger `Nemotron-3.5-Super-VL` Nebius comparator (`37.93%`; other Nebius models: Kimi `46.55%`, GLM `51.72%`, DeepSeek `55.17%`) by `0.57 pp` on 3-seed mean while matching `22/58` (`37.93%`) on 2 of 3 seeds (`train_2stage.sh` / offline GRPO YAML are included ablations).
+- **Selected recipe & deltas:** Selected checkpoint is Stage-1 v7b LoRA SFT (`sft_nemotron3_nano_4b_lora.yaml`, `37.36%` = `65/174`, `+18.97 pp` over base `18.39%`; 4-pillar GC `40.46% -> 51.96%`, `+11.50 pp` same-machine on SageMaker [GSM8K `48/50 -> 45/50 = -6.00 pp`, ARC `10/50 -> 11/50 = +2.00 pp`]; `+12.50 pp` cross-machine vs earlier Colab base `39.46%`).
 - **Jaccard scope:** `0.0072` covers the `282` Bedrock rows; `0.0343` covers the full `798`-row corpus.
-- **Committed artifact:** `competition/results/eval_v7b_3seed.json`.
 
 - **Evaluation & baseline provenance:** The 58-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants. Tuned GC (`51.96%`, committed inside `competition/results/eval_v7b_3seed.json`) ran on AWS SageMaker `ml.g7e.4xlarge` (`+11.50 pp` vs same-machine SageMaker base `40.46%`; `+12.50 pp` cross-machine vs Colab base `39.46%`).
 - **Committed artifacts:** `competition/results/eval_base_3seed.json` (`18.39%`), `competition/results/eval_v7b_3seed.json` (`arms[0]` `v7_r32_lr10e5_5ep` selected = `37.36%`, `GC 51.96%`; `arms[1]` `v7_r24_lr8e5_5ep` `lr=8e-5`, `GC 54.04%`), `competition/results/gc_base_sagemaker.json` (`40.46%` same-machine baseline), and `competition/results/gc_base_colab.json` (`39.46%` cross-machine Colab baseline). Historical `v7a` comparison row in the ablation table is from an earlier preliminary sweep (`runs/ft_nemotron_v7a`) not selected for submission.

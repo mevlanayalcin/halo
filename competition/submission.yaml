@@ -14,7 +14,8 @@ description: Post-trains nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 (hybrid Mamba-2 +
   family overlap, 0 conceptual overlap, new max 5-gram Jaccard=0.0072 vs 58 held-out eval tasks). Raises 3-seed unseen pass
   rate from 18.39% +/- 0.82% to 37.36% +/- 0.81% (+18.97 pp, 2.03x; 2 of 3 seeds hit 37.93%, tying 10x-larger Nemotron-3.5-Super-VL
   on Nebius; valid syntax 91.95% -> 100.0% = 174/174) on 1x NVIDIA RTX 6000 PRO while raising 4-pillar general capability
-  macro average from 39.46% to 51.96% (+11.50 pp same-machine (+12.50 pp cross-machine); GSM8K 90%, ARC 22%, Tool-Use 83.33%).
+  macro average from 40.46% to 51.96% (+11.50 pp same-machine on AWS SageMaker ml.g7e.4xlarge; +12.50 pp cross-machine vs
+  39.46% Colab base; GSM8K 90%, ARC 22%, Tool-Use 83.33%).33%).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml --seed=42 --attn_implementation=sdpa
@@ -102,14 +103,15 @@ artifacts:
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: 'Selected checkpoint is Stage-1 v7b pure-family Halo 1.3.0 LoRA SFT (sft_nemotron3_nano_4b_lora.yaml, r=32, lr=1e-4,
-  5 epochs, 916.5s on 1x RTX 6000 PRO): 3-seed held-out pass rate 37.36% +- 0.81% (65/174: 22/58, 21/58, 22/58) vs Base 18.39%
-  (+18.97 pp task uplift, 2.03x); 4-pillar GC 39.46% -> 51.96% (+11.50 pp same-machine (+12.50 pp cross-machine) macro; GSM8K
-  47/50 -> 45/50 noted transparently). train_2stage.sh and offline_grpo_nemotron3_nano_4b_lora.yaml are retained as Stage-2
-  RLVR ablations; selected checkpoint is Stage-1 SFT. Contamination scope: max 5-gram Jaccard 0.0072 on the 282 Bedrock-expanded
-  rows and 0.0343 across the full 798-row final corpus vs 58-task eval. Committed artifact: competition/results/eval_v7b_3seed.json.
-  Committed artifacts: eval_base_3seed.json (18.39%), eval_v7b_3seed.json (arms[0] v7_r32_lr10e5_5ep: 37.36% & GC 51.96%;
-  arms[1] v7_r24_lr8e5_5ep: lr=8e-5 & GC 54.04%), gc_base_sagemaker.json (40.46%), and gc_base_colab.json (39.46%).'
+notes: 'Selected checkpoint is Stage-1 v7b-pure LoRA SFT (sft_nemotron3_nano_4b_lora.yaml, r=32, lr=1.0e-4, 5 epochs -> 37.36%
+  +/- 0.81% = 65/174, +18.97 pp task uplift, 2.03x over base 18.39%; 4-pillar GC 40.46% -> 51.96% = +11.50 pp same-machine
+  on SageMaker [GSM8K 48/50 -> 45/50 = -6.00 pp, ARC 10/50 -> 11/50 = +2.00 pp, IFEval 2/16 -> 2/16 = 0.00 pp, Tool-Use 4/12
+  -> 10/12 = +50.00 pp]; +12.50 pp cross-machine vs earlier Colab base 39.46% [GSM8K 47/50, ARC 9/50]). train_2stage.sh and
+  offline_grpo_nemotron3_nano_4b_lora.yaml are retained as Stage-2 ablation recipes only. Max 5-gram Jaccard is 0.0072 on
+  newly synthesized Bedrock rows and 0.0343 across the full 798-row final corpus vs 58-task eval. Committed artifacts (4 files):
+  competition/results/eval_base_3seed.json (Base 32/174 = 18.39% +/- 0.82%), competition/results/eval_v7b_3seed.json (arms[0]
+  v7_r32_lr10e5_5ep selected = 37.36% & GC 51.96%; arms[1] v7_r24_lr8e5_5ep lr=8e-5 & GC 54.04%), competition/results/gc_base_sagemaker.json
+  (40.46% same-machine baseline), and competition/results/gc_base_colab.json (39.46% earlier Colab baseline).'
 limitations: 'Evaluation measures deterministic single-file pure-stdlib distributed-systems implementations under 1024-token
   completions; multi-process network RPC chaos testing remains outside this sandbox scope. CRDT-RGA dipped on seed 42 (28.57%
   -> 14.29%) while Paxos (+30.77 pp), AIMD (+27.28 pp), Lamport/Chandy-Lamport (+25.00 pp), and B-tree (+9.09 pp) drove the
@@ -124,7 +126,7 @@ extra:
   eval_families_disjoint: '6'
   max_5gram_jaccard: '0.0343'
   trainable_params_pct: '0.08'
-  gcap_macro_base: '39.46'
+  gcap_macro_base: '40.46'
   gcap_macro_tuned: '51.96'
   nebius_frontier_eval_calls: '232'
   nebius_nemotron35_pct: '37.93'
@@ -134,3 +136,4 @@ extra:
   whitecircle_security_violations: '0'
   v1_pass_pct: '32.76'
   v4_rft_pass_pct: '33.91'
+  gcap_macro_delta: +11.50 pp (same-machine SageMaker; +12.50 pp vs 39.46% Colab base)

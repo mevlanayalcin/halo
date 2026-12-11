@@ -1,223 +1,217 @@
 {
   "model": "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16",
   "adapter": null,
-  "eval_items": 70,
+  "eval_items": 58,
   "seeds": [
     42,
     1337,
     2026
   ],
-  "mean_pass_rate": 36.66,
-  "std_pass_rate": 1.35,
-  "load_s": 35.9,
+  "mean_pass_rate": 18.39,
+  "std_pass_rate": 0.82,
+  "load_s": 3.7,
   "per_seed": [
     {
       "seed": 42,
-      "pass_rate": 35.71,
-      "passed": 25,
-      "total": 70,
-      "syntax_rate": 100.0,
-      "elapsed_s": 597.4,
+      "pass_rate": 18.97,
+      "passed": 11,
+      "total": 58,
+      "syntax_rate": 91.38,
+      "elapsed_s": 79.7,
       "per_family": {
-        "circuit_breaker_fsm": 25.0,
-        "consistent_hash_ring": 100.0,
-        "dag_priority_scheduler": 0.0,
-        "lru_ttl_cache": 0.0,
-        "sliding_watermark_aggregator": 91.67,
-        "token_bucket_rate_limiter": 25.0,
-        "varint_framed_codec": 0.0,
-        "vector_clock_lww_crdt": 0.0
+        "adaptive_aimd_congestion_control_window": 27.27,
+        "b_tree_split_and_range_scan_storage_page": 9.09,
+        "crdt_rga_collaborative_text_sequence": 28.57,
+        "hierarchical_timing_wheel_timer_scheduler": 37.5,
+        "lamport_bakery_and_chandy_lamport_snapshot": 12.5,
+        "paxos_single_decree_acceptor_proposer_quorum": 7.69
       },
       "sample_failures": [
         {
-          "task_id": "tb_eval_0000",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0000",
+          "family": "paxos_single_decree_acceptor_proposer_quorum",
+          "error": "AssertionError: Expected ValueError for impossible quorum"
         },
         {
-          "task_id": "tb_eval_0001",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0001",
+          "family": "paxos_single_decree_acceptor_proposer_quorum",
+          "error": "TypeError: '>' not supported between instances of 'int' and 'NoneType'"
         },
         {
-          "task_id": "tb_eval_0003",
-          "family": "token_bucket_rate_limiter",
-          "error": "AssertionError: got [True, True, True]"
+          "task_id": "ft-nemotron_ev_0002",
+          "family": "paxos_single_decree_acceptor_proposer_quorum",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "tb_eval_0004",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0003",
+          "family": "adaptive_aimd_congestion_control_window",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "tb_eval_0005",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0004",
+          "family": "lamport_bakery_and_chandy_lamport_snapshot",
+          "error": "AssertionError"
         },
         {
-          "task_id": "tb_eval_0007",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0005",
+          "family": "b_tree_split_and_range_scan_storage_page",
+          "error": "IndexError: list index out of range"
         },
         {
-          "task_id": "tb_eval_0012",
-          "family": "token_bucket_rate_limiter",
-          "error": "AssertionError: got [True, True, True, True, False, True]"
+          "task_id": "ft-nemotron_ev_0006",
+          "family": "b_tree_split_and_range_scan_storage_page",
+          "error": "NameError: name 'List' is not defined. Did you mean: 'list'?"
         },
         {
-          "task_id": "tb_eval_0015",
-          "family": "token_bucket_rate_limiter",
-          "error": "AssertionError: got [True, True, True, True, False, True]"
+          "task_id": "ft-nemotron_ev_0007",
+          "family": "adaptive_aimd_congestion_control_window",
+          "error": "TypeError: AdaptiveAIMDWindow.<locals>.AdaptiveAIMDWindow.get_window_size() missing 1 required positional argument: 'self'"
         },
         {
-          "task_id": "tb_eval_0017",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0008",
+          "family": "adaptive_aimd_congestion_control_window",
+          "error": "AttributeError: 'NetworkFlowRegulator' object has no attribute 'window'"
         },
         {
-          "task_id": "tb_eval_0021",
-          "family": "token_bucket_rate_limiter",
-          "error": "AssertionError: got [True, True, True, True, False, True]"
+          "task_id": "ft-nemotron_ev_0009",
+          "family": "crdt_rga_collaborative_text_sequence",
+          "error": "NameError: name 'merge_crdt_versions' is not defined. Did you mean: 'test_merge_crdt_versions'?"
         }
       ]
     },
     {
       "seed": 1337,
-      "pass_rate": 35.71,
-      "passed": 25,
-      "total": 70,
-      "syntax_rate": 98.57,
-      "elapsed_s": 604.2,
+      "pass_rate": 18.97,
+      "passed": 11,
+      "total": 58,
+      "syntax_rate": 91.38,
+      "elapsed_s": 79.3,
       "per_family": {
-        "circuit_breaker_fsm": 37.5,
-        "consistent_hash_ring": 83.33,
-        "dag_priority_scheduler": 0.0,
-        "lru_ttl_cache": 0.0,
-        "sliding_watermark_aggregator": 91.67,
-        "token_bucket_rate_limiter": 18.75,
-        "varint_framed_codec": 0.0,
-        "vector_clock_lww_crdt": 0.0
+        "adaptive_aimd_congestion_control_window": 27.27,
+        "b_tree_split_and_range_scan_storage_page": 9.09,
+        "crdt_rga_collaborative_text_sequence": 14.29,
+        "hierarchical_timing_wheel_timer_scheduler": 37.5,
+        "lamport_bakery_and_chandy_lamport_snapshot": 12.5,
+        "paxos_single_decree_acceptor_proposer_quorum": 15.38
       },
       "sample_failures": [
         {
-          "task_id": "tb_eval_0000",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0001",
+          "family": "paxos_single_decree_acceptor_proposer_quorum",
+          "error": "AssertionError: Expected ValueError for negative ballot"
         },
         {
-          "task_id": "tb_eval_0001",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'bucket' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0002",
+          "family": "paxos_single_decree_acceptor_proposer_quorum",
+          "error": "NameError: name 'Iterable' is not defined"
         },
         {
-          "task_id": "tb_eval_0002",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0003",
+          "family": "adaptive_aimd_congestion_control_window",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "tb_eval_0003",
-          "family": "token_bucket_rate_limiter",
-          "error": "AssertionError: got [True, False, True, False, True, False, False, True]"
+          "task_id": "ft-nemotron_ev_0004",
+          "family": "lamport_bakery_and_chandy_lamport_snapshot",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "tb_eval_0004",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0005",
+          "family": "b_tree_split_and_range_scan_storage_page",
+          "error": "AssertionError"
         },
         {
-          "task_id": "tb_eval_0005",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0006",
+          "family": "b_tree_split_and_range_scan_storage_page",
+          "error": "NameError: name 'List' is not defined. Did you mean: 'list'?"
         },
         {
-          "task_id": "tb_eval_0007",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0008",
+          "family": "adaptive_aimd_congestion_control_window",
+          "error": "AttributeError: 'NetworkFlowRegulator' object has no attribute 'window'"
         },
         {
-          "task_id": "tb_eval_0015",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'bucket' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0009",
+          "family": "crdt_rga_collaborative_text_sequence",
+          "error": "NameError: name 'merge_crdt_versions' is not defined. Did you mean: 'test_merge_crdt_versions'?"
         },
         {
-          "task_id": "tb_eval_0017",
-          "family": "token_bucket_rate_limiter",
-          "error": "AssertionError: got [True, True, True, True, False, True]"
+          "task_id": "ft-nemotron_ev_0010",
+          "family": "paxos_single_decree_acceptor_proposer_quorum",
+          "error": "AttributeError: 'tuple' object has no attribute 'prepare'"
         },
         {
-          "task_id": "tb_eval_0018",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0011",
+          "family": "paxos_single_decree_acceptor_proposer_quorum",
+          "error": "NameError: name 'self' is not defined"
         }
       ]
     },
     {
       "seed": 2026,
-      "pass_rate": 38.57,
-      "passed": 27,
-      "total": 70,
-      "syntax_rate": 100.0,
-      "elapsed_s": 604.4,
+      "pass_rate": 17.24,
+      "passed": 10,
+      "total": 58,
+      "syntax_rate": 93.1,
+      "elapsed_s": 79.3,
       "per_family": {
-        "circuit_breaker_fsm": 37.5,
-        "consistent_hash_ring": 100.0,
-        "dag_priority_scheduler": 16.67,
-        "lru_ttl_cache": 0.0,
-        "sliding_watermark_aggregator": 91.67,
-        "token_bucket_rate_limiter": 12.5,
-        "varint_framed_codec": 0.0,
-        "vector_clock_lww_crdt": 25.0
+        "adaptive_aimd_congestion_control_window": 18.18,
+        "b_tree_split_and_range_scan_storage_page": 9.09,
+        "crdt_rga_collaborative_text_sequence": 14.29,
+        "hierarchical_timing_wheel_timer_scheduler": 37.5,
+        "lamport_bakery_and_chandy_lamport_snapshot": 12.5,
+        "paxos_single_decree_acceptor_proposer_quorum": 15.38
       },
       "sample_failures": [
         {
-          "task_id": "tb_eval_0000",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0001",
+          "family": "paxos_single_decree_acceptor_proposer_quorum",
+          "error": "TypeError: '>' not supported between instances of 'int' and 'NoneType'"
         },
         {
-          "task_id": "tb_eval_0001",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'bucket' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0002",
+          "family": "paxos_single_decree_acceptor_proposer_quorum",
+          "error": "NameError: name 'Iterable' is not defined"
         },
         {
-          "task_id": "tb_eval_0002",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0003",
+          "family": "adaptive_aimd_congestion_control_window",
+          "error": "SyntaxError: invalid syntax"
         },
         {
-          "task_id": "tb_eval_0003",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'bucket' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0004",
+          "family": "lamport_bakery_and_chandy_lamport_snapshot",
+          "error": "AssertionError"
         },
         {
-          "task_id": "tb_eval_0004",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'tokens' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0005",
+          "family": "b_tree_split_and_range_scan_storage_page",
+          "error": "AssertionError"
         },
         {
-          "task_id": "tb_eval_0005",
-          "family": "token_bucket_rate_limiter",
-          "error": "AssertionError: got [True, True, True, True, False, True]"
+          "task_id": "ft-nemotron_ev_0006",
+          "family": "b_tree_split_and_range_scan_storage_page",
+          "error": "AssertionError"
         },
         {
-          "task_id": "tb_eval_0007",
-          "family": "token_bucket_rate_limiter",
-          "error": "AssertionError: got [True, True, True, True, False, True]"
+          "task_id": "ft-nemotron_ev_0007",
+          "family": "adaptive_aimd_congestion_control_window",
+          "error": "TypeError: AdaptiveAIMDWindow.<locals>.AdaptiveAIMDWindow.get_window_size() missing 1 required positional argument: 'self'"
         },
         {
-          "task_id": "tb_eval_0009",
-          "family": "token_bucket_rate_limiter",
-          "error": "AssertionError: got [True, True, True, True, False, True]"
+          "task_id": "ft-nemotron_ev_0008",
+          "family": "adaptive_aimd_congestion_control_window",
+          "error": "TypeError: '>' not supported between instances of 'NoneType' and 'float'"
         },
         {
-          "task_id": "tb_eval_0012",
-          "family": "token_bucket_rate_limiter",
-          "error": "UnboundLocalError: cannot access local variable 'entry' where it is not associated with a value"
+          "task_id": "ft-nemotron_ev_0009",
+          "family": "crdt_rga_collaborative_text_sequence",
+          "error": "NameError: name 'merge_crdt_versions' is not defined. Did you mean: 'test_merge_crdt_versions'?"
         },
         {
-          "task_id": "tb_eval_0015",
-          "family": "token_bucket_rate_limiter",
-          "error": "AssertionError: got [True, True, True, True, False, True]"
+          "task_id": "ft-nemotron_ev_0010",
+          "family": "paxos_single_decree_acceptor_proposer_quorum",
+          "error": "AttributeError: 'tuple' object has no attribute 'prepare'"
         }
       ]
     }
