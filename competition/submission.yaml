@@ -94,6 +94,7 @@ writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
 artifacts:
 - competition/results/eval_v4_pure_3seed.json
 - competition/results/gc_base.json
+- competition/results/eval_base_3seed.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
@@ -106,7 +107,8 @@ limitations: '4-pillar GC macro exact fractions: Base = 393/800 = 49.125% (exact
   inside competition/results/eval_v4_pure_3seed.json -> gcap_final). Unrounded delta = +2305/24000 = +9.604166... pp (rounds
   to +9.60 pp), whereas subtracting the 2-dp displayed values 58.73% - 49.12% yields 9.61 pp. Evaluation set (48 tasks) is
   strictly disjoint from training data and was used for checkpoint selection across candidate training variants. Committed
-  artifacts: competition/results/eval_v4_pure_3seed.json and competition/results/gc_base.json.'
+  artifacts (3 files): competition/results/eval_base_3seed.json (9.03%), competition/results/eval_v4_pure_3seed.json (62.50%
+  & gcap_final 58.73%), and competition/results/gc_base.json (49.12%).'
 extra:
   model: thinkingmachines/Inkling-2-Mini
   train_examples: '769'
