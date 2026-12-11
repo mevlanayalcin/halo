@@ -67,7 +67,8 @@ optimization:
   category: sft-step-time
   dataset: HuggingFaceFW/fineweb-edu
   subset: sample-10BT
-  dataset_reason: ''
+  dataset_reason: Official nemotron-3.5-lightning-sft-lora-ep8 row requires 8 GPUs; this entry targets single-GPU (1x RTX
+    6000 PRO 96 GB) LoRA SFT on FineWeb-Edu sample-10BT fixed-length rows.
   post: https://x.com/birmorvanpir/status/2129978155188343181
 finetune:
   checkpoint: ''
@@ -80,10 +81,9 @@ finetune:
   eval_data: ''
   post: ''
 partner:
-  used: 'Nebius: official 3-repeat interleaved 1x RTX 6000 PRO benchmark sweeps on Nebius AI Cloud (eu-south1) in halo:blackwell-1.3.0.
-    Modal: iterative kernel profiling and numerical parity verification during development of opt-nemotron. Lovable: built
-    and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, sweep
-    chart inspector, and zero-contamination partner audit across all 14 locked tracks.'
+  used: Nebius (1x RTX 6000 PRO 96 GB 11-point 3-repeat sweep committed in competition/results/result.json, ~1.7 GPU-hr),
+    Modal (B200 Triton Mamba-2 & MoE parity tests, ~0.8 GPU-hr), Lovable (live 14-track telemetry & leaderboard workbench
+    at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
@@ -91,12 +91,21 @@ trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
 writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
-artifacts: []
+artifacts:
+- competition/results/result.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: ''
-limitations: ''
+notes: 'Custom 1-GPU harness competition/bench_opt_nemotron.py (checks out base_commit 37fee13f internally for interleaved
+  3-repeat A/B runs on 1x RTX 6000 PRO; committed in competition/results/result.json): 11 matched 1k-32k points achieve 1.9449x
+  geomean (peak 2.3773x at 1k b1, max step-1 loss rel diff 0.0923%, max mean loss rel diff 0.1419%, up to 4.49 GiB VRAM saved).
+  Live HF Jobs RTX 6000 PRO (blackwell-1.3.0) verification at HEAD hit 2.0159x geomean with mean loss rel diff 0.0046%. Fast
+  single-point judge check (~8 min): python competition/bench_opt_nemotron.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff
+  --seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch. test_adamw_bf16_fused_launch.py includes an additive SM120 ((12,
+  0)) capability assertion.'
+limitations: Official nemotron-3.5-lightning-sft-lora-ep8 requires 8 GPUs; this submission benchmarks single-GPU (1x RTX 6000
+  PRO 96 GB) LoRA SFT identically on base 37fee13f and head. Full 11-point 3-repeat sweep takes ~105 min; judges can verify
+  quickly via --seqs 4096 --repeats 1 (~8 min).
 extra:
   model: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
   revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
