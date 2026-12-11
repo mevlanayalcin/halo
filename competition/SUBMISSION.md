@@ -72,3 +72,10 @@ python competition/ft_nemotron/evaluate.py   --model nvidia/NVIDIA-Nemotron-3-Na
 ## Acknowledgment
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
+
+
+### Clarifications & Committed Artifacts
+
+- **Selected recipe & deltas:** Selected checkpoint is Stage-1 v7b LoRA SFT (`sft_nemotron3_nano_4b_lora.yaml`, `37.36%` = `65/174`, `+18.97 pp` over base `18.39%`; 4-pillar GC `39.46% -> 51.96%`, `+12.50 pp`, with GSM8K `47/50 -> 45/50`). It trails top Nebius frontier (`37.93%`) by `0.57 pp` on 3-seed mean while matching `22/58` (`37.93%`) on 2 of 3 seeds (`train_2stage.sh` / offline GRPO YAML are included ablations).
+- **Jaccard scope:** `0.0072` covers the `282` Bedrock rows; `0.0343` covers the full `798`-row corpus.
+- **Committed artifact:** `competition/results/eval_v7b_3seed.json`.
