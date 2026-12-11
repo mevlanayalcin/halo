@@ -19,8 +19,8 @@ Post-trains `Qwen/Qwen3-4B-Instruct-2507` in a two-stage unmodified Halo 1.3.0 p
 | Metric | Base (`Qwen3-4B`) | Stage-1 v4 RFT | **Selected v6 Offline GRPO (`r=64`)** | Delta vs Base |
 | :--- | ---: | ---: | ---: | ---: |
 | 3-seed disjoint held-out PyTorch + `gradcheck` pass rate | 9.04% +/- 2.59% | 24.86% +/- 1.60% | **28.25% +/- 4.45%** | **+19.21 pp (3.13x)** |
-| Per-seed pass rate (seeds `42` / `43` / `44`) | 10.17% / 10.17% / 6.78% | 23.73% / 23.73% / 27.12% | **32.20% / 22.03% / 30.51%** | — |
-| Valid Python syntax rate (`177` runs) | 83.62% | 100.00% | **98.87% (175/177)** | **+15.25 pp** |
+| Per-seed pass rate (Base: seeds `42` / `1337` / `2026`; v4 & Selected v6: seeds `42` / `43` / `44`) | 6.78% / 11.86% / 8.47% | 23.73% / 23.73% / 27.12% | **32.20% / 22.03% / 30.51%** | — |
+| Valid Python syntax rate (`177` runs) | 68.93% (122/177) | 100.00% | **98.87% (175/177)** | **+29.94 pp** |
 | 4-pillar general capability macro avg | 84.77% | 87.77% | **87.77%** | **+3.00 pp (0 regressions)** |
 
 Per-family 3-seed mean execution pass rate (`59` disjoint held-out tasks, zero conceptual overlap):
