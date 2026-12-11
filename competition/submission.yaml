@@ -111,7 +111,9 @@ limitations: 'Of the 11 measured points in competition/results/result.json, 9 ar
   5,387.5 tok/s @ 75.41 GiB). In the committed 3-repeat sweep (competition/results/result.json), max step-1 loss rel diff
   is 0.5814% and max mean loss rel diff is 2.5787% (BF16 attention reduction ordering); live HF Jobs re-verification at HEAD
   with canonical flash_attention_deterministic() reduces mean loss rel diff to 1.76% while hitting 2.8175x geomean (16k b2:
-  6,571 tok/s). Full 11-point 3-repeat sweep takes ~82 min; use --seqs 4096 --repeats 1 for quick verification.'
+  6,571 tok/s). Full 11-point 3-repeat sweep takes ~82 min; use --seqs 4096 --repeats 1 for quick verification. Per-step loss
+  transparency: while step-1 rel diff <= 0.148% and mean loss rel diff <= 2.58% (<= 2.0% on HEAD re-run), peak single-step
+  max_step_loss_rel_diff in result.json reaches 9.29% at seq 2k batch 8 (bf16 accumulated step drift over 12 steps).'
 extra:
   model: google/gemma-4-26B-A4B-it
   revision: 4d7ae4984b7db7de8f8457170b3f1a419ee76d52
