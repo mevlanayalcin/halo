@@ -55,7 +55,7 @@ Per-family 3-seed mean execution pass rate (`65` disjoint held-out tasks, zero c
 | Model | Execution Pass Rate (65 Tasks) | Valid Syntax | Avg Latency | Total Tokens |
 | :--- | ---: | ---: | ---: | ---: |
 | `nvidia/Nemotron-3.5-Super-VL` (Nebius) | `47.69%` (31/65) | `96.92%` | `1.51s` | `62,724` |
-| **Ours: `Muse-Glimmer-30B` v8-Clean LoRA (3-seed mean)** | **`56.41%` (36.7/65)** | **`100.00%`** | `SageMaker 1x RTX 6000 PRO` | -- |
+| **Ours: `Muse-Glimmer-30B` v8-Clean LoRA (3-seed mean, SageMaker 1x RTX 6000 PRO)** | **`56.41%` (36.7/65)** | **`100.00%`** | `not reported` | -- |
 | `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Nebius) | `56.92%` (37/65) | `93.85%` | `2.46s` | `56,792` |
 | `zai-org/GLM-5.4` (Nebius) | `58.46%` (38/65) | `96.92%` | `13.85s` | `75,165` |
 | `moonshotai/Kimi-K3.1-Pro` (Nebius) | `60.00%` (39/65) | `93.85%` | `2.61s` | `61,002` |
