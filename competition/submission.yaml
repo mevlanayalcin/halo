@@ -18,14 +18,15 @@ description: 'PatchGuard-Ministral3-8B: Two-stage Halo 1.3.0 LoRA SFT + live Whi
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: 'python scripts/training/sft.py competition/ft_mistral/sft_ministral3_8b_lora.yaml --seed=42 && python competition/ft_mistral/merge_and_compose.py
-    --mode merge --base-model mistralai/Ministral-3-8B-Instruct-2512-BF16 --adapter checkpoints/patchguard-ministral3-8b-sft
-    --out checkpoints/patchguard-ministral3-8b-sft-merged && modal run competition/ft_mistral/whitecircle_dapo_rlvr.py  #
-    or locally after generating competition/ft_mistral/data/wc_dapo_rollouts.jsonl with WHITECIRCLE_API_KEY + WHITECIRCLE_ENV_ID:
-    python scripts/training/grpo/offline.py competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml --seed=42'
+    --mode merge --base-model mistralai/Ministral-3-8B-Instruct-2512-BF16 --adapter checkpoints/ft-mistral-ministral3-8b-lora
+    --out checkpoints/ft-mistral-ministral3-8b-sft-merged && modal run competition/ft_mistral/whitecircle_dapo_rlvr.py  #
+    Modal consumes published Stage-1 adapter mevlanayalcin/halo-patchguard-ministral3-8b-lora directly; for standalone local
+    offline GRPO on checkpoints/ft-mistral-ministral3-8b-sft-merged run: python scripts/training/grpo/offline.py competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml
+    --seed=42'
   config: competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml
   gpus: 1
   hardware: B200
-  minutes: 30
+  minutes: 36
 result:
   metric: 3-seed exploit-resistance sandbox pass rate (79 held-out security tasks)
   unit: '%'
@@ -68,17 +69,20 @@ finetune:
   checkpoint: https://huggingface.co/mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora
   recipe: competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml
   command: 'python scripts/training/sft.py competition/ft_mistral/sft_ministral3_8b_lora.yaml --seed=42 && python competition/ft_mistral/merge_and_compose.py
-    --mode merge --base-model mistralai/Ministral-3-8B-Instruct-2512-BF16 --adapter checkpoints/patchguard-ministral3-8b-sft
-    --out checkpoints/patchguard-ministral3-8b-sft-merged && modal run competition/ft_mistral/whitecircle_dapo_rlvr.py  #
-    or locally after generating competition/ft_mistral/data/wc_dapo_rollouts.jsonl with WHITECIRCLE_API_KEY + WHITECIRCLE_ENV_ID:
-    python scripts/training/grpo/offline.py competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml --seed=42'
+    --mode merge --base-model mistralai/Ministral-3-8B-Instruct-2512-BF16 --adapter checkpoints/ft-mistral-ministral3-8b-lora
+    --out checkpoints/ft-mistral-ministral3-8b-sft-merged && modal run competition/ft_mistral/whitecircle_dapo_rlvr.py  #
+    Modal consumes published Stage-1 adapter mevlanayalcin/halo-patchguard-ministral3-8b-lora directly; for standalone local
+    offline GRPO on checkpoints/ft-mistral-ministral3-8b-sft-merged run: python scripts/training/grpo/offline.py competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml
+    --seed=42'
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-patchguard-ministral3-8b-dataset
   dataset_code: competition/ft_mistral/generate_dataset.py
   generated_with:
   - 'deterministic-programmatic-generator: verified-sandbox-tasks'
   - 'firecrawl-v1-scrape + openrouter: deepseek/deepseek-v3.2'
   - 'whitecircle-api: 20-live-security-quality-policies'
-  eval_command: python competition/ft_mistral/evaluate.py --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --adapter mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora
+  eval_command: python competition/ft_mistral/merge_and_compose.py --mode merge --base-model mistralai/Ministral-3-8B-Instruct-2512-BF16
+    --adapter mevlanayalcin/halo-patchguard-ministral3-8b-lora --out checkpoints/ft-mistral-ministral3-8b-sft-merged && python
+    competition/ft_mistral/evaluate.py --model checkpoints/ft-mistral-ministral3-8b-sft-merged --adapter mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora
     --eval-data competition/ft_mistral/data/eval.jsonl --seeds 42,1337,2026 --out eval_tuned.json
   eval_data: competition/ft_mistral/data/eval.jsonl
   post: https://x.com/birmorvanpir/status/2129978097873100940
@@ -106,16 +110,17 @@ artifacts:
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: '0% SHA-256 prompt overlap between train (216 unique), 160 OWASP RLVR prompts (max 5-gram Jaccard 0.0076), and 79 held-out
-  eval tasks. Stage-2 White Circle 20-Policy DAPO adapter: mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora; Stage-1
-  SFT adapter: mevlanayalcin/halo-patchguard-ministral3-8b-lora. Timing scope: run.minutes=30 covers the full end-to-end Stage-2
-  Modal B200 RLVR run (1,785.9s = 29.8 min wall time: 304.3s DAPO training + 187.3s White Circle scoring + ~708.3s model download/merge/rollout
-  generation + evals; Stage-1 SFT is ~6 min). Pipeline provenance: modal run competition/ft_mistral/whitecircle_dapo_rlvr.py
-  consumes the Stage-1 adapter (mevlanayalcin/halo-patchguard-ministral3-8b-lora), runs 20-policy White Circle DAPO RLVR,
-  and internally merges/evaluates the Stage-2 checkpoint; competition/ft_mistral/merge_and_compose.py additionally provides
-  the standalone local Stage-1 merge + r=64 composition step for offline scripts/training/grpo/offline.py. All raw ID 3-seed
-  (237/237), OOD Stage-2 (7/16), White Circle (677/960), and 4-pillar GC (base & stage2) results are committed inside competition/results/whitecircle_patchguard_rlvr_b200.json
-  (with base/stage-1 OOD in ood_base.json and ood_stage1_reg.json).'
+notes: 'Two-stage adapter architecture & exact reproduction: Stage-1 SFT (sft_ministral3_8b_lora.yaml -> output_dir checkpoints/ft-mistral-ministral3-8b-lora,
+  published at mevlanayalcin/halo-patchguard-ministral3-8b-lora) trains an r=16, alpha=32 LoRA on q/k/v/o/gate/up/down. Stage-2
+  White Circle 20-policy DAPO RLVR (whitecircle_dapo_rlvr.py -> published at mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora)
+  merges Stage-1 into the base weights first and trains a Stage-2-only r=16, alpha=32 LoRA on q/k/v/o on top of the merged
+  Stage-1 model (NOT an r=64 or r=32 composed adapter; finetune.eval_command therefore merges Stage-1 onto the base model
+  via merge_and_compose.py --mode merge before applying the published Stage-2 adapter to reproduce 237/237 ID, 7/16 OOD, and
+  87.19% GC). Timing scope: run.minutes=36 covers ~6 min Stage-1 SFT + 29.8 min (1,785.9s) end-to-end Stage-2 Modal B200 RLVR
+  wall time (304.3s DAPO training + 187.3s White Circle scoring + ~708.3s weight download/merge/rollout generation + evals).
+  All raw ID 3-seed (237/237), OOD Stage-2 (7/16), White Circle (677/960), and 4-pillar GC (base 78.92% & stage1/stage2 87.19%)
+  results are committed in competition/results/whitecircle_patchguard_rlvr_b200.json, with base and Stage-1 OOD in ood_base.json
+  and ood_stage1_reg.json.'
 limitations: Stage-1 SFT already reaches 237/237 (100.00%) ID and 87.19% GC (+53.59 pp ID / +8.27 pp GC are vs base, not incremental
   from Stage-2). Stage-2 White Circle DAPO retains 237/237 ID and 87.19% GC while demonstrating live 20-policy RLVR training;
   on the small 24-task OOD probe, Stage-2 scores 7/16 OOD security and 6/8 general Python vs Stage-1 8/16 and 7/8 (all raw

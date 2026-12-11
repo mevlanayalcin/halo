@@ -82,23 +82,37 @@ Evaluated identically across Base, Stage-1 SFT, and Stage-2 White Circle DAPO on
 | Stage-1 Regularized Dedup SFT (216 unique, `r=16`) | 100.00% +/- 0.00% | 50.00% (8/16) | 87.50% (7/8) | 87.19% |
 | **Stage-2 White Circle 20-Policy DAPO (`r=16`, `beta=0.04`)** | **100.00% +/- 0.00%** | 43.75% (7/16) | 75.00% (6/8) | **87.19%** |
 
-Stage-2 preserves `100.00%` on all 237 held-out runs and `87.19%` (`+8.27 pp` over Base) on the 4-pillar benchmark, with a 1-task dip on the 16-task hand-written OOD probe (`ood_sec_01_zip_slip` `PosixPath` check and `ood_sec_13_tar_slip_links` `TarInfo.ishardlink` typo).
+Stage-2 preserves `100.00%` on all 237 held-out runs and `87.19%` (`+8.27 pp` over Base) on the 4-pillar benchmark, with a net `-1` task change on the 16-task hand-written OOD probe (`+1` gain on `ood_sec_02_open_redirect`, `-2` regressions on `ood_sec_14_multitenant_sql` and `ood_sec_16_composite_grep`; `8/16 = 50.00%` -> `7/16 = 43.75%`).
 
 ## How to reproduce
 
+All commands align verbatim with `competition/submission.yaml` (`sft_ministral3_8b_lora.yaml` writes Stage-1 to `checkpoints/ft-mistral-ministral3-8b-lora`; `run.minutes: 36` covers `~6 min` Stage-1 SFT + `29.8 min` Stage-2 Modal B200 RLVR):
+
 ```bash
-# Stage-1: Regularized deduplicated Halo LoRA SFT (216 unique tasks)
+# 1. Stage-1 Regularized Dedup LoRA SFT (r=16, alpha=32 on q/k/v/o/gate/up/down -> checkpoints/ft-mistral-ministral3-8b-lora, ~6 min)
 python scripts/training/sft.py competition/ft_mistral/sft_ministral3_8b_lora.yaml --seed=42
 
-# Stage-2: Live White Circle 20-policy rollout scoring + Halo Offline GRPO (DAPO) on Modal B200
-# Requires WHITECIRCLE_API_KEY and WHITECIRCLE_ENV_ID in environment
-python competition/ft_mistral/merge_and_compose.py --mode merge --base-model mistralai/Ministral-3-8B-Instruct-2512-BF16 --adapter checkpoints/patchguard_stage1 --out checkpoints/patchguard_stage1_merged
-# Note: modal run below consumes the Stage-1 adapter (mevlanayalcin/halo-patchguard-ministral3-8b-lora) directly and handles Stage-2 merge internally (~29.8 min wall time = 1,785.9s); merge_and_compose.py provides the standalone local Stage-1 merge + r=64 composition path for scripts/training/grpo/offline.py.
+# 2. Merge Stage-1 LoRA into base BF16 weights (required for standalone offline GRPO and for reproducing Stage-2 evaluation)
+python competition/ft_mistral/merge_and_compose.py --mode merge \
+  --base-model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
+  --adapter checkpoints/ft-mistral-ministral3-8b-lora \
+  --out checkpoints/ft-mistral-ministral3-8b-sft-merged
+
+# 3a. Stage-2 White Circle 20-Policy DAPO RLVR on Modal B200 (~29.8 min = 1,785.9s total wall time)
+# Note: whitecircle_dapo_rlvr.py pulls published Stage-1 (mevlanayalcin/halo-patchguard-ministral3-8b-lora), merges it internally,
+# trains Stage-2-only r=16 LoRA (q/k/v/o), evaluates merged Stage-2, and publishes mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora.
 modal run competition/ft_mistral/whitecircle_dapo_rlvr.py
 
-# Held-out 3-seed sandbox evaluation
+# 3b. Standalone local offline GRPO alternative on the merged Stage-1 checkpoint (after generating wc_dapo_rollouts.jsonl with WHITECIRCLE_API_KEY + WHITECIRCLE_ENV_ID):
+python scripts/training/grpo/offline.py competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml --seed=42
+
+# 4. Exact 3-seed evaluation of published adapters (merge Stage-1 first, then apply Stage-2-only r=16 adapter on top):
+python competition/ft_mistral/merge_and_compose.py --mode merge \
+  --base-model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
+  --adapter mevlanayalcin/halo-patchguard-ministral3-8b-lora \
+  --out checkpoints/ft-mistral-ministral3-8b-sft-merged
 python competition/ft_mistral/evaluate.py \
-  --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
+  --model checkpoints/ft-mistral-ministral3-8b-sft-merged \
   --adapter mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora \
   --eval-data competition/ft_mistral/data/eval.jsonl \
   --seeds 42,1337,2026 --out eval_tuned.json
