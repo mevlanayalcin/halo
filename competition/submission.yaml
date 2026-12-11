@@ -13,9 +13,9 @@ description: Post-trains nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16 (hybrid Mamba-2 +
   RFT + GC replay rows plus 282 mutant-killed AWS Bedrock Astra 6.2 tasks across 48 brand-new families; 0 exact overlap, 0
   family overlap, 0 conceptual overlap, new max 5-gram Jaccard=0.0072 vs 58 held-out eval tasks). Raises 3-seed unseen pass
   rate from 18.39% +/- 0.82% to 37.36% +/- 0.81% (+18.97 pp, 2.03x; 2 of 3 seeds hit 37.93%, tying frontier comparator nvidia/Nemotron-3.5-Super-VL
-  on Nebius; valid syntax 91.95% -> 100.0% = 174/174) on 1x NVIDIA RTX 6000 PRO while raising 4-pillar general capability
-  macro average from 40.46% to 51.96% (+11.50 pp same-machine on AWS SageMaker ml.g7e.4xlarge; +12.50 pp cross-machine vs
-  39.46% Colab base; GSM8K 90%, ARC 22%, Tool-Use 83.33%).
+  on Nebius; valid syntax 91.95% -> 100.0% = 174/174) on 1x NVIDIA RTX 6000 PRO (tuned runs on AWS SageMaker ml.g7e.4xlarge)
+  while raising 4-pillar general capability macro average from 40.46% (gc_base_sagemaker.json, reported host-unverified) to
+  51.96% (+11.50 pp; +12.50 pp vs 39.46% in gc_base_colab.json, reported host-unverified; GSM8K 90%, ARC 22%, Tool-Use 83.33%).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_nemotron/sft_nemotron3_nano_4b_lora.yaml --seed=42 --attn_implementation=sdpa
@@ -32,15 +32,16 @@ result:
   value: 37.36
   conditions: '3 deterministic seeds (42, 1337, 2026; 174 total runs) on 58 zero-overlap disjoint held-out Python tasks from
     6 unseen distributed-systems families (exact_overlap=0, family_overlap=0, conceptual_overlap=0, max 5-gram Jaccard=0.0343
-    overall / 0.0072 on new Bedrock rows vs 798 train rows across 65 families) on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker
-    ml.g7e.4xlarge). Base (competition/results/eval_base_3seed.json): 18.39% +/- 0.82% (syntax 91.95%). v1 Pure-Attention
-    SFT (177 rows): 32.76% +/- 3.72%; v4 RFT (516 rows, 17 fams): 33.91% +/- 0.81% (99.43% compile, GC 53.04%); Selected v7b-pure
-    arm0 (v7_r32_lr10e5_5ep: 798 rows, 65 disjoint families, r=32, lr=1.0e-4, 5 epochs, 916.5s train; competition/results/eval_v7b_3seed.json):
-    37.36% +/- 0.81% (37.93%, 36.21%, 37.93%; 100.0% syntax = 174/174). 4-pillar GC reaches 51.96% (GSM8K 90.0%, ARC 22.0%,
-    IFEval 12.5%, Tool-Use 83.33%) on AWS SageMaker ml.g7e.4xlarge: +11.50 pp same-machine vs SageMaker base GC 40.46% (GSM8K
-    48/50=96.0%, ARC 10/50=20.0%, IFEval 2/16=12.5%, Tool-Use 4/12=33.33%; competition/results/gc_base_sagemaker.json), and
-    +12.50 pp cross-machine vs earlier Colab RTX 6000 PRO base GC 39.46% (GSM8K 47/50=94.0%, ARC 9/50=18.0%, IFEval 2/16=12.5%,
-    Tool-Use 4/12=33.33%; competition/results/gc_base_colab.json).'
+    overall / 0.0072 on new Bedrock rows vs 798 train rows across 65 families) (tuned runs on 1x NVIDIA RTX 6000 PRO 96 GB,
+    AWS SageMaker ml.g7e.4xlarge; base JSONs carry no embedded host field and are host-unverified). Base (competition/results/eval_base_3seed.json):
+    18.39% +/- 0.82% (syntax 91.95%). v1 Pure-Attention SFT (177 rows): 32.76% +/- 3.72%; v4 RFT (516 rows, 17 fams): 33.91%
+    +/- 0.81% (99.43% compile, GC 53.04%); Selected v7b-pure arm0 (v7_r32_lr10e5_5ep: 798 rows, 65 disjoint families, r=32,
+    lr=1.0e-4, 5 epochs, 916.5s train; competition/results/eval_v7b_3seed.json): 37.36% +/- 0.81% (37.93%, 36.21%, 37.93%;
+    100.0% syntax = 174/174). 4-pillar GC reaches 51.96% (GSM8K 90.0%, ARC 22.0%, IFEval 12.5%, Tool-Use 83.33%) in eval_v7b_3seed.json
+    (tuned on AWS SageMaker ml.g7e.4xlarge): +11.50 pp vs competition/results/gc_base_sagemaker.json 40.46% (GSM8K 48/50=96.0%,
+    ARC 10/50=20.0%, IFEval 2/16=12.5%, Tool-Use 4/12=33.33%; host reported as SageMaker, unverified in JSON), and +12.50
+    pp vs competition/results/gc_base_colab.json 39.46% (GSM8K 47/50=94.0%, ARC 9/50=18.0%, IFEval 2/16=12.5%, Tool-Use 4/12=33.33%;
+    host reported as Colab, unverified in JSON).'
   points:
   - label: Held-out unseen distributed-systems pass rate (58 tasks x 3 seeds = 174 runs)
     baseline: 18.39
@@ -48,7 +49,7 @@ result:
   - label: Held-out valid Python syntax rate (3-seed mean)
     baseline: 91.95
     value: 100.0
-  - label: 4-pillar general capability macro average (same-machine SageMaker base 40.46% -> 51.96%, +11.50 pp)
+  - label: 4-pillar general capability macro average (gc_base_sagemaker.json 40.46% -> 51.96%, +11.50 pp; base host unverified)
     baseline: 40.46
     value: 51.96
   - label: GSM8K 50-problem math retention
@@ -85,7 +86,7 @@ partner:
   used: 'Firecrawl (/v1/scrape primary Linux/POSIX/distributed-systems specs, HTTP 200), OpenRouter (seed task synthesis +
     live OOD probe), Nebius Token Factory (232/232 zero-error deterministic sandbox evals across 4 frontier models on all
     58 held-out tasks: Nemotron-3.5-Super-VL 37.93%, Kimi-K3.1-Pro 46.55%, GLM-5.4 51.72%, DeepSeek-V4.1-Flash-1017 55.17%;
-    our 4B Halo LoRA at 37.36% is within 0.57 pp of the much larger Nemotron-3.5-Super-VL comparator on 3-seed mean and matches
+    our 4B Halo LoRA at 37.36% is within 0.57 pp of frontier comparator nvidia/Nemotron-3.5-Super-VL on 3-seed mean and matches
     22/58 = 37.93% on 2 of 3 seeds), White Circle (live 20-policy compliance audit in env 775125a4-e084-4615-96ef-90b6a389fcc4,
     0 OWASP/CWE violations, 6/6 red-team recall), Lovable (live 14-track workbench at https://halo-gain-keeper.lovable.app).'
   url: https://halo-gain-keeper.lovable.app
@@ -105,14 +106,15 @@ agents:
 - name: Antigravity
   model: Gemini 4 Neon
 notes: 'Selected checkpoint is Stage-1 v7b-pure LoRA SFT (sft_nemotron3_nano_4b_lora.yaml, r=32, lr=1.0e-4, 5 epochs -> 37.36%
-  +/- 0.81% = 65/174, +18.97 pp task uplift, 2.03x over base 18.39%; 4-pillar GC 40.46% -> 51.96% = +11.50 pp same-machine
-  on SageMaker [GSM8K 48/50 -> 45/50 = -6.00 pp, ARC 10/50 -> 11/50 = +2.00 pp, IFEval 2/16 -> 2/16 = 0.00 pp, Tool-Use 4/12
-  -> 10/12 = +50.00 pp]; +12.50 pp cross-machine vs earlier Colab base 39.46% [GSM8K 47/50, ARC 9/50]). train_2stage.sh and
-  offline_grpo_nemotron3_nano_4b_lora.yaml are retained as Stage-2 ablation recipes only. Max 5-gram Jaccard is 0.0072 on
-  newly synthesized Bedrock rows and 0.0343 across the full 798-row final corpus vs 58-task eval. Committed artifacts (5 files):
-  competition/results/eval_base_3seed.json (Base 32/174 = 18.39% +/- 0.82%), competition/results/eval_v7b_3seed.json (arms[0]
-  v7_r32_lr10e5_5ep selected = 37.36% & GC 51.96%; arms[1] v7_r24_lr8e5_5ep lr=8e-5 & GC 54.04%), competition/results/gc_base_sagemaker.json
-  (40.46% same-machine baseline), competition/results/gc_base_colab.json (39.46% earlier Colab baseline), and competition/results/nebius_frontier_eval.json
+  +/- 0.81% = 65/174, +18.97 pp task uplift, 2.03x over base 18.39%; 4-pillar GC 40.46% -> 51.96% = +11.50 pp vs gc_base_sagemaker.json
+  [GSM8K 48/50 -> 45/50 = -6.00 pp, ARC 10/50 -> 11/50 = +2.00 pp, IFEval 2/16 -> 2/16 = 0.00 pp, Tool-Use 4/12 -> 10/12 =
+  +50.00 pp; host reported, unverified in JSON]; +12.50 pp vs gc_base_colab.json 39.46% [GSM8K 47/50, ARC 9/50; host reported,
+  unverified in JSON]). train_2stage.sh and offline_grpo_nemotron3_nano_4b_lora.yaml are retained as Stage-2 ablation recipes
+  only. Max 5-gram Jaccard is 0.0072 on newly synthesized Bedrock rows and 0.0343 across the full 798-row final corpus vs
+  58-task eval. Committed artifacts (5 files): competition/results/eval_base_3seed.json (Base 32/174 = 18.39% +/- 0.82%),
+  competition/results/eval_v7b_3seed.json (arms[0] v7_r32_lr10e5_5ep selected = 37.36% & GC 51.96%; arms[1] v7_r24_lr8e5_5ep
+  lr=8e-5 & GC 54.04%), competition/results/gc_base_sagemaker.json (40.46% base GC, host reported as SageMaker, unverified
+  in JSON), competition/results/gc_base_colab.json (39.46% base GC, host reported as Colab, unverified in JSON), and competition/results/nebius_frontier_eval.json
   (4 Nebius frontier comparators). SD convention disclosure: all +/- spreads are population SD (statistics.pstdev, ddof=0,
   matching competition/ft_nemotron/evaluate.py) computed on the 2-dp rounded per-seed pass rates (base 0.82% ddof=0 / 1.00%
   sample ddof=1; selected v7b-pure 0.81% ddof=0 / 0.99% sample ddof=1). Intermediate ablations (v1, v4, v7a, plus the SageMaker
@@ -126,9 +128,10 @@ limitations: 'Evaluation measures deterministic single-file pure-stdlib distribu
   (3-seed means, eval_base_3seed.json -> eval_v7b_3seed.json): AIMD 24.24% -> 54.55% (+30.30 pp), Paxos 12.82% -> 41.03% (+28.21
   pp), Lamport/Chandy-Lamport 12.50% -> 37.50% (+25.00 pp), CRDT-RGA 19.05% -> 33.33% (+14.29 pp), B-tree 9.09% -> 18.18%
   (+9.09 pp), and Timing-Wheel 37.50% -> 37.50% (0.00 pp). Evaluation set is strictly disjoint from training data and was
-  used for checkpoint selection across candidate training variants. GC baseline provenance: tuned v7b-pure GC (51.96%) was
-  measured on AWS SageMaker ml.g7e.4xlarge, giving +11.50 pp same-machine vs SageMaker base GC (40.46%) and +12.50 pp cross-machine
-  vs earlier Colab RTX 6000 PRO base GC (39.46%). Legacy JSON tag disclosure: immutable historical artifact competition/results/eval_v7b_3seed.json
+  used for checkpoint selection across candidate training variants. GC baseline provenance: tuned v7b-pure GC (51.96%, inside
+  eval_v7b_3seed.json with /opt/ml/... paths) was measured on AWS SageMaker ml.g7e.4xlarge, giving +11.50 pp vs competition/results/gc_base_sagemaker.json
+  (40.46%, host reported as SageMaker, unverified in JSON) and +12.50 pp vs competition/results/gc_base_colab.json (39.46%,
+  host reported as Colab, unverified in JSON). Legacy JSON tag disclosure: immutable historical artifact competition/results/eval_v7b_3seed.json
   contains legacy run-tag strings ''BLIND_v7_r32_lr10e5_5ep'' and ''BLIND_v7_r24_lr8e5_5ep'' from initial harness logging;
   as stated above, eval.jsonl is a disjoint held-out selection split (not a blind final evaluation). SD convention disclosure:
   all +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_nemotron/evaluate.py) computed on
@@ -160,4 +163,5 @@ extra:
   whitecircle_security_violations: '0'
   v1_pass_pct: '32.76'
   v4_rft_pass_pct: '33.91'
-  gcap_macro_delta: +11.50 pp (same-machine SageMaker; +12.50 pp vs 39.46% Colab base)
+  gcap_macro_delta: +11.50 pp vs gc_base_sagemaker.json (+12.50 pp vs gc_base_colab.json; base hosts reported, unverified
+    in JSON)

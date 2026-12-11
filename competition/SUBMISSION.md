@@ -11,7 +11,7 @@ Post-trains `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16` with unmodified Halo 1.3.0 p
 
 ## Dataset and Zero-Contamination Firewall
 
-- **4x family diversity expansion:** Expanding from `17` families (`516` rows in v4) to `65` strictly disjoint families (`+48` brand-new systems families synthesized via AWS Bedrock `global.openai.gpt-6.2-astra` with `282/294` live Python stdlib execution + mutant-kill pass rate) delivered a **`+3.45 pp`** single-stage leap (`33.91% -> 37.36%`, `100.0%` compile across all `174/174` runs).
+- **3.82x family diversity expansion (`17 -> 65` families):** Expanding from `17` families (`516` rows in v4) to `65` strictly disjoint families (`+48` brand-new systems families synthesized via AWS Bedrock `global.openai.gpt-6.2-astra` with `282/294` live Python stdlib execution + mutant-kill pass rate) delivered a **`+3.45 pp`** single-stage leap (`33.91% -> 37.36%`, `100.0%` compile across all `174/174` runs).
 - **Verified zero overlap:** `0` exact SHA-256 prompt overlap, `0` family-name overlap, `0` conceptual-family overlap, `new max 5-gram Jaccard = 0.0072` (overall `0.0343`) vs the `58` disjoint held-out tasks.
 - **HuggingFace artifacts:**
   - Adapter: `https://huggingface.co/mevlanayalcin/halo-systemsforge-nemotron3-nano-4b-lora`
@@ -21,11 +21,11 @@ Post-trains `nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16` with unmodified Halo 1.3.0 p
 
 | Run | Families / Rows | 3-Seed Disjoint held-out Pass (`58` Tasks x `3`) | Valid Syntax | 4-Pillar GC |
 | :--- | :---: | ---: | ---: | ---: |
-| Base `NVIDIA-Nemotron-3-Nano-4B-BF16` | — | `18.39% +/- 0.82%` | `91.95%` | `40.46%` (SageMaker) / `39.46%` (Colab) |
+| Base `NVIDIA-Nemotron-3-Nano-4B-BF16` | — | `18.39% +/- 0.82%` | `91.95%` | `40.46%` (`gc_base_sagemaker.json`) / `39.46%` (`gc_base_colab.json`; hosts unverified) |
 | v1 Pure-Attention SFT (`r=32`) | `16` / `177` | `32.76% +/- 3.72%` | `96.55%` | `53.46%` |
 | v4 Pure-Attention On-Policy RFT (`r=24`) | `17` / `516` | `33.91% +/- 0.81%` | `99.43%` | `53.04%` |
 | v7a Pure-Attention (`r=32, lr=1.4e-4, 4ep`) | `65` / `798` | `36.78% +/- 1.63%` | `98.28%` | `53.54%` |
-| **Selected v7b-Pure (`r=32, lr=1.0e-4, 5ep`)** | **`65` / `798`** | **`37.36% +/- 0.81%`** (`37.93% / 36.21% / 37.93%`) | **`100.0% (174/174)`** | **`51.96% (+11.50 pp same-machine)`** |
+| **Selected v7b-Pure (`r=32, lr=1.0e-4, 5ep`)** | **`65` / `798`** | **`37.36% +/- 0.81%`** (`37.93% / 36.21% / 37.93%`) | **`100.0% (174/174)`** | **`51.96% (+11.50 pp vs gc_base_sagemaker.json)`** |
 
 Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks across `6` disjoint families):
 - `adaptive_aimd_congestion_control_window`: **`54.55%`**
@@ -44,13 +44,13 @@ Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks
 
 | Pillar | Base (`Nemotron-3-Nano-4B`) | Selected v7b-Pure (`r=32`) | Delta |
 | :--- | ---: | ---: | ---: |
-| GSM8K (`50` problems) | 96.00% (48/50, SageMaker) | **90.00% (45/50)** | -6.00 pp |
-| ARC-Challenge (`50` questions) | 20.00% (10/50, SageMaker) | **22.00% (11/50)** | **+2.00 pp** |
+| GSM8K (`50` problems) | 96.00% (48/50, `gc_base_sagemaker.json`) | **90.00% (45/50)** | -6.00 pp |
+| ARC-Challenge (`50` questions) | 20.00% (10/50, `gc_base_sagemaker.json`) | **22.00% (11/50)** | **+2.00 pp** |
 | IFEval (`16` constraints) | 12.50% (2/16) | **12.50% (2/16)** | 0.00 pp |
 | Tool-Use (`12` strict JSON schemas) | 33.33% (4/12) | **83.33% (10/12)** | **+50.00 pp** |
-| **4-Pillar Macro Average** | **39.46%** (Colab) / **40.46%** (SageMaker) | **51.96%** (SageMaker) | **`+11.50 pp`** same-machine (`+12.50 pp` cross-machine) |
+| **4-Pillar Macro Average** | **39.46%** (`gc_base_colab.json`) / **40.46%** (`gc_base_sagemaker.json`; hosts unverified) | **51.96%** (tuned, `/opt/ml/...`) | **`+11.50 pp`** vs `gc_base_sagemaker.json` (`+12.50 pp` vs `gc_base_colab.json`) |
 
-Controlled hybrid architecture ablation (`AWS SageMaker ml.g7e.4xlarge`): adding LoRA to Mamba-2 `out_proj` caused SSM drift (`32.18%`, `GC 46.54%`); adding LoRA to ReLU² MLP (`up_proj/down_proj`) with Mamba frozen collapsed 4-pillar GC by `-23.25 pp` (`40.46% -> 17.21%`, measured against the same-machine SageMaker `ml.g7e.4xlarge` base GC of `40.46%` [GSM8K 48/50, ARC 10/50] vs `39.46%` [GSM8K 47/50, ARC 9/50] on the Colab RTX 6000 PRO baseline run). Restricting LoRA strictly to the 6 Transformer Attention layers (`q,k,v,o`) preserves general capability (`+11.50 pp` same-machine; `+12.50 pp` cross-machine vs Colab `39.46%`) while delivering `100.0%` compile and `37.36%` disjoint held-out pass rate.
+Controlled hybrid architecture ablation (`AWS SageMaker ml.g7e.4xlarge`): adding LoRA to Mamba-2 `out_proj` caused SSM drift (`32.18%`, `GC 46.54%`); adding LoRA to ReLU² MLP (`up_proj/down_proj`) with Mamba frozen collapsed 4-pillar GC by `-23.25 pp` (`40.46% -> 17.21%`, measured against `gc_base_sagemaker.json` `40.46%` [GSM8K 48/50, ARC 10/50; host reported as SageMaker, unverified in JSON] vs `gc_base_colab.json` `39.46%` [GSM8K 47/50, ARC 9/50; host reported as Colab, unverified in JSON]). Restricting LoRA strictly to the 6 Transformer Attention layers (`q,k,v,o`) preserves general capability (`+11.50 pp` vs `gc_base_sagemaker.json`; `+12.50 pp` vs `gc_base_colab.json`) while delivering `100.0%` compile and `37.36%` disjoint held-out pass rate.
 
 ## Platforms used
 
@@ -60,7 +60,7 @@ Controlled hybrid architecture ablation (`AWS SageMaker ml.g7e.4xlarge`): adding
 - **OpenRouter** (`openrouter`, `deepseek/deepseek-v3.2`): generated the zero-contamination training (`177` tasks, `16` families) and unseen evaluation (`58` tasks, `6` disjoint families) suites prior to live stdlib sandbox filtering (`max 5-gram Jaccard = 0.0343`).
 - **Nebius Token Factory** (`nebius`): executed `232/232` zero-error deterministic sandbox evaluations (`213,055` tokens) across `nvidia/Nemotron-3.5-Super-VL`, `moonshotai/Kimi-K3.1-Pro`, `zai-org/GLM-5.4`, and `deepseek-ai/DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks.
 - **White Circle** (`white-circle`): executed live 20-policy compliance screening (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/240` OWASP/CWE security-policy violations, calibrated against `6/6` = `100%` recall on red-team positive controls).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`)**: synthesized `282` mutant-killed zero-overlap tasks across `48` brand-new systems families (`maxJ5 = 0.0072`) and executed unmodified Halo 1.3.0 pure-Attention LoRA SFT (`916.5s`), 3-seed disjoint held-out eval (`174` runs), and 4-pillar GC audit.
+- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`)**: synthesized `282` mutant-killed zero-overlap tasks across `48` brand-new systems families (`maxJ5 = 0.0072`) and executed unmodified Halo 1.3.0 pure-Attention LoRA SFT (`916.5s`), tuned 3-seed disjoint held-out eval (`174` runs), and tuned 4-pillar GC audit.
 
 ## Reproduction
 
@@ -76,11 +76,11 @@ python competition/ft_nemotron/evaluate.py   --model nvidia/NVIDIA-Nemotron-3-Na
 
 ### Clarifications & Committed Artifacts
 
-- **Selected recipe & deltas:** Selected checkpoint is Stage-1 v7b LoRA SFT (`sft_nemotron3_nano_4b_lora.yaml`, `37.36%` = `65/174`, `+18.97 pp` over base `18.39%`; 4-pillar GC `40.46% -> 51.96%`, `+11.50 pp` same-machine on SageMaker [GSM8K `48/50 -> 45/50 = -6.00 pp`, ARC `10/50 -> 11/50 = +2.00 pp`]; `+12.50 pp` cross-machine vs earlier Colab base `39.46%`).
+- **Selected recipe & deltas:** Selected checkpoint is Stage-1 v7b LoRA SFT (`sft_nemotron3_nano_4b_lora.yaml`, `37.36%` = `65/174`, `+18.97 pp` over base `18.39%`; 4-pillar GC `40.46% -> 51.96%`, `+11.50 pp` vs `gc_base_sagemaker.json` [GSM8K `48/50 -> 45/50 = -6.00 pp`, ARC `10/50 -> 11/50 = +2.00 pp`; host reported, unverified in JSON]; `+12.50 pp` vs `gc_base_colab.json` `39.46%` [host reported, unverified in JSON]).
 - **Jaccard scope:** `0.0072` covers the `282` Bedrock rows; `0.0343` covers the full `798`-row corpus.
 
-- **Evaluation & baseline provenance:** The 58-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants. Tuned GC (`51.96%`, committed inside `competition/results/eval_v7b_3seed.json`) ran on AWS SageMaker `ml.g7e.4xlarge` (`+11.50 pp` vs same-machine SageMaker base `40.46%`; `+12.50 pp` cross-machine vs Colab base `39.46%`).
-- **Committed artifacts (`5` files):** `competition/results/eval_base_3seed.json` (`18.39%`), `competition/results/eval_v7b_3seed.json` (`arms[0]` `v7_r32_lr10e5_5ep` selected = `37.36%`, `GC 51.96%`; `arms[1]` `v7_r24_lr8e5_5ep` `lr=8e-5`, `GC 54.04%`), `competition/results/gc_base_sagemaker.json` (`40.46%` same-machine baseline), `competition/results/gc_base_colab.json` (`39.46%` cross-machine Colab baseline), and `competition/results/nebius_frontier_eval.json` (4 Nebius frontier comparators). Historical `v7a` comparison row in the ablation table is from an earlier preliminary sweep (`runs/ft_nemotron_v7a`) not selected for submission.
+- **Evaluation & baseline provenance:** The 58-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants. Tuned GC (`51.96%`, committed inside `competition/results/eval_v7b_3seed.json` with `/opt/ml/...` paths) ran on AWS SageMaker `ml.g7e.4xlarge` (`+11.50 pp` vs `gc_base_sagemaker.json` `40.46%`; `+12.50 pp` vs `gc_base_colab.json` `39.46%`; both base GC JSONs omit a host field and are reported host-unverified).
+- **Committed artifacts (`5` files):** `competition/results/eval_base_3seed.json` (`18.39%`), `competition/results/eval_v7b_3seed.json` (`arms[0]` `v7_r32_lr10e5_5ep` selected = `37.36%`, `GC 51.96%`; `arms[1]` `v7_r24_lr8e5_5ep` `lr=8e-5`, `GC 54.04%`), `competition/results/gc_base_sagemaker.json` (`40.46%` base GC, reported SageMaker, host-unverified in JSON), `competition/results/gc_base_colab.json` (`39.46%` base GC, reported Colab, host-unverified in JSON), and `competition/results/nebius_frontier_eval.json` (4 Nebius frontier comparators). Historical `v7a` comparison row in the ablation table is from an earlier preliminary sweep (`runs/ft_nemotron_v7a`) not selected for submission.
 - **Legacy JSON tag disclosure:** Immutable historical artifact `competition/results/eval_v7b_3seed.json` contains legacy harness run-tag strings (`BLIND_v7_r32_lr10e5_5ep`, `BLIND_v7_r24_lr8e5_5ep`) from initial logging; as disclosed above, the 58-task `eval.jsonl` is a disjoint held-out checkpoint-selection split, not a blind final test set.
 - **SD convention & ablation provenance:** All `+/-` spreads are population SD (`statistics.pstdev`, `ddof=0`, matching `competition/ft_nemotron/evaluate.py`) computed on the 2-dp rounded per-seed pass rates (base `0.82%` `ddof=0` / `1.00%` `ddof=1`; selected `v7b-pure` `0.81%` `ddof=0` / `0.99%` `ddof=1`). Intermediate ablations (`v1`, `v4`, `v7a`) and the controlled SageMaker hybrid-architecture ablations (Mamba-2 `out_proj` `32.18%` / `GC 46.54%`; ReLU² MLP `GC 17.21%`) are historical training-log records without standalone committed JSONs.
 - **Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): adaptive_aimd_congestion_control_window: 24.24% -> 54.55%; b_tree_split_and_range_scan_storage_page: 9.09% -> 18.18%; crdt_rga_collaborative_text_sequence: 19.05% -> 33.33%; hierarchical_timing_wheel_timer_scheduler: 37.50% -> 37.50%; lamport_bakery_and_chandy_lamport_snapshot: 12.50% -> 37.50%; paxos_single_decree_acceptor_proposer_quorum: 12.82% -> 41.03%.**
