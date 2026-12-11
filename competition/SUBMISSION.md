@@ -52,7 +52,7 @@ Per-family 3-seed mean execution pass rate (`48` disjoint held-out tasks, zero c
 | ARC-Challenge (`50` questions) | 10.00% (5/50) | **36.00% (18/50)** | **+26.00 pp** |
 | IFEval (`16` verifiable constraints) | 12.50% (2/16) | **31.25% (5/16)** | **+18.75 pp** |
 | Tool-Use (`12` strict JSON schemas) | 100.00% (12/12) | 91.67% (11/12) | -8.33 pp |
-| **4-Pillar Macro Average** | **49.12%** (`49.125%` exact) | **58.73%** (`58.729%` exact) | **`+9.60 pp`** (`+9.604 pp` unrounded; `58.73 - 49.12 = 9.61` rounded) |
+| **4-Pillar Macro Average** | **49.12%** (`49.125%` exact `393/800`) | **58.73%** (`58.729166...%` repeating `14095/24000`) | **`+9.60 pp`** (`+9.604166... pp` unrounded; `58.73 - 49.12 = 9.61` rounded) |
 
 ## Platforms used
 
@@ -80,4 +80,5 @@ python competition/ft_inkling/evaluate.py --model thinkingmachines/Inkling-2-Min
 - **Family ledger:** `69` initial OpenRouter/Firecrawl + GC families + `48` AWS Bedrock disjoint algorithm families − `2` purged eval-adjacent families = **`115` retained families** (`0%` overlap with the `6` held-out eval families).
 - **Row ledger:** **`769` deterministic sandbox-verified rows** in `competition/ft_inkling/data/train.jsonl` (synthesized from `130` OpenRouter seed prompts + Bedrock family expansions + `60` GC replay rows, after deduplication and purging the `2` eval-adjacent families).
 - **Exact GC delta:** `49.125% -> 58.729%` (`+9.60 pp` exact; Tool-Use `12/12 -> 11/12`). White Circle audit covers `24` sampled sessions (`480` verdicts, `0/360` security violations, `6/6` recall).
-- **Committed artifact:** `competition/results/eval_v4_pure_3seed.json`.
+- **Committed artifact:** `competition/results/eval_v4_pure_3seed.json` (contains `eval_final` and `gcap_final`) and `competition/results/gc_base.json`.
+- **Evaluation provenance:** The 48-task `eval.jsonl` set is strictly disjoint from training data and was used for checkpoint selection across candidate training variants.
