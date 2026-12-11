@@ -86,9 +86,11 @@ limitations: 'Branch diff covers 27 changed files total: 9 data-pipeline files f
   config doc (agent-docs/reference/configuration-reference.md), and 5 submission/artifact files (submission.yaml, SUBMISSION.md,
   3 committed JSONs under competition/results/). Of the 12 total Vega CPU16 benchmark rows (1 primary qwen3-4b-data-processing-cpu16
   + 11 secondary rows), three secondary rows (nemotron-dp 100.39x, gemma-tok 127.88x, nemotron-tok 320.22x) saw elevated speedup
-  ratios due to slower shared-node baseline runs and are explicitly caveated; the remaining 9 clean rows span 24.47x-86.75x
+  ratios due to slower shared-node baseline runs and are explicitly caveated; the remaining 9 clean rows span 23.81x-86.75x
   (primary row: 41.2975x). submission.yaml specifies run.gpus: 1 per official README instructions for running reference/compare.py
-  even on CPU16 rows.'
+  even on CPU16 rows. Secondary v7 GPU benchmark (competition/results/qwen3_offline_grpo_v7_result.json) was measured at commit
+  f4073bc6 with winning arm0 flags (PACKED_FULLFT_GU=True, QKV=False); commit bc33c888 locked those exact flags as code defaults
+  with identical runtime behavior.'
 extra:
   model: Qwen/Qwen3-4B-Instruct-2507
   reference_row: qwen3-4b-data-processing-cpu16
