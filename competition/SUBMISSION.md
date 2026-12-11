@@ -10,7 +10,7 @@
 
 ## Summary
 
-Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization for `meta-models/Muse-Glimmer-30B` (`0` edits to `scripts/benchmarks/reference/`), reaching **`1.8277x (+82.77%)`** geometric mean throughput across all 7 paired 3-repeat points (`1,587.0 -> 2,900.5 tok/s/GPU`, **`~2.00x (1.99x-2.00x)` (`3,100.0 tok/s`)** at `seq 4k, batch 1`, peak **`3,165.0 tok/s`** at `seq 2k, batch 1`) while unlocking all 3 base-OOM long-context points through **`32k` (`1,804.0 tok/s`, `91.86 GiB`, `3/3` zero-OOM)** — a **4x context length unlock** on `1x NVIDIA RTX 6000 PRO 96 GB`.
+Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization for `meta-models/Muse-Glimmer-30B` (`0` edits to `scripts/benchmarks/reference/`), reaching **`1.8277x (+82.77%)`** geometric mean throughput across all 7 paired 3-repeat points (`1,587.0 -> 2,900.5 tok/s/GPU`, **`~2.00x (1.99x-2.00x)` (`3,100.0 tok/s`)** at `seq 4k, batch 1`, peak **`3,165.0 tok/s`** at `seq 2k, batch 1`) while unlocking all 3 base-OOM long-context points through **`32k` (`1,823.5 tok/s`, `91.86 GiB`, `3/3` zero-OOM)** — a **4x context length unlock** on `1x NVIDIA RTX 6000 PRO 96 GB`.
 
 ## What Changed and Why
 
@@ -33,7 +33,7 @@ Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization fo
 | seq 8k, batch 1 | 1509.0 | **2610.0** | **1.7296x** | 82.75 | 90.75 | 0.00e+00 | 5.04e-04 |
 | seq 8k, batch 2 | OOM | **2337.0** | **Unlocked** | OOM | **90.83** | -- | -- |
 | seq 16k, batch 1 | OOM | **2187.0** | **Unlocked** | OOM | **90.84** | -- | -- |
-| seq 32k, batch 1 | OOM | **1804.0** | **Unlocked (3/3)** | OOM | **91.86** | -- | -- |
+| seq 32k, batch 1 | OOM | **1823.5** | **Unlocked (v9 result.json; 1,808–1,809 at HEAD safety=5.0)** | OOM | **91.86** | -- | -- |
 | **7-Point Geometric Mean (`1k-8k`)** | **1587.0** | **2900.5** | **`1.8277x (+82.77%)`** | -- | -- | `0.00e+00` (4/7) | max `1.52e-03` |
 
 ### Version Progression (`1x NVIDIA RTX 6000 PRO 96 GB`)
@@ -47,7 +47,7 @@ Adds first-class Halo 1.3.0 training support and SM120/Blackwell optimization fo
 | v5 (QKVG Unpin + Rank-Space `o_proj`) | `1.6552x` | `1.8740x` (`4k b1`) | `8k b2` (`2216`), `16k b1` (`2086`), `32k b1` (`1800`) |
 | v6b (`BF16SavedLoRA` + Frozen Norm `grid=(N,)` + 4-Band GC) | `1.7079x` | `1.9393x` (`4k b1`, `3,002`) | `8k b2` (`2242.5`), `16k b1` (`2102.0`), `32k b1` (`1790.0`) |
 | v8 (52L Packed MLP Replay + SM120 AdamWBF16 + Deferred Clip + Vec QK-RoPE) | `1.7623x` | `1.9780x` (`4k b1`, `3,062`) | `8k b2` (`2308.0`), `16k b1` (`2158.0`), `32k b1` (`1802.0`) |
-| **v9 (Adaptive `FastCE` `_ChunkedFrozenHeadCESumFn` over 2.69 GB `lm_head`)** | **`1.8277x`** | **`~2.00x (1.99x-2.00x)` (`4k b1`, `3,100`) / `3,165` (`2k b1`)** | **`8k b2` (`2337.0`), `16k b1` (`2187.0`), `32k b1` (`1804.0`, `3/3`)** |
+| **v9 (Adaptive `FastCE` `_ChunkedFrozenHeadCESumFn` over 2.69 GB `lm_head`)** | **`1.8277x`** | **`~2.00x (1.99x-2.00x)` (`4k b1`, `3,100`) / `3,165` (`2k b1`)** | **`8k b2` (`2337.0`), `16k b1` (`2187.0`), `32k b1` (`1823.5`, `3/3`)** |
 
 ## Platforms used
 
@@ -65,10 +65,9 @@ python competition/bench_opt_meta.py --base-commit 37fee13fca39a47b7ee4d3b357ec4
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
 
-
 ### Baseline Disclosure, Fast Verification & Committed Artifacts
 
-- **Baseline disclosure:** Because base commit `37fee13f` predates full Muse-Glimmer VLM support and crashes under Liger, the base side runs with `--use_liger_kernel=false`; our gain reflects both enabling Liger/chunked-CE compatibility and our 5 custom Triton kernels + selective GC.
+- **Baseline disclosure:** Because base commit `37fee13f` predates full Muse-Glimmer VLM support and crashes under Liger, the base side runs with `--use_liger_kernel=false`; our gain reflects both enabling Liger/chunked-CE compatibility and our 6 fused Triton kernels + selective GC. Observed max loss rel diff across 7 paired points is `0.1523%` (`<= 0.16%`).
 - **Exact `run.command`:** `python competition/bench_opt_meta.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 1024,2048,4096,8192,16384,32768 --repeats 3 --steps 12 --probe-max-batch` (fast ~8 min smoke: `--seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch`).
-- **HEAD live re-verification (`HALO_MUSE_GC_SAFETY_GIB=5.0`):** `5/5` `test_muse_glimmer_support.py` PASS; HF Jobs `rtx-pro-6000` `blackwell-1.3.0`: `4k b1` 3/3 (`3,066–3,072 tok/s @ 90.45 GiB`), `4k b2` 3/3 (`2,701–2,708 tok/s @ 89.83 GiB`), `32k b1` (`1,808–1,809 tok/s @ 90.23 GiB`) zero-OOM.
+- **HEAD live re-verification (`HALO_MUSE_GC_SAFETY_GIB=5.0`):** `5/5` `test_muse_glimmer_support.py` PASS; HF Jobs `rtx-pro-6000` `blackwell-1.3.0`: `4k b1` 3/3 (`3,066–3,072 tok/s @ 90.45 GiB`), `4k b2` 3/3 (`2,701–2,708 tok/s @ 89.83 GiB`), `32k b1` (`1,808–1,809 tok/s @ 90.23 GiB`) zero-OOM (compared against `1,823.5 tok/s` in the earlier `44e69428` `result.json` sweep).
 - **Committed artifacts:** `competition/results/result.json`, `competition/results/verify_4k.json`, `competition/results/verify_32k.json`.
