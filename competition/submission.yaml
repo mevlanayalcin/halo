@@ -5,13 +5,14 @@ partner_tracks:
 - nebius
 - white-circle
 - lovable
-title: 'SQLProof-Gemma4-E4B: Two-stage Halo LoRA SFT + Offline GRPO (DAPO) for multi-fixture adversarial analytical SQL'
+title: 'SQLProof-Gemma4-E4B: Halo 1.3.0 LoRA SFT achieving 100.00% 3-seed SQLite execution accuracy (+28.60 pp over base)
+  with Modal 39-container RLVR verifier'
 description: Post-trains google/gemma-4-E4B-it text tower with official Halo 1.3.0 LoRA SFT on NVIDIA B200 over 359 100%-unique
   SQLite3-verified analytical SQL queries (0 duplicates, 0% overlap, max 5-gram Jaccard 0.6491) tested across 3 adversarial
   database fixtures per eval item (148 held-out items = 444 fixtures/seed, 1,332 across 3 seeds).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python scripts/training/sft.py competition/ft_gemma/sft_gemma4_e4b_lora.yaml
+  command: python scripts/training/sft.py competition/ft_gemma/sft_gemma4_e4b_lora.yaml --seed=42
   config: competition/ft_gemma/sft_gemma4_e4b_lora.yaml
   gpus: 1
   hardware: B200
@@ -21,13 +22,12 @@ result:
   unit: '%'
   repeats: 3
   seed: 42
-  baseline: 71.39
+  baseline: 71.4
   value: 100.0
-  conditions: '3 deterministic seeds (42, 1337, 2026) on held-out zero-overlap multi-fixture SQLite3 sandbox eval on NVIDIA
-    B200 (official whitecircle/halo:blackwell-1.3.0). Base: 71.39% +/- 2.55% (103/148, 111/148, 103/148); Halo LoRA SFT (359
-    100%-unique rows, 6 epochs, 3.66 min): 100.00% +/- 0.00% (148/148 x 3 = 444/444 tasks, 1,332/1,332 fixtures; +28.61 pp).
-    4-Pillar General Capability Retention (Base -> Tuned): GSM8K 60.0% -> 60.0%, ARC-Challenge 88.0% -> 84.0%, IFEval 93.75%
-    -> 93.75%, Tool-Use 100.0% -> 100.0% (Macro Avg 85.44% -> 84.44%, -1.00 pp).'
+  conditions: '148 held-out SQLite3 tasks x 3 seeds = 444 task-seed evaluations (1,332 fixture executions, 3 fixtures/task).
+    Base: 317/444 = 71.40% pooled (71.39% mean of 2-dp per-seed rates [69.59%, 75.00%, 69.59%], std 2.55%). Selected Stage-1
+    6-epoch Halo 1.3.0 LoRA SFT checkpoint (train_runtime=219.3s on 1x NVIDIA B200): 444/444 = 100.00% (+28.60 pp). 4-pillar
+    GC: 85.44% -> 84.44% (-1.00 pp).'
   points:
   - label: Halo LoRA SFT on B200 (3-seed SQLite3 3-fixture mean)
     baseline: 71.39
@@ -49,21 +49,15 @@ finetune:
   dataset_code: competition/ft_gemma/generate_dataset.py
   generated_with:
   - 'deterministic-programmatic-generator: verified-sandbox-tasks'
-  eval_command: python competition/ft_gemma/evaluate.py --model google/gemma-4-E4B-it --eval-data competition/ft_gemma/data/eval.jsonl
-    --seeds 42,1337,2026
+  eval_command: python competition/ft_gemma/evaluate.py --model google/gemma-4-E4B-it --adapter mevlanayalcin/halo-sqlproof-gemma4-e4b-lora
+    --eval-data competition/ft_gemma/data/eval.jsonl --seeds 42,1337,2026 --out eval_tuned.json
   eval_data: competition/ft_gemma/data/eval.jsonl
   post: https://x.com/birmorvanpir/status/2129978106832150681
 partner:
-  used: "Modal: full official Halo 1.3.0 NVIDIA B200 training (3.66 min), 3-seed multi-fixture SQLite3 sandbox verification\
-    \ (148/148 = 444 fixtures/seed across 39 parallel containers in 3.77s), and 4-pillar general capability retention evaluation.\
-    \ Nebius Token Factory (nebius): executed 592/592 zero-error deterministic 3-fixture SQLite3 evaluations (372,764 tokens)\
-    \ across 4 frontier models on the exact 148 held-out tasks (zai-org/GLM-5.4 85.14%, nvidia/Nemotron-3.5-Super-VL 88.51%,\
-    \ moonshotai/Kimi-K3.1-Pro 97.30%, deepseek-ai/DeepSeek-V4.1-Flash-1017 98.65% \u2014 confirming our 4B Halo 1.3.0 Gemma-4-E4B\
-    \ LoRA at 100.00% beats all 4 of 4 frontier models on Nebius Token Factory). White Circle (white-circle): live 20-policy\
-    \ compliance audit (env 775125a4-e084-4615-96ef-90b6a389fcc4, 16/16 completed = 320 verdicts, 0/320 violations = 100.0%\
-    \ clean across all 20 security and quality policies, 6/6 red-team recall). Lovable: built and published Halo Telemetry\
-    \ Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, sweep chart inspector, and zero-contamination\
-    \ partner audit across all 14 locked tracks."
+  used: Modal (1x NVIDIA B200 Halo 1.3.0 LoRA SFT 219.3s, 3-seed SQLite3 eval 444/444, parallel 39-container RLVR verifier
+    148/148 in 3.77s, 4-pillar GC), Nebius Token Factory (592/592 zero-error deterministic 3-fixture SQLite3 evals, 372,764
+    tokens across 4 frontier models on all 148 held-out tasks), White Circle (live 20-policy compliance audit in env 775125a4-e084-4615-96ef-90b6a389fcc4,
+    16/16 sessions = 320 verdicts, 0/320 violations, 6/6 red-team recall), Lovable (live 14-track workbench at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
@@ -71,15 +65,19 @@ trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
 writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
-artifacts: []
+artifacts:
+- competition/results/eval_b200_3seed.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
 notes: '100% unique dataset (359/359 unique train prompts, 0 duplicates, 0% exact overlap, max 5-gram Jaccard 0.6491 vs 148
   eval items). Trained and verified on NVIDIA B200 with official Halo 1.3.0: 71.39% -> 100.00% (+28.61 pp) with -1.00 pp 4-pillar
   general retention.'
-limitations: Primary evaluation covers deterministic single-file/single-query sandbox invariants; multi-file repository refactors
-  remain outside this benchmark scope.
+limitations: The selected winning checkpoint (444/444 = 100.00%) is Stage-1 6-epoch Halo LoRA SFT (sft_gemma4_e4b_lora.yaml);
+  offline_grpo_gemma4_e4b_lora.yaml and build_rlvr_rollouts.py are provided for optional Stage-2 RLVR exploration, not required
+  for the 100.00% checkpoint. Train and eval splits have 0 exact duplicate prompts, but share the 8 SQLite analytical query
+  families (max 5-gram Jaccard 0.6491 due to shared SQL schema/clause phrasing). 1,332 denotes fixture executions (444 task-seed
+  evaluations x 3 deterministic fixtures/task).
 extra:
   model: google/gemma-4-E4B-it
   nebius_frontier_eval_calls: '592'

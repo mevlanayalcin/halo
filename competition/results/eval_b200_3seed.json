@@ -1,0 +1,439 @@
+{
+  "track": "ft-gemma",
+  "gpu": "NVIDIA B200",
+  "model": "google/gemma-4-E4B-it",
+  "halo_image": "public.ecr.aws/whitecircle/halo:blackwell-1.3.0",
+  "train_seconds": 343.4,
+  "train_minutes": 5.72,
+  "hf_model_private": "mevlanayalcin/halo-sqlproof-gemma4-e4b-lora",
+  "hf_dataset_private": "mevlanayalcin/halo-sqlproof-gemma4-e4b-dataset",
+  "eval_base": {
+    "model": "google/gemma-4-E4B-it",
+    "adapter": null,
+    "eval_items": 148,
+    "seeds": [
+      42,
+      1337,
+      2026
+    ],
+    "mean_pass_rate": 71.39,
+    "std_pass_rate": 2.55,
+    "mean_reward": 0.7664,
+    "load_s": 13.6,
+    "per_seed": [
+      {
+        "seed": 42,
+        "pass_rate": 69.59,
+        "passed": 103,
+        "total": 148,
+        "syntax_rate": 85.14,
+        "schema_rate": 85.14,
+        "mean_reward": 0.7473,
+        "elapsed_s": 270.4,
+        "per_family": {
+          "cohort_retention_rate": 20.0,
+          "double_entry_ledger_audit": 100.0,
+          "gaps_and_islands_streaks": 70.0,
+          "outer_join_anti_null_trap": 40.0,
+          "recursive_bom_rollup": 100.0,
+          "rolling_window_anomaly": 100.0,
+          "temporal_concurrency_sweep": 25.0,
+          "window_top_k_cumulative_share": 75.0
+        },
+        "sample_failures": [
+          {
+            "task_id": "win_topk_eval_0000",
+            "family": "window_top_k_cumulative_share",
+            "error": "row 5 col 5 num mismatch: got=54.19 ref=54.2",
+            "sql_head": "WITH FilteredClaims AS (\n    -- 1. Filter out rows where reimburse_amt is NULL or strictly less than 60.\n    SELECT\n        hospital_wing,\n        cpt_code,\n        reimburse_amt\n    FROM\n        clinic_claims\n    WHERE\n"
+          },
+          {
+            "task_id": "win_topk_eval_0006",
+            "family": "window_top_k_cumulative_share",
+            "error": "OperationalError: unrecognized token: \"```sql\nWITH FilteredData AS (\n    -- 1. Filter out rows where indemnity_val is NULL or strictly less than 15.\n    SELECT\n        actuary_tier,\n        peril_co",
+            "sql_head": "```sql\nWITH FilteredData AS (\n    -- 1. Filter out rows where indemnity_val is NULL or strictly less than 15.\n    SELECT\n        actuary_tier,\n        peril_code,\n        indemnity_val\n    FROM\n        policy_payouts\n   "
+          },
+          {
+            "task_id": "win_topk_eval_0008",
+            "family": "window_top_k_cumulative_share",
+            "error": "row 0 col 4 num mismatch: got=0.32 ref=32.1",
+            "sql_head": "WITH FilteredClaims AS (\n    -- 1. Filter out rows where reimburse_amt is NULL or strictly less than 60.\n    SELECT\n        hospital_wing,\n        cpt_code,\n        reimburse_amt\n    FROM\n        clinic_claims\n    WHERE\n"
+          },
+          {
+            "task_id": "win_topk_eval_0010",
+            "family": "window_top_k_cumulative_share",
+            "error": "row 7 col 5 num mismatch: got=93.54 ref=93.55",
+            "sql_head": "WITH FilteredReadings AS (\n    -- 1. Filter out rows where megawatt_hrs is NULL or strictly less than 35.\n    SELECT\n        grid_corridor,\n        bus_code,\n        megawatt_hrs\n    FROM\n        feeder_readings\n    WHER"
+          },
+          {
+            "task_id": "win_topk_eval_0020",
+            "family": "window_top_k_cumulative_share",
+            "error": "row 1 col 5 num mismatch: got=57.82 ref=57.83",
+            "sql_head": "WITH FilteredData AS (\n    -- 1. Filter out rows where read_depth_x is NULL or strictly less than 15.\n    SELECT\n        biobank_site,\n        panel_code,\n        read_depth_x\n    FROM\n        sequencer_runs\n    WHERE\n  "
+          },
+          {
+            "task_id": "gaps_isl_eval_0000",
+            "family": "gaps_and_islands_streaks",
+            "error": "OperationalError: misuse of window function ROW_NUMBER()",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each provider\n    SELECT DISTINCT\n        provider_id,\n        day_seq\n    FROM clinic_claims\n    WHERE reimburse_amt IS NOT NULL AND reimburse_amt "
+          },
+          {
+            "task_id": "gaps_isl_eval_0004",
+            "family": "gaps_and_islands_streaks",
+            "error": "row 0 col 1 num mismatch: got=3 ref=2",
+            "sql_head": "WITH ActiveDays AS (\n    -- 1 & 2: Identify unique active days for each lab_id\n    SELECT DISTINCT\n        lab_id,\n        day_seq\n    FROM\n        sequencer_runs\n    WHERE\n        read_depth_x IS NOT NULL AND read_depth"
+          },
+          {
+            "task_id": "gaps_isl_eval_0007",
+            "family": "gaps_and_islands_streaks",
+            "error": "OperationalError: misuse of window function ROW_NUMBER()",
+            "sql_head": "WITH ActiveDays AS (\n    -- 1 & 2: Identify unique active days for each block\n    SELECT DISTINCT\n        block_id,\n        day_seq\n    FROM harvest_lots\n    WHERE bushel_yield IS NOT NULL AND bushel_yield >= 8\n),\nStreak"
+          },
+          {
+            "task_id": "gaps_isl_eval_0012",
+            "family": "gaps_and_islands_streaks",
+            "error": "row 0 col 1 num mismatch: got=6 ref=5",
+            "sql_head": "WITH ActiveDays AS (\n    -- 1 & 2: Identify unique active days for each lab_id\n    SELECT DISTINCT\n        lab_id,\n        day_seq\n    FROM\n        sequencer_runs\n    WHERE\n        read_depth_x IS NOT NULL AND read_depth"
+          },
+          {
+            "task_id": "gaps_isl_eval_0017",
+            "family": "gaps_and_islands_streaks",
+            "error": "OperationalError: misuse of window function ROW_NUMBER()",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each airframe\n    SELECT DISTINCT\n        airframe_id,\n        day_seq\n    FROM flight_legs\n    WHERE fuel_burn_kg IS NOT NULL AND fuel_burn_kg >= 1"
+          },
+          {
+            "task_id": "gaps_isl_eval_0020",
+            "family": "gaps_and_islands_streaks",
+            "error": "row 0 col 1 num mismatch: got=2 ref=1",
+            "sql_head": "WITH ActiveDays AS (\n    -- 1 & 2: Identify unique active days for each lab_id\n    SELECT DISTINCT\n        lab_id,\n        day_seq\n    FROM\n        sequencer_runs\n    WHERE\n        read_depth_x IS NOT NULL AND read_depth"
+          },
+          {
+            "task_id": "anti_null_eval_0001",
+            "family": "outer_join_anti_null_trap",
+            "error": "row count mismatch: got=3 ref=5",
+            "sql_head": "SELECT\n  af.airframe_id,\n  af.airspace_fir,\n  COUNT(fl.tx_id) AS qualified_cnt,\n  ROUND(SUM(fl.fuel_burn_kg), 2) AS qualified_sum\nFROM airframe_fleet AS af\nLEFT JOIN flight_legs AS fl\n  ON af.airframe_id = fl.airframe_id"
+          }
+        ]
+      },
+      {
+        "seed": 1337,
+        "pass_rate": 75.0,
+        "passed": 111,
+        "total": 148,
+        "syntax_rate": 88.51,
+        "schema_rate": 88.51,
+        "mean_reward": 0.7953,
+        "elapsed_s": 269.2,
+        "per_family": {
+          "cohort_retention_rate": 30.0,
+          "double_entry_ledger_audit": 100.0,
+          "gaps_and_islands_streaks": 90.0,
+          "outer_join_anti_null_trap": 45.0,
+          "recursive_bom_rollup": 100.0,
+          "rolling_window_anomaly": 100.0,
+          "temporal_concurrency_sweep": 25.0,
+          "window_top_k_cumulative_share": 80.0
+        },
+        "sample_failures": [
+          {
+            "task_id": "win_topk_eval_0008",
+            "family": "window_top_k_cumulative_share",
+            "error": "row 8 col 5 num mismatch: got=73.49 ref=73.48",
+            "sql_head": "WITH FilteredClaims AS (\n    -- 1. Filter out rows where reimburse_amt is NULL or strictly less than 60.\n    SELECT\n        hospital_wing,\n        cpt_code,\n        reimburse_amt\n    FROM clinic_claims\n    WHERE reimburs"
+          },
+          {
+            "task_id": "win_topk_eval_0010",
+            "family": "window_top_k_cumulative_share",
+            "error": "OperationalError: unrecognized token: \"```sql\nWITH FilteredReadings AS (\n    -- 1. Filter out NULL or < 35 megawatt_hrs\n    SELECT\n        grid_corridor,\n        bus_code,\n        megawatt_hrs\n    F",
+            "sql_head": "```sql\nWITH FilteredReadings AS (\n    -- 1. Filter out NULL or < 35 megawatt_hrs\n    SELECT\n        grid_corridor,\n        bus_code,\n        megawatt_hrs\n    FROM\n        feeder_readings\n    WHERE\n        megawatt_hrs IS"
+          },
+          {
+            "task_id": "win_topk_eval_0014",
+            "family": "window_top_k_cumulative_share",
+            "error": "OperationalError: unrecognized token: \"```sql\nWITH FilteredData AS (\n    -- 1. Filter out rows where indemnity_val is NULL or strictly less than 35.\n    SELECT\n        actuary_tier,\n        peril_co",
+            "sql_head": "```sql\nWITH FilteredData AS (\n    -- 1. Filter out rows where indemnity_val is NULL or strictly less than 35.\n    SELECT\n        actuary_tier,\n        peril_code,\n        indemnity_val\n    FROM\n        policy_payouts\n   "
+          },
+          {
+            "task_id": "win_topk_eval_0016",
+            "family": "window_top_k_cumulative_share",
+            "error": "row 2 col 5 num mismatch: got=71.63 ref=71.64",
+            "sql_head": "WITH FilteredClaims AS (\n    -- 1. Filter out rows where reimburse_amt is NULL or strictly less than 15.\n    SELECT\n        hospital_wing,\n        cpt_code,\n        reimburse_amt\n    FROM\n        clinic_claims\n    WHERE\n"
+          },
+          {
+            "task_id": "gaps_isl_eval_0014",
+            "family": "gaps_and_islands_streaks",
+            "error": "row count mismatch: got=0 ref=4",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each unit\n    SELECT DISTINCT\n        unit_id,\n        day_seq\n    FROM\n        policy_payouts\n    WHERE\n        indemnity_val IS NOT NULL AND indem"
+          },
+          {
+            "task_id": "gaps_isl_eval_0024",
+            "family": "gaps_and_islands_streaks",
+            "error": "OperationalError: misuse of window function ROW_NUMBER()",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each provider\n    SELECT DISTINCT\n        provider_id,\n        day_seq\n    FROM\n        clinic_claims\n    WHERE\n        reimburse_amt IS NOT NULL AN"
+          },
+          {
+            "task_id": "anti_null_eval_0001",
+            "family": "outer_join_anti_null_trap",
+            "error": "row count mismatch: got=3 ref=5",
+            "sql_head": "SELECT\n  af.airframe_id,\n  af.airspace_fir,\n  COUNT(fl.tx_id) AS qualified_cnt,\n  ROUND(SUM(fl.fuel_burn_kg), 2) AS qualified_sum\nFROM airframe_fleet AS af\nLEFT JOIN flight_legs AS fl\n  ON af.airframe_id = fl.airframe_id"
+          },
+          {
+            "task_id": "anti_null_eval_0004",
+            "family": "outer_join_anti_null_trap",
+            "error": "row count mismatch: got=3 ref=5",
+            "sql_head": "SELECT\n  al.lab_id,\n  al.biobank_site,\n  COUNT(sr.tx_id) AS qualified_cnt,\n  ROUND(SUM(sr.read_depth_x), 2) AS qualified_sum\nFROM assay_labs AS al\nLEFT JOIN sequencer_runs AS sr\n  ON al.lab_id = sr.lab_id\nWHERE\n  al.acti"
+          },
+          {
+            "task_id": "anti_null_eval_0005",
+            "family": "outer_join_anti_null_trap",
+            "error": "row count mismatch: got=3 ref=5",
+            "sql_head": "SELECT\n  oc.craft_id,\n  oc.ground_station,\n  COALESCE(COUNT(dp.tx_id), 0) AS qualified_cnt,\n  ROUND(COALESCE(SUM(dp.payload_mb), 0.0), 2) AS qualified_sum\nFROM orbital_craft AS oc\nLEFT JOIN downlink_passes AS dp\n  ON oc."
+          },
+          {
+            "task_id": "anti_null_eval_0007",
+            "family": "outer_join_anti_null_trap",
+            "error": "row count mismatch: got=3 ref=5",
+            "sql_head": "SELECT\n  ob.block_id,\n  ob.valley_basin,\n  COUNT(hl.tx_id) AS qualified_cnt,\n  ROUND(SUM(hl.bushel_yield), 2) AS qualified_sum\nFROM orchard_blocks AS ob\nLEFT JOIN harvest_lots AS hl\n  ON ob.block_id = hl.block_id\nLEFT JO"
+          },
+          {
+            "task_id": "anti_null_eval_0009",
+            "family": "outer_join_anti_null_trap",
+            "error": "row count mismatch: got=3 ref=5",
+            "sql_head": "SELECT\n  af.airframe_id,\n  af.airspace_fir,\n  COUNT(fl.tx_id) AS qualified_cnt,\n  ROUND(SUM(fl.fuel_burn_kg), 2) AS qualified_sum\nFROM airframe_fleet AS af\nLEFT JOIN flight_legs AS fl\n  ON af.airframe_id = fl.airframe_id"
+          },
+          {
+            "task_id": "anti_null_eval_0012",
+            "family": "outer_join_anti_null_trap",
+            "error": "row count mismatch: got=3 ref=5",
+            "sql_head": "SELECT\n  al.lab_id,\n  al.biobank_site,\n  COUNT(sr.tx_id) AS qualified_cnt,\n  ROUND(SUM(sr.read_depth_x), 2) AS qualified_sum\nFROM assay_labs AS al\nLEFT JOIN sequencer_runs AS sr\n  ON al.lab_id = sr.lab_id\nWHERE\n  al.acti"
+          }
+        ]
+      },
+      {
+        "seed": 2026,
+        "pass_rate": 69.59,
+        "passed": 103,
+        "total": 148,
+        "syntax_rate": 87.16,
+        "schema_rate": 87.16,
+        "mean_reward": 0.7565,
+        "elapsed_s": 273.7,
+        "per_family": {
+          "cohort_retention_rate": 20.0,
+          "double_entry_ledger_audit": 100.0,
+          "gaps_and_islands_streaks": 65.0,
+          "outer_join_anti_null_trap": 35.0,
+          "recursive_bom_rollup": 100.0,
+          "rolling_window_anomaly": 100.0,
+          "temporal_concurrency_sweep": 25.0,
+          "window_top_k_cumulative_share": 85.0
+        },
+        "sample_failures": [
+          {
+            "task_id": "win_topk_eval_0006",
+            "family": "window_top_k_cumulative_share",
+            "error": "OperationalError: unrecognized token: \"```sql\nWITH FilteredData AS (\n    -- 1. Filter out rows where indemnity_val is NULL or strictly less than 15.\n    SELECT\n        actuary_tier,\n        peril_co",
+            "sql_head": "```sql\nWITH FilteredData AS (\n    -- 1. Filter out rows where indemnity_val is NULL or strictly less than 15.\n    SELECT\n        actuary_tier,\n        peril_code,\n        indemnity_val\n    FROM\n        policy_payouts\n   "
+          },
+          {
+            "task_id": "win_topk_eval_0016",
+            "family": "window_top_k_cumulative_share",
+            "error": "row 0 col 4 num mismatch: got=0.35 ref=35.38",
+            "sql_head": "WITH FilteredClaims AS (\n    -- 1. Filter out rows where reimburse_amt is NULL or strictly less than 15.\n    SELECT\n        hospital_wing,\n        cpt_code,\n        reimburse_amt\n    FROM\n        clinic_claims\n    WHERE\n"
+          },
+          {
+            "task_id": "win_topk_eval_0019",
+            "family": "window_top_k_cumulative_share",
+            "error": "row 1 col 5 num mismatch: got=48.44 ref=48.43",
+            "sql_head": "WITH FilteredData AS (\n    -- 1. Filter out rows where cargo_teu is NULL or strictly less than 60.\n    SELECT\n        sea_lane,\n        imo_code,\n        cargo_teu\n    FROM\n        voyage_manifests\n    WHERE\n        carg"
+          },
+          {
+            "task_id": "gaps_isl_eval_0005",
+            "family": "gaps_and_islands_streaks",
+            "error": "row count mismatch: got=0 ref=4",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each craft_id\n    SELECT DISTINCT\n        craft_id,\n        day_seq\n    FROM\n        downlink_passes\n    WHERE\n        payload_mb IS NOT NULL AND pa"
+          },
+          {
+            "task_id": "gaps_isl_eval_0006",
+            "family": "gaps_and_islands_streaks",
+            "error": "OperationalError: misuse of window function ROW_NUMBER()",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each unit\n    SELECT DISTINCT\n        unit_id,\n        day_seq\n    FROM\n        policy_payouts\n    WHERE\n        indemnity_val IS NOT NULL AND indem"
+          },
+          {
+            "task_id": "gaps_isl_eval_0008",
+            "family": "gaps_and_islands_streaks",
+            "error": "OperationalError: misuse of window function ROW_NUMBER()",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each provider\n    SELECT DISTINCT\n        provider_id,\n        day_seq\n    FROM\n        clinic_claims\n    WHERE\n        reimburse_amt IS NOT NULL AN"
+          },
+          {
+            "task_id": "gaps_isl_eval_0010",
+            "family": "gaps_and_islands_streaks",
+            "error": "row count mismatch: got=0 ref=4",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each node\n    SELECT DISTINCT\n        node_id,\n        day_seq\n    FROM\n        feeder_readings\n    WHERE\n        megawatt_hrs IS NOT NULL AND megaw"
+          },
+          {
+            "task_id": "gaps_isl_eval_0014",
+            "family": "gaps_and_islands_streaks",
+            "error": "OperationalError: misuse of window function ROW_NUMBER()",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each unit\n    SELECT DISTINCT\n        unit_id,\n        day_seq\n    FROM\n        policy_payouts\n    WHERE\n        indemnity_val IS NOT NULL AND indem"
+          },
+          {
+            "task_id": "gaps_isl_eval_0017",
+            "family": "gaps_and_islands_streaks",
+            "error": "row count mismatch: got=0 ref=4",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each airframe\n    SELECT DISTINCT\n        airframe_id,\n        day_seq\n    FROM\n        flight_legs\n    WHERE\n        fuel_burn_kg IS NOT NULL AND f"
+          },
+          {
+            "task_id": "gaps_isl_eval_0024",
+            "family": "gaps_and_islands_streaks",
+            "error": "OperationalError: misuse of window function ROW_NUMBER()",
+            "sql_head": "WITH ActiveDays AS (\n    -- Step 1 & 2: Identify unique active days for each provider\n    SELECT DISTINCT\n        provider_id,\n        day_seq\n    FROM clinic_claims\n    WHERE reimburse_amt IS NOT NULL AND reimburse_amt "
+          },
+          {
+            "task_id": "anti_null_eval_0001",
+            "family": "outer_join_anti_null_trap",
+            "error": "row count mismatch: got=3 ref=5",
+            "sql_head": "SELECT\n  af.airframe_id,\n  af.airspace_fir,\n  COUNT(fl.tx_id) AS qualified_cnt,\n  ROUND(SUM(fl.fuel_burn_kg), 2) AS qualified_sum\nFROM airframe_fleet AS af\nLEFT JOIN flight_legs AS fl\n  ON af.airframe_id = fl.airframe_id"
+          },
+          {
+            "task_id": "anti_null_eval_0004",
+            "family": "outer_join_anti_null_trap",
+            "error": "row count mismatch: got=3 ref=5",
+            "sql_head": "SELECT\n  al.lab_id,\n  al.biobank_site,\n  COUNT(sr.tx_id) AS qualified_cnt,\n  ROUND(SUM(sr.read_depth_x), 2) AS qualified_sum\nFROM assay_labs AS al\nLEFT JOIN sequencer_runs AS sr\n  ON al.lab_id = sr.lab_id\nWHERE\n  al.acti"
+          }
+        ]
+      }
+    ]
+  },
+  "eval_tuned": {
+    "model": "google/gemma-4-E4B-it",
+    "adapter": "/tmp/halo_ft_ft-gemma/checkpoints/sqlproof-gemma4-e4b-lora/checkpoint-108",
+    "eval_items": 148,
+    "seeds": [
+      42,
+      1337,
+      2026
+    ],
+    "mean_pass_rate": 100.0,
+    "std_pass_rate": 0.0,
+    "mean_reward": 1.0,
+    "load_s": 17.3,
+    "per_seed": [
+      {
+        "seed": 42,
+        "pass_rate": 100.0,
+        "passed": 148,
+        "total": 148,
+        "syntax_rate": 100.0,
+        "schema_rate": 100.0,
+        "mean_reward": 1.0,
+        "elapsed_s": 142.2,
+        "per_family": {
+          "cohort_retention_rate": 100.0,
+          "double_entry_ledger_audit": 100.0,
+          "gaps_and_islands_streaks": 100.0,
+          "outer_join_anti_null_trap": 100.0,
+          "recursive_bom_rollup": 100.0,
+          "rolling_window_anomaly": 100.0,
+          "temporal_concurrency_sweep": 100.0,
+          "window_top_k_cumulative_share": 100.0
+        },
+        "sample_failures": []
+      },
+      {
+        "seed": 1337,
+        "pass_rate": 100.0,
+        "passed": 148,
+        "total": 148,
+        "syntax_rate": 100.0,
+        "schema_rate": 100.0,
+        "mean_reward": 1.0,
+        "elapsed_s": 140.6,
+        "per_family": {
+          "cohort_retention_rate": 100.0,
+          "double_entry_ledger_audit": 100.0,
+          "gaps_and_islands_streaks": 100.0,
+          "outer_join_anti_null_trap": 100.0,
+          "recursive_bom_rollup": 100.0,
+          "rolling_window_anomaly": 100.0,
+          "temporal_concurrency_sweep": 100.0,
+          "window_top_k_cumulative_share": 100.0
+        },
+        "sample_failures": []
+      },
+      {
+        "seed": 2026,
+        "pass_rate": 100.0,
+        "passed": 148,
+        "total": 148,
+        "syntax_rate": 100.0,
+        "schema_rate": 100.0,
+        "mean_reward": 1.0,
+        "elapsed_s": 139.9,
+        "per_family": {
+          "cohort_retention_rate": 100.0,
+          "double_entry_ledger_audit": 100.0,
+          "gaps_and_islands_streaks": 100.0,
+          "outer_join_anti_null_trap": 100.0,
+          "recursive_bom_rollup": 100.0,
+          "rolling_window_anomaly": 100.0,
+          "temporal_concurrency_sweep": 100.0,
+          "window_top_k_cumulative_share": 100.0
+        },
+        "sample_failures": []
+      }
+    ]
+  },
+  "gcap_base": {
+    "model": "google/gemma-4-E4B-it",
+    "adapter": null,
+    "elapsed_s": 111.4,
+    "gsm8k": {
+      "passed": 30,
+      "total": 50,
+      "pct": 60.0
+    },
+    "arc_challenge": {
+      "passed": 44,
+      "total": 50,
+      "pct": 88.0
+    },
+    "instruction_following": {
+      "passed": 15,
+      "total": 16,
+      "pct": 93.75
+    },
+    "tool_use": {
+      "passed": 12,
+      "total": 12,
+      "pct": 100.0
+    },
+    "macro_avg_pct": 85.44
+  },
+  "gcap_tuned": {
+    "model": "google/gemma-4-E4B-it",
+    "adapter": "/tmp/halo_ft_ft-gemma/checkpoints/sqlproof-gemma4-e4b-lora/checkpoint-108",
+    "elapsed_s": 164.1,
+    "gsm8k": {
+      "passed": 30,
+      "total": 50,
+      "pct": 60.0
+    },
+    "arc_challenge": {
+      "passed": 42,
+      "total": 50,
+      "pct": 84.0
+    },
+    "instruction_following": {
+      "passed": 15,
+      "total": 16,
+      "pct": 93.75
+    },
+    "tool_use": {
+      "passed": 12,
+      "total": 12,
+      "pct": 100.0
+    },
+    "macro_avg_pct": 84.44
+  }
+}
