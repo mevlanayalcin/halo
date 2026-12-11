@@ -102,7 +102,13 @@ agents:
 notes: 'Zero-contamination split verified with SHA-256 exact overlap=0, family overlap=0, conceptual-family overlap=0 (2 synthetic
   families adjacent to eval families were purged prior to clean expansion and retrain from scratch: 769 pure rows across 115
   families), and user-prompt max 5-gram Jaccard=0.1209. Trained with unmodified Halo 1.3.0 sft.py on 1x NVIDIA RTX 6000 PRO
-  (96 GB).'
+  (96 GB). SD convention disclosure: all +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_inkling/evaluate.py)
+  computed on the 2-dp rounded per-seed pass rates (base 0.99% ddof=0 / 1.21% sample ddof=1; selected v4-pure 2.95% ddof=0
+  / 3.61% sample ddof=1). Intermediate ablations (v1, v3-pure) are historical training-log records without standalone committed
+  JSONs. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cyk_context_free_grammar_membership_parser:
+  0.00% -> 33.33%; johnsons_all_pairs_shortest_paths_reweighting: 0.00% -> 42.42%; kahn_lexicographic_dag_and_feedback_arc_check:
+  30.77% -> 92.31%; simplex_dual_feasibility_and_sensitivity: 0.00% -> 40.00%; suffix_automaton_distinct_substrings_and_lcs:
+  0.00% -> 33.33%; tarjan_biconnected_components_and_bridges: 3.03% -> 78.79%.'
 limitations: '4-pillar GC macro exact fractions: Base = 393/800 = 49.125% (exact terminating; rounds to 49.12% via round-half-to-even;
   committed in competition/results/gc_base.json), Tuned = 14095/24000 = 58.729166...% (repeating; rounds to 58.73%; committed
   inside competition/results/eval_v4_pure_3seed.json -> gcap_final). Unrounded delta = +2305/24000 = +9.604166... pp (rounds
@@ -111,7 +117,14 @@ limitations: '4-pillar GC macro exact fractions: Base = 393/800 = 49.125% (exact
   artifacts (3 files): competition/results/eval_base_3seed.json (9.03%), competition/results/eval_v4_pure_3seed.json (62.50%
   & gcap_final 58.73%), and competition/results/gc_base.json (49.12%). Legacy JSON tag disclosure: immutable historical artifact
   competition/results/eval_v4_pure_3seed.json contains the legacy run-tag string ''BLIND_PURE_ft-inkling'' from initial harness
-  logging; as stated above, eval.jsonl is a disjoint held-out checkpoint-selection split (not a blind final evaluation).'
+  logging; as stated above, eval.jsonl is a disjoint held-out checkpoint-selection split (not a blind final evaluation). SD
+  convention disclosure: all +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_inkling/evaluate.py)
+  computed on the 2-dp rounded per-seed pass rates (base 0.99% ddof=0 / 1.21% sample ddof=1; selected v4-pure 2.95% ddof=0
+  / 3.61% sample ddof=1). Intermediate ablations (v1, v3-pure) are historical training-log records without standalone committed
+  JSONs. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cyk_context_free_grammar_membership_parser:
+  0.00% -> 33.33%; johnsons_all_pairs_shortest_paths_reweighting: 0.00% -> 42.42%; kahn_lexicographic_dag_and_feedback_arc_check:
+  30.77% -> 92.31%; simplex_dual_feasibility_and_sensitivity: 0.00% -> 40.00%; suffix_automaton_distinct_substrings_and_lcs:
+  0.00% -> 33.33%; tarjan_biconnected_components_and_bridges: 3.03% -> 78.79%.'
 extra:
   model: thinkingmachines/Inkling-2-Mini
   train_examples: '769'
