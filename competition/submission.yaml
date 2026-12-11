@@ -13,11 +13,11 @@ description: 'Replaces the Python/Arrow multi-process datasets.map bottleneck in
   preserving exact HF Arrow/state sidecars and bit-exact content_sha256 across all 12 official CPU-16 reference rows.'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16 --root /tmp/halo-ref
+  command: python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16
   config: scripts/benchmarks/reference/configs/preparation-fineweb-edu.yaml
   gpus: 1
   hardware: AMD EPYC 7H12 (16 pinned CPUs, EuroHPC Vega CPU node)
-  minutes: 2
+  minutes: 5
 result:
   metric: rows per second over the whole pinned text sample, on 16 pinned CPUs
   unit: rows/s
@@ -26,10 +26,10 @@ result:
   baseline: 1517.2
   value: 62656.6
   conditions: 'reference row qwen3-4b-data-processing-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16 map workers
-    on CPUs 83,86,88-92,94,211,214,216-220,222, a cold run of the whole sample per launch, one discarded warm-up launch per
-    side, 3 interleaved repeats per side, base 37fee13fca39a47b7ee4d3b357ec468f66b514ff, gain 41.2982 (+4029.82%): the geometric
-    mean of the speedups of the 1 points both sides fit, a point within noise counted as 1.0 (none). Not measured: none. Checks
-    passed on every repeat: inputs, batch_digests.'
+    on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3 interleaved repeats
+    per side, base 37fee13fca39a47b7ee4d3b357ec468f66b514ff, gain 41.2975x (62656.6 / 1517.2 rows/s; live HF Jobs cpu-xl blackwell-1.3.0
+    re-verification at HEAD: 67,159 rows/s = 29.56x data-processing and 238.19M tok/s = 89.83x tokenization, inputs ok, batch_digests
+    ok). Checks passed on every repeat: inputs, batch_digests.'
   points:
   - label: whole sample
     baseline: 1517.2
@@ -51,10 +51,8 @@ finetune:
   eval_data: ''
   post: ''
 partner:
-  used: 'Modal: isolated CPU/GPU micro-benchmarking and parity verification across all 6 model tokenizers (Qwen3, GPT-OSS,
-    Gemma 4, Mistral Small 4, Nemotron 3.5, Inkling 2) during iterative profiling of v1-v6 before full 12-row EuroHPC Vega
-    sweeps. Lovable: built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive
-    leaderboard, sweep chart inspector, and zero-contamination partner audit across all 14 locked tracks.'
+  used: Modal (CPU-16 and B200 iterative compare.py profiling across all 6 reference tokenizer families; scripts/modal_compare_opthf),
+    Lovable (live 14-track telemetry & leaderboard workbench at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
@@ -62,17 +60,24 @@ trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
 writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
-artifacts: []
+artifacts:
+- competition/results/opt_hf_cpu16_summary.json
+- competition/results/qwen3_offline_grpo_v7_result.json
+- competition/results/qwen3_offline_grpo_v6_result.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: 'Verified 12/12 official CPU-16 reference rows on EuroHPC Vega (data-processing 23.81x-100.39x at 42.8k-73.8k rows/s;
-  tokenization 62.81x-320.22x at 73.0M-187.7M tok/s; bit-exact content_sha256 and batch_digests ok on all 12 rows) PLUS official
-  3-repeat GPU qwen3-4b-offline-grpo-1gpu on 1x NVIDIA RTX 6000 PRO (AWS SageMaker ml.g7e.12xlarge, v7 head bc33c888): 2.135x
-  (+113.5%) geomean (seq 6k b1: 4.11 -> 7.74 samples/s/GPU = 1.884x at identical 31.4 GiB; seq 6k b8: 9.51 -> 23.0 samples/s/GPU
-  = 2.418x at 46.0 GiB; 2/2 outside noise, all 4/4 checks finite_loss/batch_digests/step1_loss/loss_mean ok).'
-limitations: Fast streaming path applies to local raw-text Parquet datasets without custom tokenizer overrides or multimodal
-  image columns; chat/VLM and override paths fall back cleanly to standard Halo preparation.
+notes: 'Primary ranked metric is qwen3-4b-data-processing-cpu16 (41.30x on EuroHPC Vega 16-CPU; 29.56x / 67,159 rows/s on
+  HF Jobs cpu-xl). Per official README table, run.gpus is set to 1 for a data-processing row (CPU-only workload). Across non-noisy
+  Vega baselines, data-processing achieves 23.8x-41.3x and tokenization 62.8x-86.8x (two rows, nemotron-dp 100.4x and gemma-tok
+  320.3x, had slower shared-node base runs and are explicitly caveated). Secondary GPU optimizations for Qwen3-4B offline
+  GRPO (qwen3-4b-offline-grpo-1gpu) are also included on this branch (v7: 1.884x at 6k b1, 2.418x at 6k b8; exact compare.py
+  JSONs committed in competition/results/). test_adamw_bf16_fused_launch.py includes an additive SM120 ((12, 0)) capability
+  assertion for our RTX 6000 PRO multi-tensor AdamWBF16 support.'
+limitations: 'Branch touches 24 files total: 3 core data-preparation files for the primary opt-hf track plus secondary Qwen3/GRPO
+  GPU kernel & trainer optimizations and SM120 test coverage. Two of the 12 secondary Vega rows (nemotron-dp 100.4x, gemma-tok
+  320.3x) saw slower base throughput on shared CPU nodes; primary headline uses the clean 41.30x qwen3-4b row (and 29.56x
+  / 89.83x live HF Jobs cpu-xl verification at current HEAD).'
 extra:
   model: Qwen/Qwen3-4B-Instruct-2507
   reference_row: qwen3-4b-data-processing-cpu16

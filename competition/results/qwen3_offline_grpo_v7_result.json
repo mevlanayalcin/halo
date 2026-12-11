@@ -1,0 +1,369 @@
+{
+  "row": "qwen3-4b-offline-grpo-1gpu",
+  "method": "grpo-offline",
+  "launcher": "python",
+  "unit": "samples",
+  "model": {
+    "id": "Qwen/Qwen3-4B-Instruct-2507",
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554"
+  },
+  "cpus_pinned": null,
+  "warm_up": "point",
+  "base_commit": "37fee13fca39a47b7ee4d3b357ec468f66b514ff",
+  "head_commit": "f4073bc6ae6698e60b128870a7e133d4bcfe1a27",
+  "head": {
+    "commit": "f4073bc6ae6698e60b128870a7e133d4bcfe1a27",
+    "modified": false,
+    "changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "head_changed_during_run": false,
+  "config": "scripts/benchmarks/reference/configs/qwen3-4b-offline-grpo-1gpu.yaml",
+  "kit": {
+    "scripts/benchmarks/reference/compare.py": {
+      "head": "e3eb61ee95a1f9976fe4c6fa3c48e31bfaa6fee0a0739c854438d6dcb4cbeaf2",
+      "base": "e3eb61ee95a1f9976fe4c6fa3c48e31bfaa6fee0a0739c854438d6dcb4cbeaf2"
+    },
+    "scripts/benchmarks/reference/rows.py": {
+      "head": "760f881f23db1ede9c0a21708ca598f7cda6d32f4bcecda1d50ce3fcf8c19940",
+      "base": "760f881f23db1ede9c0a21708ca598f7cda6d32f4bcecda1d50ce3fcf8c19940"
+    },
+    "scripts/benchmarks/reference/provenance.py": {
+      "head": "936abff5c178d978b378aed7ce4ba600810cd8bbc6defe8cb1c5a99e424a5c8b",
+      "base": "936abff5c178d978b378aed7ce4ba600810cd8bbc6defe8cb1c5a99e424a5c8b"
+    },
+    "scripts/benchmarks/reference/launching.py": {
+      "head": "64df16b407aae775ebebaab3652105cae1c18a2d09a74da834053cd134acc0a2",
+      "base": "64df16b407aae775ebebaab3652105cae1c18a2d09a74da834053cd134acc0a2"
+    },
+    "scripts/benchmarks/reference/judging.py": {
+      "head": "9c264a14fd3ab4725260dfc571d1169556bf2efd1415e9d5411c67b224b3ef0d",
+      "base": "9c264a14fd3ab4725260dfc571d1169556bf2efd1415e9d5411c67b224b3ef0d"
+    },
+    "scripts/benchmarks/reference/recording.py": {
+      "head": "16f0219325679e378c1dd8e7b9c495f4e874fce2b499f6d552c6ff5c43579ec8",
+      "base": "16f0219325679e378c1dd8e7b9c495f4e874fce2b499f6d552c6ff5c43579ec8"
+    },
+    "scripts/benchmarks/reference/data.py": {
+      "head": "6612ccef1a3e1f726aaf0b6d9534cae97c51023ac8757ce21a0f581508c74ef8",
+      "base": "6612ccef1a3e1f726aaf0b6d9534cae97c51023ac8757ce21a0f581508c74ef8"
+    },
+    "scripts/benchmarks/reference/canonical.py": {
+      "head": "334a061279052b0dcccd49f5812c45c4071773c7648d0c2396c847d108c415ec",
+      "base": "334a061279052b0dcccd49f5812c45c4071773c7648d0c2396c847d108c415ec"
+    },
+    "scripts/benchmarks/reference/preference_data.py": {
+      "head": "c7ba841ee4e64ef36878e51173814565fc6e4b5efada06509e70ab75fbfa29e8",
+      "base": "c7ba841ee4e64ef36878e51173814565fc6e4b5efada06509e70ab75fbfa29e8"
+    },
+    "scripts/benchmarks/reference/labelled_data.py": {
+      "head": "5f805ca7d197b885c8a89590a7e0ab9441c137e8d6f9771527d6178c18db50bc",
+      "base": "5f805ca7d197b885c8a89590a7e0ab9441c137e8d6f9771527d6178c18db50bc"
+    },
+    "scripts/benchmarks/reference/rollouts.py": {
+      "head": "94ac934bc24f882aed3ab40bf56e43b8715d9045ec13da1824cb1867c8875a47",
+      "base": "94ac934bc24f882aed3ab40bf56e43b8715d9045ec13da1824cb1867c8875a47"
+    },
+    "scripts/benchmarks/reference/preparation.py": {
+      "head": "87d0078ca92f6e325ff0c24ee74c8b5c9f8353a07e3cd306bf5de746d509f413",
+      "base": "87d0078ca92f6e325ff0c24ee74c8b5c9f8353a07e3cd306bf5de746d509f413"
+    },
+    "scripts/benchmarks/reference/rl_metrics.py": {
+      "head": "42f6de184b6e1bc6ca88806fdbfbe95035e30c7a191ad3b22b329425c3470f65",
+      "base": "42f6de184b6e1bc6ca88806fdbfbe95035e30c7a191ad3b22b329425c3470f65"
+    },
+    "scripts/benchmarks/reference/rows.yaml": {
+      "head": "8e7d7a824e3634ca58bef528485d2b064b61a607b64bbaee5ac2d7fe969fe79c",
+      "base": "8e7d7a824e3634ca58bef528485d2b064b61a607b64bbaee5ac2d7fe969fe79c"
+    },
+    "tests/common/equivalence/revisions.py": {
+      "head": "34a84b78f94219ccbb5ab2322cba199fb55440cf31d5eed713fb4a019c9def56",
+      "base": "34a84b78f94219ccbb5ab2322cba199fb55440cf31d5eed713fb4a019c9def56"
+    },
+    "tests/common/ports.py": {
+      "head": "d16162ddf249b2407162d50b7ef5f47e7e6e5f07b422445e16ef374e32973507",
+      "base": "d16162ddf249b2407162d50b7ef5f47e7e6e5f07b422445e16ef374e32973507"
+    },
+    "scripts/benchmarks/reference/configs/qwen3-4b-offline-grpo-1gpu.yaml": {
+      "head": "3a15b9d5f0614b7600fb01f468a6f41c0806e65fef95142aa24b983c988fdd0f",
+      "base": "3a15b9d5f0614b7600fb01f468a6f41c0806e65fef95142aa24b983c988fdd0f"
+    }
+  },
+  "kit_modified": false,
+  "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "world_size": 1,
+  "versions": {
+    "cuda": "13.0",
+    "ngc_pytorch": "26.03",
+    "torch": "2.11.0+cu130",
+    "transformers": "5.24.1"
+  },
+  "data_sha256": {
+    "6144": "41fa6a12783ba30cac5276b7bb7eaa9315932d2f5ab6157a51f372f50841f5b5"
+  },
+  "repeats": 3,
+  "steps": 100,
+  "seed": 42,
+  "points_complete": true,
+  "points_missing": [],
+  "points_outside_row": [],
+  "row_points": [
+    {
+      "key": "6144x1",
+      "measured": "6144x1",
+      "label": "seq 6k, batch 1"
+    },
+    {
+      "key": "6144x8",
+      "measured": "6144x8",
+      "label": "seq 6k, batch 8"
+    }
+  ],
+  "max_batch": [],
+  "points": [
+    {
+      "point": "seq 6k, batch 1",
+      "key": "6144x1",
+      "fit_problems": [],
+      "base_fits": true,
+      "base_peak_allocated_gib": 31.43467426300049,
+      "head_fits": true,
+      "head_peak_allocated_gib": 31.43467426300049,
+      "base_rate": 4.106924013806626,
+      "base_repeats": [
+        4.106924013806626,
+        4.151165059289052,
+        4.058971128284743
+      ],
+      "base_time_to_first_step_s": 41.07425379753113,
+      "base_launches": [
+        {
+          "samples_per_second_per_gpu": 4.106924013806626,
+          "peak_mem_allocated_gib": 31.43467426300049,
+          "peak_mem_reserved_gib": 32.037109375,
+          "time_to_first_step_s": 42.22624325752258,
+          "step1_loss": 0.8720889687538147,
+          "loss_mean": 0.009908249056098438,
+          "grad_norm_median": 2.25,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x1/base-1"
+        },
+        {
+          "samples_per_second_per_gpu": 4.151165059289052,
+          "peak_mem_allocated_gib": 31.43467426300049,
+          "peak_mem_reserved_gib": 32.037109375,
+          "time_to_first_step_s": 41.07425379753113,
+          "step1_loss": 0.8720889687538147,
+          "loss_mean": 0.010108144144819241,
+          "grad_norm_median": 2.34375,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x1/base-2"
+        },
+        {
+          "samples_per_second_per_gpu": 4.058971128284743,
+          "peak_mem_allocated_gib": 31.43467426300049,
+          "peak_mem_reserved_gib": 32.037109375,
+          "time_to_first_step_s": 40.61830425262451,
+          "step1_loss": 0.8720889687538147,
+          "loss_mean": 0.010264712150650794,
+          "grad_norm_median": 2.296875,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x1/base-3"
+        }
+      ],
+      "head_rate": 7.737878177134174,
+      "head_repeats": [
+        7.739418766379237,
+        7.737878177134174,
+        7.715784273582615
+      ],
+      "head_time_to_first_step_s": 42.00640845298767,
+      "head_launches": [
+        {
+          "samples_per_second_per_gpu": 7.739418766379237,
+          "peak_mem_allocated_gib": 31.43467426300049,
+          "peak_mem_reserved_gib": 32.537109375,
+          "time_to_first_step_s": 42.77144169807434,
+          "step1_loss": 0.8724380135536194,
+          "loss_mean": 0.009876055398372689,
+          "grad_norm_median": 2.316405773162842,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x1/head-1"
+        },
+        {
+          "samples_per_second_per_gpu": 7.737878177134174,
+          "peak_mem_allocated_gib": 31.43467426300049,
+          "peak_mem_reserved_gib": 32.458984375,
+          "time_to_first_step_s": 42.00640845298767,
+          "step1_loss": 0.8724380135536194,
+          "loss_mean": 0.009990984442258122,
+          "grad_norm_median": 2.3496944904327393,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x1/head-2"
+        },
+        {
+          "samples_per_second_per_gpu": 7.715784273582615,
+          "peak_mem_allocated_gib": 31.43467426300049,
+          "peak_mem_reserved_gib": 32.537109375,
+          "time_to_first_step_s": 41.03863573074341,
+          "step1_loss": 0.8724380135536194,
+          "loss_mean": 0.010280863654733909,
+          "grad_norm_median": 2.3249924182891846,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x1/head-3"
+        }
+      ],
+      "noise_margin": 0.027255198090593187,
+      "within_noise": false,
+      "speedup": 1.8841055133041258,
+      "checks": {
+        "finite_loss": {
+          "pass": true,
+          "problems": []
+        },
+        "batch_digests": {
+          "pass": true,
+          "problems": []
+        },
+        "step1_loss": {
+          "head": [
+            0.8724380135536194,
+            0.8724380135536194,
+            0.8724380135536194
+          ],
+          "band": [
+            0.8633680790662766,
+            0.8808098584413528
+          ],
+          "outside": [],
+          "pass": true
+        },
+        "loss_mean": {
+          "pass": true,
+          "outside": []
+        }
+      }
+    },
+    {
+      "point": "seq 6k, batch 8",
+      "key": "6144x8",
+      "fit_problems": [],
+      "base_fits": true,
+      "base_peak_allocated_gib": 31.434839248657227,
+      "head_fits": true,
+      "head_peak_allocated_gib": 45.96510982513428,
+      "base_rate": 9.505754543304882,
+      "base_repeats": [
+        9.501373952237504,
+        9.505754543304882,
+        9.507206279940513
+      ],
+      "base_time_to_first_step_s": 42.40848422050476,
+      "base_launches": [
+        {
+          "samples_per_second_per_gpu": 9.501373952237504,
+          "peak_mem_allocated_gib": 31.434839248657227,
+          "peak_mem_reserved_gib": 34.94921875,
+          "time_to_first_step_s": 43.08842754364014,
+          "step1_loss": 0.11496912688016891,
+          "loss_mean": -0.10812809957765193,
+          "grad_norm_median": 2.328125,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x8/base-1"
+        },
+        {
+          "samples_per_second_per_gpu": 9.505754543304882,
+          "peak_mem_allocated_gib": 31.434839248657227,
+          "peak_mem_reserved_gib": 34.94921875,
+          "time_to_first_step_s": 42.40848422050476,
+          "step1_loss": 0.11496912688016891,
+          "loss_mean": -0.10827673086190992,
+          "grad_norm_median": 2.265625,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x8/base-2"
+        },
+        {
+          "samples_per_second_per_gpu": 9.507206279940513,
+          "peak_mem_allocated_gib": 31.434839248657227,
+          "peak_mem_reserved_gib": 34.94921875,
+          "time_to_first_step_s": 41.80529546737671,
+          "step1_loss": 0.11496912688016891,
+          "loss_mean": -0.10829774232938735,
+          "grad_norm_median": 2.296875,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x8/base-3"
+        }
+      ],
+      "head_rate": 22.987380134527537,
+      "head_repeats": [
+        22.987380134527537,
+        22.965094238824552,
+        22.99112635929961
+      ],
+      "head_time_to_first_step_s": 42.06060576438904,
+      "head_launches": [
+        {
+          "samples_per_second_per_gpu": 22.987380134527537,
+          "peak_mem_allocated_gib": 45.96510982513428,
+          "peak_mem_reserved_gib": 46.388671875,
+          "time_to_first_step_s": 42.72767210006714,
+          "step1_loss": 0.1147586777806282,
+          "loss_mean": -0.10838663623952824,
+          "grad_norm_median": 2.3551383018493652,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x8/head-1"
+        },
+        {
+          "samples_per_second_per_gpu": 22.965094238824552,
+          "peak_mem_allocated_gib": 45.96510982513428,
+          "peak_mem_reserved_gib": 46.447265625,
+          "time_to_first_step_s": 41.91648888587952,
+          "step1_loss": 0.1147586777806282,
+          "loss_mean": -0.10810025759168308,
+          "grad_norm_median": 2.322225570678711,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x8/head-2"
+        },
+        {
+          "samples_per_second_per_gpu": 22.99112635929961,
+          "peak_mem_allocated_gib": 45.96510982513428,
+          "peak_mem_reserved_gib": 46.408203125,
+          "time_to_first_step_s": 42.06060576438904,
+          "step1_loss": 0.1147586777806282,
+          "loss_mean": -0.10824577087734008,
+          "grad_norm_median": 2.316282033920288,
+          "dir": "/opt/ml/work/ref_root/arm0/results/qwen3-4b-offline-grpo-1gpu/6144x8/head-3"
+        }
+      ],
+      "noise_margin": 0.01,
+      "within_noise": false,
+      "speedup": 2.418259384860518,
+      "checks": {
+        "finite_loss": {
+          "pass": true,
+          "problems": []
+        },
+        "batch_digests": {
+          "pass": true,
+          "problems": []
+        },
+        "step1_loss": {
+          "head": [
+            0.1147586777806282,
+            0.1147586777806282,
+            0.1147586777806282
+          ],
+          "band": [
+            0.11381943561136723,
+            0.1161188181489706
+          ],
+          "outside": [],
+          "pass": true
+        },
+        "loss_mean": {
+          "pass": true,
+          "outside": []
+        }
+      }
+    }
+  ],
+  "verdict": {
+    "gain": 2.13453878850096,
+    "points_measured": 2,
+    "points_outside_noise": 2,
+    "points_fit_on_head_only": [],
+    "failed": [],
+    "pass": true
+  },
+  "wall_seconds": 1355.0,
+  "launch_seconds": 1331.3,
+  "launches": 16
+}

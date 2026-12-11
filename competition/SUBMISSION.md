@@ -8,7 +8,7 @@
 
 ## Summary of Changes
 
-All edits are contained in `halo/data/preprocessed/fast_prep_engine.py`, `halo/data/preprocessed/preparation.py`, and `halo/data/preprocessed/prepare_dataset_tool.py` (`0` changes to `scripts/benchmarks/reference/`):
+Primary `opt-hf` data-preparation edits live in `halo/data/preprocessed/fast_prep_engine.py`, `halo/data/preprocessed/preparation.py`, and `halo/data/preprocessed/prepare_dataset_tool.py` (with secondary Qwen3/GRPO GPU kernel & trainer files and additive SM120 `AdamWBF16` test coverage making up the full 24-file diff; `0` changes to `scripts/benchmarks/reference/`):
 
 1. **Direct Rust Parquet streaming & immutable snapshot cache (`fast_prep_engine.py`):**
    - Streams local `.parquet` text columns directly through `gigatoken.ParquetFileSource`, bypassing intermediate Arrow string materialization and Python multiprocessing IPC.
@@ -52,7 +52,7 @@ In addition to the 12 CPU-16 preparation/tokenization rows above, our GPU toolki
 
 | Point | Base (`37fee13f`) | v6 Head (`1f7a4c89`) | **v7 Head (`bc33c888`)** | **Speedup** | Base GiB | Head GiB |
 |---|---:|---:|---:|---:|---:|---:|
-| `seq 6k, batch 1` | 4.11 samples/s/GPU | 7.94 (`1.693x`) | **7.74 samples/s/GPU** | **1.884x (+88.4%)** | 31.4 | **31.4** |
+| `seq 6k, batch 1` | 4.11 samples/s/GPU | 7.94 (`1.697x`) | **7.74 samples/s/GPU** | **1.884x (+88.4%)** | 31.4 | **31.4** |
 | `seq 6k, batch 8` | 9.51 samples/s/GPU | 22.9 (`2.412x`) | **23.0 samples/s/GPU** | **2.418x (+141.8%)** | 31.4 | **46.0** |
 | **Geometric mean (2/2 outside noise)** | -- | 2.021x | **2.135x (+113.5%)** | **2.135x (+113.5%)** | -- | -- |
 
@@ -75,3 +75,11 @@ Unit tests: 132 passed on CPU (`tests/cpu/data/` + `test_reference_preparation.p
 ## Acknowledgment
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
+
+
+### Exact Single-Point `run.command`, Artifacts & Clarifications
+
+- **Manifest `run.command` (matches `competition/submission.yaml`):** `python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16` (full 3-repeat comparison: `python scripts/benchmarks/reference/compare.py run qwen3-4b-data-processing-cpu16 --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3`).
+- **Exact GPU table note:** In `qwen3-4b-offline-grpo-1gpu` (`competition/results/qwen3_offline_grpo_v6_result.json` & `v7_result.json`), v6 measured `4.663 -> 7.914 samples/s` (`1.697x` at 6k b1) and v7 measured `4.107 -> 7.738 samples/s` (`1.884x` at 6k b1, `9.506 -> 22.987` = `2.418x` at 6k b8); base peak VRAM is `31.43 GiB` at both b1 and b8 because base accumulates micro-batches of 1.
+- **Noisy-baseline caveat:** Non-noisy EuroHPC Vega rows span `23.8x–41.3x` (data-processing) and `62.8x–86.8x` (tokenization); `nemotron-dp` (`100.4x`) and `gemma-tok` (`320.3x`) had slower shared-node base runs. Live HF Jobs `cpu-xl` re-verification at current HEAD hit `67,159 rows/s` (`29.56x`) and `238.19M tok/s` (`89.83x`) with `inputs ok, batch_digests ok`.
+- **Committed artifacts:** `competition/results/opt_hf_cpu16_summary.json`, `competition/results/qwen3_offline_grpo_v7_result.json`, `competition/results/qwen3_offline_grpo_v6_result.json`.
