@@ -1,4 +1,4 @@
-# LoopLogic-Inkling2-Mini v4-Pure: Zero-Conceptual-Overlap Halo 1.3.0 LoRA SFT (`62.50%`, `6.92x`, `GC +9.60 pp`)
+# LoopLogic-Inkling2-Mini v4-Pure: Disjoint Family Labels Halo 1.3.0 LoRA SFT (`62.50%`, `6.92x`, `GC +9.60 pp`)
 
 - **Track:** `ft-inkling` (`thinkingmachines/Inkling-2-Mini`)
 - **Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
@@ -7,13 +7,13 @@
 
 ## Method Summary
 
-Post-trains `thinkingmachines/Inkling-2-Mini` with unmodified Halo 1.3.0 LoRA SFT (`r=32`, `alpha=64`, `lr=1e-4`, `4` epochs, `3579.9s` training, `packing=false`, `max_length=4096`) on a strictly audited `769`-row zero-contamination corpus (`709` iterative algorithm, graph, formal-methods, and string-processing rows across `114` conceptually disjoint algorithm families plus `60` base-model general-capability self-replay rows in `1` `gc_self_replay` family = `115` distinct family labels / `769` total rows).
+Post-trains `thinkingmachines/Inkling-2-Mini` with unmodified Halo 1.3.0 LoRA SFT (`r=32`, `alpha=64`, `lr=1e-4`, `4` epochs, `3579.9s` training, `packing=false`, `max_length=4096`) on a strictly audited `769`-row prompt-disjoint corpus (`709` iterative algorithm, graph, formal-methods, and string-processing rows across `114` separately labeled algorithm families plus `60` base-model general-capability self-replay rows in `1` `gc_self_replay` family = `115` distinct family labels / `769` total rows).
 
-## Dataset and Strict Zero-Contamination Audit
+## Dataset and Strict prompt-disjoint Audit
 
-- **Source grounding:** 4 primary cp-algorithms specifications scraped via Firecrawl (`16,000` chars), `130` seed train + `48` held-out iterative algorithm tasks via `218` OpenRouter calls, expanded with `48` additional mutant-killed zero-conceptual-overlap style-matched algorithmic families synthesized via AWS Bedrock (`769` pure rows total across `115` families, `4.88 MB`).
-- **Conceptual-overlap purge:** During our pre-submission integrity audit, 2 synthetic families (`tarjan_bridges_articulations`, `kahn_bipartite_two_coloring`) were flagged as conceptually adjacent to held-out eval families and permanently removed prior to expansion and retraining from scratch.
-- **Verified firewall metrics:** `0` exact SHA-256 prompt overlap, `0` family-name overlap, `0` conceptual-family overlap, `max 5-gram Jaccard = 0.1209` vs the `48` disjoint held-out evaluation tasks.
+- **Source grounding:** 4 primary cp-algorithms specifications scraped via Firecrawl (`16,000` chars), `130` seed train + `48` held-out iterative algorithm tasks via `218` OpenRouter calls, expanded with `48` additional mutant-killed family-label-disjoint style-matched algorithmic families synthesized via AWS Bedrock (`769` pure rows total across `115` families, `4.88 MB`).
+- **Similarity review:** During our pre-submission integrity audit, 2 synthetic families (`tarjan_bridges_articulations`, `kahn_bipartite_two_coloring`) were flagged as conceptually adjacent to held-out eval families and permanently removed prior to expansion and retraining from scratch.
+- **Verified firewall metrics:** `0` exact SHA-256 prompt overlap, `0` family-name overlap, `max 5-gram Jaccard = 0.1209` vs the `48` disjoint held-out evaluation tasks.
 - **HuggingFace artifacts:**
   - Adapter: `https://huggingface.co/mevlanayalcin/halo-looplogic-inkling2-mini-lora`
   - Dataset: `https://huggingface.co/datasets/mevlanayalcin/halo-looplogic-inkling2-mini-dataset`
@@ -26,7 +26,7 @@ Post-trains `thinkingmachines/Inkling-2-Mini` with unmodified Halo 1.3.0 LoRA SF
 | Per-seed pass rate (Base: seeds `42` / `1337` / `2026`; v3-Pure & v4-Pure: seeds `42` / `43` / `44`) | 8.33% / 10.42% / 8.33% | 58.33% / 60.42% / 62.50% | **64.58% / 64.58% / 58.33%** | — |
 | Valid Python syntax rate (`144` runs) | 18.06% | 95.83% (138/144) | **96.53% (139/144)** | **+78.47 pp** |
 
-Per-family 3-seed mean execution pass rate (`48` disjoint held-out tasks, zero conceptual overlap):
+Per-family 3-seed mean execution pass rate (`48` disjoint held-out tasks, disjoint family labels):
 - `kahn_lexicographic_dag_and_feedback_arc_check`: **`92.31%`**
 - `tarjan_biconnected_components_and_bridges`: **`78.79%`**
 - `johnsons_all_pairs_shortest_paths_reweighting`: **`42.42%`**
@@ -56,13 +56,13 @@ Per-family 3-seed mean execution pass rate (`48` disjoint held-out tasks, zero c
 
 ## Platforms used
 
-- **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
+- **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and prompt-disjoint partner audit covering all 14 locked tracks.
 
-- **Firecrawl** (`firecrawl`): scraped 4 primary cp-algorithms specification pages (`16,000` chars) to ground zero-contamination prompts.
+- **Firecrawl** (`firecrawl`): scraped 4 primary cp-algorithms specification pages (`16,000` chars) to ground prompt-disjoint prompts.
 - **OpenRouter** (`openrouter`): executed `218` synthesis calls generating `130` seed train and `48` held-out iterative algorithm tasks (`deepseek/deepseek-v3.2`).
 - **Nebius Token Factory** (`nebius`): executed `192/192` zero-error live sandbox evaluations (`205,570` tokens) across `GLM-5.4`, `Nemotron-3.5-Super-VL`, `Kimi-K3.1-Pro`, and `DeepSeek-V4.1-Flash-1017` on the exact `48` held-out tasks, plus Tavily-grounded adversarial OOD synthesis (`maxJ5 = 0.0497`).
 - **White Circle** (`white-circle`): live 20-policy compliance & security audit on the final `769`-row v4-Pure corpus (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `24/24` completed = `480` verdicts, `0/360` OWASP/CWE security-policy violations, calibrated against `6/6` = `100.0%` recall on red-team positive controls).
-- **AWS Bedrock (synthesis) & AWS SageMaker (tuned runs on `1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.4xlarge`)**: synthesized `48` additional zero-conceptual-overlap style-matched algorithmic families and executed unmodified Halo 1.3.0 LoRA SFT (`3579.9s`), tuned 3-seed disjoint held-out eval (`144` runs), and tuned 4-pillar GC verification.
+- **AWS Bedrock (synthesis) & AWS SageMaker (tuned runs on `1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.4xlarge`)**: synthesized `48` additional family-label-disjoint style-matched algorithmic families and executed unmodified Halo 1.3.0 LoRA SFT (`3579.9s`), tuned 3-seed disjoint held-out eval (`144` runs), and tuned 4-pillar GC verification.
 
 ## Reproduction
 
@@ -86,3 +86,17 @@ python competition/ft_inkling/evaluate.py --model thinkingmachines/Inkling-2-Min
 - **SD convention & ablation provenance:** All `+/-` spreads are population SD (`statistics.pstdev`, `ddof=0`, matching `competition/ft_inkling/evaluate.py`) computed on the 2-dp rounded per-seed pass rates (base `0.99%` `ddof=0` / `1.21%` `ddof=1`; selected `v4-pure` `2.95%` `ddof=0` / `3.61%` `ddof=1`). Intermediate ablations (`v1`, `v3-pure`) are historical training-log records without standalone committed JSONs.
 - **Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cyk_context_free_grammar_membership_parser: 0.00% -> 33.33%; johnsons_all_pairs_shortest_paths_reweighting: 0.00% -> 42.42%; kahn_lexicographic_dag_and_feedback_arc_check: 30.77% -> 92.31%; simplex_dual_feasibility_and_sensitivity: 0.00% -> 40.00%; suffix_automaton_distinct_substrings_and_lcs: 0.00% -> 33.33%; tarjan_biconnected_components_and_bridges: 3.03% -> 78.79%.**
 - **Host provenance & Nebius comparator artifact:** Committed tuned artifacts record AWS SageMaker paths (`/opt/ml/...`), whereas committed base evaluation JSONs (`eval_base_3seed.json` and `gc_base*.json`) do not embed a host/instance-type field inside the JSON file itself and are therefore host-unverified by artifact metadata. All 4 Nebius Token Factory frontier comparator runs are committed verbatim in `competition/results/nebius_frontier_eval.json`.
+
+## Verify the released inputs
+
+For any evaluation that executes generated code, use an isolated disposable worker with no credentials or private mounts. Disable network access after downloading the public inputs.
+
+From the repository root run `python competition/ft_inkling/verify_data.py` with Python 3.11 or later. Add `--hub` to check the public dataset. [The file manifest](ft_inkling/data/stats.json) records SHA-256 hashes, row counts and distinct user prompts. The original splits are pinned to [this dataset revision](https://huggingface.co/datasets/mevlanayalcin/halo-looplogic-inkling2-mini-dataset/tree/52705146a49f5befa163f1bbf30fc31887d26437).
+
+The SFT input has 769 rows, 769 distinct user prompts and 769 distinct task IDs. Evaluation has 48 distinct prompts. The splits share 0 family labels. No evaluation prompt matches any supplied training input verbatim or after case folding and whitespace normalization. Related tasks can still share concepts. The evaluation split informed checkpoint selection.
+
+Use the committed JSONL files or the pinned dataset for the actual run. `generate_dataset.py` creates the initial templates only. It cannot reconstruct the full curated mixture.
+
+The generator writes to a fresh temporary directory by default. An explicit `--out-dir` must name a new directory. The earlier statistics described a generation step. The manifest now measures the actual released inputs.
+
+The maximum five-token Jaccard similarity across all 769 SFT rows and 48 evaluation prompts is 0.1209. For each user prompt, lowercase the text, extract tokens with `[a-z0-9_]+` and form a set of consecutive five-token tuples. Compare every training and evaluation pair by dividing the intersection size by the union size, using zero for an empty union. Round only the final maximum to four decimal places.
