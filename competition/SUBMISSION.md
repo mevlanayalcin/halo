@@ -42,7 +42,7 @@
 ## Platforms used
 
 - **Modal** (`modal`): B200 Triton numerical parity verification and relative-attention kernel profiling.
-- **AWS SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge`)**: Full 9-point official 3-repeat interleaved `compare.py` sweep (`2.981x` geomean, `4,992.1 tok/s` peak, `3.556x` at `1k b1`, `7/7` checks PASS on every point, `16k` unlocked at `3,913.4 tok/s`).
+- **AWS SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.12xlarge`)**: Full 9-point official 3-repeat interleaved `compare.py` sweep (`2.981x` geomean, `4,992.1 tok/s` peak, `3.556x` at `1k b1`, `7/7` checks PASS on all 7 paired points (`16k b1` unlocked, `32k b1` both-OOM), `16k` unlocked at `3,913.4 tok/s`).
 - **Lovable** (`lovable`): interactive live telemetry, cross-track benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
 
 ## Reproduction
@@ -54,3 +54,12 @@ python scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu -
 ## Acknowledgment
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
+
+
+### Exact `run.command`, Re-Verification & Committed Artifact
+
+- **Manifest `run.command` (single-point, ~8 min):** `python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --point 1024x8`
+- **Full 9-point 3-repeat command (~115 min):** `python scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3`
+- **Point clarification:** Peak speedup is `3.556x` at `1k b1` (`906.5 -> 3,223.6 tok/s`); peak throughput is `4,992.1 tok/s` at `1k b8` (`3.141x`). All `7/7` paired points pass all `7` official checks; `16k b1` is head-only unlocked (`3,913.4 tok/s`); `32k b1` OOMs on both sides.
+- **HEAD equivalence:** Post-`fe44aecc` cleanup was re-verified on live HF Jobs `rtx-pro-6000` (`blackwell-1.3.0`): `49/49` convention tests and `47` consecutive `compare.py` launches (`1k–16k`) passed with `0` errors.
+- **Committed artifact:** `competition/results/result.json`.

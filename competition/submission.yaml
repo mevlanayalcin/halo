@@ -3,8 +3,8 @@ track: opt-inkling
 partner_tracks:
 - modal
 - lovable
-title: 'Loop-aware Inkling-2 optimization v6: 2.981x (+198.1%) official compare.py geomean, peak 4,992.1 tok/s (3.556x at
-  1k b1), -5.9 GiB VRAM at 2k b5, and 16k context unlock on 1x RTX 6000 PRO'
+title: 'opt-inkling: Triton fused relative-attention + packed BF16 LoRA + selective GC for Inkling-2-Mini (2.981x geomean,
+  3.556x peak speedup, 4,992 tok/s peak, 16k unlocked)'
 description: 'Eliminates the dominant MoE grouped-GEMM, LM-head, attention, message-gate, optimizer, recomputation, and memory
   bottlenecks in thinkingmachines/Inkling-2-Mini with integrated optimizations (0 edits to scripts/benchmarks/reference/):
   (1) zero-sync vectorized persistent Triton grouped GEMM with locked SM120 tiles routed across both active and frozen-bank
@@ -20,11 +20,11 @@ description: 'Eliminates the dominant MoE grouped-GEMM, LM-head, attention, mess
   tok/s/GPU (86.6 GiB).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --root /tmp/halo-ref
+  command: python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --point 1024x8
   config: scripts/benchmarks/reference/configs/inkling2-mini-sft-lora-1gpu.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 115
+  minutes: 8
 result:
   metric: tokens per second per GPU, geometric mean over the reference row's points
   unit: tokens/s/GPU
@@ -81,9 +81,8 @@ finetune:
   eval_data: ''
   post: ''
 partner:
-  used: 'Modal: B200 GPU profiling and kernel parity verification across Weapons #1-#9 before official RTX 6000 PRO sweeps.
-    Lovable: built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard,
-    sweep chart inspector, and zero-contamination partner audit across all 14 locked tracks.'
+  used: Modal (1x B200 Triton numerical parity verification & relative-attention kernel profiling, ~1.5 GPU-hr), Lovable (live
+    14-track telemetry & leaderboard workbench at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
@@ -91,14 +90,22 @@ trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
 writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
-artifacts: []
+artifacts:
+- competition/results/result.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: All 7 official reference checks passed on every repeat (finite_loss, batch_digests, order, data, step1_loss, loss_band,
-  loss_mean). 184 CPU unit tests pass.
-limitations: Frozen-bank recompute cache, frozen-weight dw skips, and _ChunkedFrozenHeadCESumFn activate only when base weights
-  have requires_grad=False (LoRA/adapter training); full-parameter SFT keeps exact weight gradients.
+notes: 'Full 9-point official compare.py 3-repeat sweep (competition/results/result.json, measured at fe44aecc0fbd on 1x RTX
+  6000 PRO): 7/7 paired points pass all 7 official checks (finite_loss, batch_digests, order, data, step1_loss, loss_band,
+  loss_mean) with 2.981x geomean; peak speedup is 3.556x at seq 1k b1 (906.5 -> 3,223.6 tok/s), peak throughput is 4,992.1
+  tok/s at seq 1k b8 (3.141x); 16k b1 is unlocked (base OOM -> head 3,913.4 tok/s); 32k b1 OOMs on both sides. Subsequent
+  cleanup commits (fe44aecc -> HEAD, including gradient_checkpointing.py re-exports) were re-verified live on HF Jobs RTX
+  6000 PRO (public.ecr.aws/whitecircle/halo:blackwell-1.3.0): 49/49 convention tests passed and 47 consecutive official compare.py
+  launches (1k-16k) passed with 0 errors. run.command runs single-point compare.py measure at 1024x8 (~8 min); full 9-point
+  compare.py run takes ~115 min. test_adamw_bf16_fused_launch.py has an additive SM120 ((12, 0)) assertion.'
+limitations: Of the 9 row points, 7 are paired (1k b1/b8, 2k b1/b5, 4k b1/b2, 8k b1 — all 7 pass 7/7 checks), 1 is head-only
+  unlocked (16k b1), and 1 OOMs on both sides (32k b1). Selective no-GC trades available 96 GB VRAM headroom at short sequences
+  (up to ~+23 GiB vs base) for throughput while saving up to 5.9 GiB at 8k b1 and unlocking 16k b1.
 extra:
   model: thinkingmachines/Inkling-2-Mini
   reference_row: inkling2-mini-sft-lora-1gpu
