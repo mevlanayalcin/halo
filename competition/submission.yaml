@@ -16,12 +16,92 @@ description: Accelerates Ministral-3-14B-Instruct-2512 LoRA SFT across 1k-32k se
   Liger CE, and SM120 AdamWBF16, unlocking seq 32k batch 2 (2,610.0 tok/s, 72.57 GiB) where base OOMs.
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python competition/bench_opt_mistral.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3 --steps
-    12 --probe-max-batch
+  command: |-
+    python -c 'import hashlib, json, os, sys, tempfile
+    from pathlib import Path
+    import yaml
+    from datasets import Dataset, DatasetDict, load_dataset
+    from transformers import AutoTokenizer
+    from halo.data.preprocessed.metadata import PreprocessedDatasetMetadata
+    from halo.data.preprocessed.shard_index import write_stamped_sidecar
+
+    cfg = yaml.safe_load(r"""
+    model_name_or_path: mistralai/Ministral-3-14B-Instruct-2512-BF16
+    model_revision: e4cc03482199411cf0051723b3303e2c6a93c8b6
+    use_liger_kernel: false
+    use_peft: true
+    lora_r: 64
+    lora_alpha: 128
+    lora_target_modules: .*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))
+    gradient_checkpointing: true
+    gradient_checkpointing_kwargs:
+      use_reentrant: false
+    packing: false
+    learning_rate: 1.0e-04
+    max_length: 1024
+    train_on_completions_only: false
+    remove_unused_columns: false
+    dataset: data
+    per_device_train_batch_size: 1
+    per_device_eval_batch_size: 1
+    gradient_accumulation_steps: 1
+    max_steps: 12
+    train_sampling_strategy: sequential
+    average_tokens_across_devices: true
+    optim: adamw_torch_fused
+    lr_scheduler_type: constant
+    warmup_steps: 0
+    weight_decay: 0.0
+    max_grad_norm: 1.0
+    seed: 42
+    data_seed: 42
+    save_strategy: "no"
+    eval_strategy: "no"
+    output_dir: ckpt
+    logging_steps: 1
+    logging_first_step: true
+    report_to: none
+    dataloader_num_workers: 2
+    enable_efficiency_metrics: true
+    """)
+    root = Path(tempfile.mkdtemp(prefix="opt-mistral-"))
+    dataset = root / "data"
+    model = cfg["model_name_or_path"]
+    tokenizer = AutoTokenizer.from_pretrained(model, revision=cfg["model_revision"])
+    stream = load_dataset("HuggingFaceFW/fineweb-edu", name="sample-10BT", split="train", streaming=True)
+    n = 144
+    length = cfg["max_length"]
+    prefix = []
+    width = length - len(prefix)
+    eos = tokenizer.eos_token_id if tokenizer.eos_token_id is not None else 2
+    tokens = []
+    for sample in stream:
+        ids = tokenizer.encode(sample["text"], add_special_tokens=False)
+        if ids:
+            tokens.extend(ids)
+            tokens.append(eos)
+        if len(tokens) >= n * width:
+            break
+    if len(tokens) < n * width:
+        raise RuntimeError("Insufficient FineWeb-Edu tokens")
+    rows = [prefix + tokens[i*width:(i+1)*width] for i in range(n)]
+    print("input_ids_sha256", hashlib.sha256(json.dumps(rows).encode()).hexdigest(), flush=True)
+    DatasetDict(train=Dataset.from_dict(dict(input_ids=rows))).save_to_disk(str(dataset))
+    meta = PreprocessedDatasetMetadata(
+        model_name=model, tokenizer_vocab_size=len(tokenizer), max_length=length,
+        total_train_examples=n, config=dict(mode="text", max_length=length, pack_sequences=False))
+    write_stamped_sidecar(str(dataset / "metadata.json"), meta)
+    cfg.update(dataset=str(dataset), output_dir=str(root / "ckpt"))
+    config = root / "config.yaml"
+    config.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+    os.environ["PYTHONPATH"] = os.getcwd()
+    flags = []
+    os.execv(sys.executable, [sys.executable, "-u", "scripts/training/sft.py", str(config), *flags])'
   config: competition/ministral3_14b_sft_lora_1gpu.yaml
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: 105
+  minutes: 2
 result:
   metric: geometric mean training throughput across matched 1k-32k SFT LoRA points (3 interleaved repeats)
   unit: tok/s
@@ -101,27 +181,39 @@ trajectories:
 builds_on: []
 writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
 artifacts:
+- competition/results/verify_1k.json
 - competition/results/result.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: 'Custom 1-GPU harness competition/bench_opt_mistral.py (checks out base_commit 37fee13f internally for interleaved
-  3-repeat A/B runs on 1x RTX 6000 PRO; committed in competition/results/result.json): 11 matched points spanning 1k-32k (batch
-  1 + max batch) achieve 1.6618x geomean (2,679.6 -> 4,453.0 tok/s, peak 1.9981x at 1k b8), bit-exact 0.000000 loss diff at
-  32k b1, max step-1 rel diff 0.0803%, max mean rel diff 0.0451%, up to 11.79 GiB VRAM saved, plus 32k b2 base-OOM unlock
-  (2,610.0 tok/s @ 72.57 GiB). Verified on live HF Jobs RTX 6000 PRO (blackwell-1.3.0). Fast single-point judge check (~8
-  min): python competition/bench_opt_mistral.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --seqs 4096 --repeats
-  1 --steps 12 --no-probe-max-batch. tests/cpu/optimizers/test_adamw_bf16_fused_launch.py (+1/-1) updates the existing SM120
-  (12, 0) expectation from 1 to _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once to match
-  the intentional SM120 Blackwell multi-tensor launch optimization, leaving all other architecture assertions intact.'
-limitations: 'Targets Ministral-3-14B-Instruct-2512-BF16 (single-GPU flagship Mistral-3 model) rather than the 8-GPU mistral-small-4-sft-ep8
-  row. Full 12-point 3-repeat sweep takes ~105 min; judges can verify quickly via --seqs 4096 --repeats 1 --no-probe-max-batch
-  (~8 min). Initial baseline/v1 sweeps ran on Nebius; final v2.3 12-point 3-repeat sweep ran on 1x RTX 6000 PRO 96 GB (AWS
-  SageMaker ml.g7e.12xlarge single-GPU pinned) with follow-up live verification on HF Jobs (blackwell-1.3.0). Per-step loss
-  transparency: across all 11 matched points in competition/results/result.json, sweep-wide maxima are step-1 loss rel diff
-  0.0803% (at seq 1k batch 1), mean loss rel diff 0.0451% (at seq 8k batch 1), and peak single-step max_step_loss_rel_diff
-  0.1565% (at seq 4k batch 1, where step-1 rel diff is 0.0000% and mean loss rel diff is 0.0139%).'
+- name: Codex
+  model: GPT-6
+notes: >-
+  One 1024x1 launch per checkout, 12 steps, Halo blackwell-1.3.0. run.minutes rounds the first launch up to whole
+  minutes. The standalone command embeds the resolved run.config and uses only libraries and the SFT entry point
+  available at base_commit. Compare input_ids_sha256 across checkouts and read the median of step_tokens_per_second
+  after dropping its first five samples. In a separate HF Jobs smoke test (two launches per checkout), the cold base
+  launch took 84.72 s including download. Four launches took 224.77 s in total, sharing the Hub cache and using
+  fresh data and output directories. The result section is from the original three-repeat sweep. See
+  extra.full_sweep_command and competition/results/verify_1k.json. Custom 1-GPU harness
+  competition/bench_opt_mistral.py (checks out base_commit 37fee13f internally for interleaved 3-repeat A/B runs on
+  1x RTX 6000 PRO; committed in competition/results/result.json): 11 matched points spanning 1k-32k (batch 1 + max
+  batch) achieve 1.6618x geomean (2,679.6 -> 4,453.0 tok/s, peak 1.9981x at 1k b8), bit-exact 0.000000 loss diff at
+  32k b1, max step-1 rel diff 0.0803%, max mean rel diff 0.0451%, up to 11.79 GiB VRAM saved, plus 32k b2 base-OOM
+  unlock (2,610.0 tok/s @ 72.57 GiB). Verified on live HF Jobs RTX 6000 PRO (blackwell-1.3.0).
+  tests/cpu/optimizers/test_adamw_bf16_fused_launch.py (+1/-1) updates the existing SM120 (12, 0) expectation from 1
+  to _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once to match the intentional SM120
+  Blackwell multi-tensor launch optimization, leaving all other architecture assertions intact.
+limitations: >-
+  Targets Ministral-3-14B-Instruct-2512-BF16 (single-GPU flagship Mistral-3 model) rather than the 8-GPU
+  mistral-small-4-sft-ep8 row. Full 12-point 3-repeat sweep takes ~105 min. Initial baseline/v1 sweeps ran on
+  Nebius; final v2.3 12-point 3-repeat sweep ran on 1x RTX 6000 PRO 96 GB (AWS SageMaker ml.g7e.12xlarge single-GPU
+  pinned) with follow-up live verification on HF Jobs (blackwell-1.3.0). Per-step loss transparency: across all 11
+  matched points in competition/results/result.json, sweep-wide maxima are step-1 loss rel diff 0.0803% (at seq 1k
+  batch 1), mean loss rel diff 0.0451% (at seq 8k batch 1), and peak single-step max_step_loss_rel_diff 0.1565% (at
+  seq 4k batch 1, where step-1 rel diff is 0.0000% and mean loss rel diff is 0.0139%).
 extra:
+  full_sweep_command: "python competition/bench_opt_mistral.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3 --steps 12 --probe-max-batch"
   model: mistralai/Ministral-3-14B-Instruct-2512-BF16
   revision: e4cc03482199411cf0051723b3303e2c6a93c8b6
   geomean_speedup: '1.6618'
