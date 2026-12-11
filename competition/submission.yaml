@@ -8,8 +8,9 @@ partner_tracks:
 title: 'SQLProof-Gemma4-E4B: Halo 1.3.0 LoRA SFT achieving 100.00% 3-seed SQLite execution accuracy (+28.60 pp over base)
   with Modal 39-container RLVR verifier'
 description: Post-trains google/gemma-4-E4B-it text tower with official Halo 1.3.0 LoRA SFT on NVIDIA B200 over 359 100%-unique
-  SQLite3-verified analytical SQL queries (0 duplicates, 0% overlap, max 5-gram Jaccard 0.6491) tested across 3 adversarial
-  database fixtures per eval item (148 held-out items = 444 fixtures/seed, 1,332 across 3 seeds).
+  SQLite3-verified analytical SQL queries (0 duplicates, 0% exact prompt overlap; all 8 SQL query families shared across train
+  and eval, max 5-gram Jaccard 0.6491) tested across 3 adversarial database fixtures per eval item (148 held-out items = 444
+  fixtures/seed, 1,332 across 3 seeds).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_gemma/sft_gemma4_e4b_lora.yaml --seed=42
@@ -70,20 +71,20 @@ artifacts:
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: '100% unique dataset (359/359 unique train prompts, 0 duplicates, 0% exact overlap, max 5-gram Jaccard 0.6491 vs 148
-  eval items). Trained and verified on NVIDIA B200 with official Halo 1.3.0: 71.40% -> 100.00% (+28.60 pp) with -1.00 pp 4-pillar
-  general retention. Artifact notes for competition/results/eval_b200_3seed.json: train_seconds=343.4s is total script wall
-  time (model load + Trainer train_runtime=219.3s + save); keys hf_model_private/hf_dataset_private reflect initial private
-  creation before both repos were made public on Dec 7; gcap_base=85.44% -> gcap_tuned=84.44% (-1.00 pp) are recorded inside
-  the same artifact. SD convention disclosure: +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_gemma/evaluate.py)
-  computed on the 2-dp rounded per-seed pass rates in eval_b200_3seed.json (base 2.55% ddof=0 / 3.12% sample ddof=1; tuned
-  0.00% under both). SQL syntax & schema compliance (3-seed mean from eval_b200_3seed.json): base 86.94% ([85.14%, 88.51%,
-  87.16%]) -> tuned 100.00% (+13.06 pp). Evaluation / selection provenance: checkpoint-108 is the final epoch-6 checkpoint
-  (global_step=108, epoch=6.0) of a single 6-epoch Stage-1 Modal B200 LoRA SFT run (verified in competition/ft_gemma/sft_gemma4_e4b_lora.yaml
-  [num_train_epochs=6.0, packing=true, max_length=2048, per_device_train_batch_size=2, gradient_accumulation_steps=4, save_strategy=epoch,
-  save_total_limit=1, eval_strategy=''no''] and published mevlanayalcin/halo-sqlproof-gemma4-e4b-lora/trainer_state.json [epoch=6.0,
-  global_step=108, best_global_step=null, best_model_checkpoint=null]); the 148-task eval.jsonl was NOT used for multi-variant
-  checkpoint selection. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cohort_retention_rate:
+notes: '100% unique dataset (359/359 unique train prompts, 0 duplicates, 0% exact prompt overlap; all 8 SQL query families
+  shared across train and eval, max 5-gram Jaccard 0.6491 vs 148 eval items). Trained and verified on NVIDIA B200 with official
+  Halo 1.3.0: 71.40% -> 100.00% (+28.60 pp) with -1.00 pp 4-pillar general retention. Artifact notes for competition/results/eval_b200_3seed.json:
+  train_seconds=343.4s is total script wall time (model load + Trainer train_runtime=219.3s + save); keys hf_model_private/hf_dataset_private
+  reflect initial private creation before both repos were made public on Dec 7; gcap_base=85.44% -> gcap_tuned=84.44% (-1.00
+  pp) are recorded inside the same artifact. SD convention disclosure: +/- spreads are population SD (statistics.pstdev, ddof=0,
+  matching competition/ft_gemma/evaluate.py) computed on the 2-dp rounded per-seed pass rates in eval_b200_3seed.json (base
+  2.55% ddof=0 / 3.12% sample ddof=1; tuned 0.00% under both). SQL syntax & schema compliance (3-seed mean from eval_b200_3seed.json):
+  base 86.94% ([85.14%, 88.51%, 87.16%]) -> tuned 100.00% (+13.06 pp). Evaluation / selection provenance: checkpoint-108 is
+  the final epoch-6 checkpoint (global_step=108, epoch=6.0) of a single 6-epoch Stage-1 Modal B200 LoRA SFT run (verified
+  in competition/ft_gemma/sft_gemma4_e4b_lora.yaml [num_train_epochs=6.0, packing=true, max_length=2048, per_device_train_batch_size=2,
+  gradient_accumulation_steps=4, save_strategy=epoch, save_total_limit=1, eval_strategy=''no''] and published mevlanayalcin/halo-sqlproof-gemma4-e4b-lora/trainer_state.json
+  [epoch=6.0, global_step=108, best_global_step=null, best_model_checkpoint=null]); the 148-task eval.jsonl was NOT used for
+  multi-variant checkpoint selection. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cohort_retention_rate:
   23.33% -> 100.00%; double_entry_ledger_audit: 100.00% -> 100.00%; gaps_and_islands_streaks: 75.00% -> 100.00%; outer_join_anti_null_trap:
   40.00% -> 100.00%; recursive_bom_rollup: 100.00% -> 100.00%; rolling_window_anomaly: 100.00% -> 100.00%; temporal_concurrency_sweep:
   25.00% -> 100.00%; window_top_k_cumulative_share: 80.00% -> 100.00%.'

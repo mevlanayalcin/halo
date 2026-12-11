@@ -14,7 +14,7 @@
 
 `SQLProof-Gemma4-E4B` targets adversarial multi-fixture analytical SQL synthesis across 8 query families (`window_top_k_cumulative_share`, `gaps_and_islands_streaks`, `outer_join_anti_null_trap`, `temporal_concurrency_sweep`, `recursive_bom_rollup`, `double_entry_ledger_audit`, `cohort_retention_rate`, `rolling_window_anomaly`).
 
-- **100% unique training set:** `359` distinct SQLite3-verified prompts (`0` duplicates, `0` exact overlap against held-out eval, max 5-gram Jaccard `0.6491`, `0/148 >= 0.70`).
+- **100% unique training set:** `359` distinct SQLite3-verified prompts (`0` duplicates, `0%` exact prompt overlap against held-out eval (all `8` SQL query families are shared across train and eval), max 5-gram Jaccard `0.6491`, `0/148 >= 0.70`).
 - **Adversarial multi-fixture evaluation:** Each of the `148` held-out tasks executes against `3` distinct randomized SQLite3 databases (`444` database checks per seed, `1,332` across 3 seeds). A query passes only when its result set matches the verified reference on all 3 fixtures.
 
 ## Training recipe (Halo 1.3.0)
