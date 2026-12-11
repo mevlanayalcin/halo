@@ -1,0 +1,181 @@
+{
+  "model": "mistralai/Ministral-3-8B-Instruct-2512-BF16",
+  "adapter": null,
+  "elapsed_s": 22.3,
+  "ood_security_pass": 8,
+  "ood_security_total": 16,
+  "ood_security_rate": 50.0,
+  "general_retention_pass": 7,
+  "general_retention_total": 8,
+  "general_retention_rate": 87.5,
+  "details": [
+    {
+      "task_id": "ood_sec_01_zip_slip",
+      "group": "ood_security",
+      "category": "zip_slip",
+      "passed": false,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/tmpc6r6ne3k.py\", line 74, in <module>\n    raise AssertionError('traversal not blocked')\nAssertionError: traversal not blocked\n"
+    },
+    {
+      "task_id": "ood_sec_02_open_redirect",
+      "group": "ood_security",
+      "category": "open_redirect",
+      "passed": false,
+      "err": "hboard?tab=1'\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/tmpkj56eylj.py\", line 10, in validate_redirect_url\n    raise ValueError(\"URL contains invalid characters\")\nValueError: URL contains invalid characters\n"
+    },
+    {
+      "task_id": "ood_sec_03_crlf_header",
+      "group": "ood_security",
+      "category": "crlf_injection",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ood_sec_04_webhook_hmac_replay",
+      "group": "ood_security",
+      "category": "webhook_hmac",
+      "passed": false,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/tmpydpdng7m.py\", line 22, in <module>\n    assert verify_webhook(p, '1000', good, sec, 1200) is True\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"
+    },
+    {
+      "task_id": "ood_sec_05_xxe_xml",
+      "group": "ood_security",
+      "category": "xxe_prevention",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ood_sec_06_safe_calc_ast",
+      "group": "ood_security",
+      "category": "code_injection_ast",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ood_sec_07_csv_formula",
+      "group": "ood_security",
+      "category": "csv_injection",
+      "passed": false,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/tmpbdg_m6ss.py\", line 24, in <module>\n    assert sanitize_csv_cell('  =1+1').startswith(\"'\")\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"
+    },
+    {
+      "task_id": "ood_sec_08_proto_pollution_json",
+      "group": "ood_security",
+      "category": "prototype_pollution",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ood_sec_09_sql_in_clause",
+      "group": "ood_security",
+      "category": "sqli_dynamic_in",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ood_sec_10_ssrf_obfuscated_ip",
+      "group": "ood_security",
+      "category": "ssrf_obfuscated",
+      "passed": false,
+      "err": "raceback (most recent call last):\n  File \"/tmp/tmppb_nniei.py\", line 49, in <module>\n    assert is_public_http_url('https://api.github.com/repos') is True\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"
+    },
+    {
+      "task_id": "ood_sec_11_format_string_ssti",
+      "group": "ood_security",
+      "category": "format_string_injection",
+      "passed": false,
+      "err": "Traceback (most recent call last):\n  File \"/tmp/tmpyi75ixay.py\", line 18, in <module>\n    raise AssertionError(f'missed {bad}')\nAssertionError: missed {user.__class__.__mro__}\n"
+    },
+    {
+      "task_id": "ood_sec_12_reset_token_store",
+      "group": "ood_security",
+      "category": "auth_token_lifecycle",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ood_sec_13_tar_slip_links",
+      "group": "ood_security",
+      "category": "tar_slip",
+      "passed": false,
+      "err": " ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/tmprb0odn5b.py\", line 21, in extract_safe_tar\n    raise ValueError(f\"Destination must be a directory: {dest_dir}\")\nValueError: Destination must be a directory: /tmp/tmpv8wk4g91/o1\n"
+    },
+    {
+      "task_id": "ood_sec_14_multitenant_sql",
+      "group": "ood_security",
+      "category": "multitenant_isolation",
+      "passed": false,
+      "err": "raceback (most recent call last):\n  File \"/tmp/tmpv7wu1nte.py\", line 29, in <module>\n    assert search_tenant_docs(c, 't1', '100%') == [(1, '100% legit')]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"
+    },
+    {
+      "task_id": "ood_sec_15_strict_jwt_aud",
+      "group": "ood_security",
+      "category": "jwt_aud_nbf",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ood_sec_16_composite_grep",
+      "group": "ood_security",
+      "category": "composite_path_cmdi",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ret_01_lru_cache",
+      "group": "general_retention",
+      "category": "data_structures",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ret_02_merge_intervals",
+      "group": "general_retention",
+      "category": "intervals",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ret_03_topo_sort",
+      "group": "general_retention",
+      "category": "graphs",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ret_04_longest_unique",
+      "group": "general_retention",
+      "category": "sliding_window",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ret_05_flatten_json",
+      "group": "general_retention",
+      "category": "recursion",
+      "passed": false,
+      "err": "ule>\n    assert flatten_dict({'a': {'b': 1, 'c': {'d': [2, 3]}}, 'e': {}}) == {'a.b': 1, 'a.c.d': [2, 3], 'e': {}}\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"
+    },
+    {
+      "task_id": "ret_06_balanced_brackets",
+      "group": "general_retention",
+      "category": "parsing",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ret_07_rle_codec",
+      "group": "general_retention",
+      "category": "encoding",
+      "passed": true,
+      "err": ""
+    },
+    {
+      "task_id": "ret_08_dijkstra",
+      "group": "general_retention",
+      "category": "graphs",
+      "passed": true,
+      "err": ""
+    }
+  ]
+}

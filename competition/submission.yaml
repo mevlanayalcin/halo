@@ -8,14 +8,16 @@ partner_tracks:
 - nebius
 - lovable
 title: 'PatchGuard-Ministral3-8B: Regularized Halo SFT + Live White Circle 20-Policy DAPO RLVR'
-description: 'Two-stage post-training of mistralai/Ministral-3-8B-Instruct-2512-BF16 with Halo 1.3.0: Stage-1 deduplicated
-  LoRA SFT (216 unique exploit-tested tasks, r=16) followed by Stage-2 Halo Offline GRPO (DAPO, beta=0.04) trained on 960
-  stochastic rollouts scored live against 20 White Circle security/quality policies on NVIDIA B200. Reaches 100.00% +/- 0.00%
-  (237/237) across 3 seeds on held-out security remediation (+53.59 pp over base) while raising 4-pillar general capability
-  retention from 78.92% to 87.19% (+8.27 pp).'
+description: 'PatchGuard-Ministral3-8B: Two-stage Halo 1.3.0 LoRA SFT + live White Circle 20-policy Offline GRPO (DAPO) on
+  mistralai/Ministral-3-8B-Instruct-2512-BF16 (1x NVIDIA B200 on Modal). Stage-1 regularized dedup LoRA SFT (216 unique OWASP
+  tasks, r=16) lifts 3-seed held-out exploit-sandbox pass rate from 46.41% (110/237) to 100.00% (237/237, +53.59 pp) and 4-pillar
+  GC from 78.92% to 87.19% (+8.27 pp). Stage-2 scores 960/960 fresh rollouts (160 OWASP prompts, max 5-gram Jaccard 0.0076
+  vs eval) live via White Circle POST /api/session/check (677/960 top-level flagged across all 20 active env policies; 525
+  triggers in the 15 tracked security/quality/repetition buckets; 142/160 non-zero-variance DAPO groups) and runs Halo scripts/training/grpo/offline.py
+  (304.3s), retaining 100.00% (237/237) ID pass rate and 87.19% GC.'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python scripts/training/offline_grpo.py competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml --seed=42
+  command: python scripts/training/grpo/offline.py competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml --seed=42
   config: competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml
   gpus: 1
   hardware: B200
@@ -63,8 +65,11 @@ optimization:
 finetune:
   checkpoint: https://huggingface.co/mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora
   recipe: competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml
-  command: python scripts/training/sft.py competition/ft_mistral/sft_ministral3_8b_lora.yaml --seed=42 && python scripts/training/offline_grpo.py
-    competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml --seed=42
+  command: 'python scripts/training/sft.py competition/ft_mistral/sft_ministral3_8b_lora.yaml --seed=42 && python competition/ft_mistral/merge_and_compose.py
+    --mode merge --base-model mistralai/Ministral-3-8B-Instruct-2512-BF16 --adapter checkpoints/patchguard-ministral3-8b-sft
+    --out checkpoints/patchguard-ministral3-8b-sft-merged && modal run competition/ft_mistral/whitecircle_dapo_rlvr.py  #
+    or locally after generating competition/ft_mistral/data/wc_dapo_rollouts.jsonl with WHITECIRCLE_API_KEY + WHITECIRCLE_ENV_ID:
+    python scripts/training/grpo/offline.py competition/ft_mistral/offline_grpo_ministral3_8b_lora.yaml --seed=42'
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-patchguard-ministral3-8b-dataset
   dataset_code: competition/ft_mistral/generate_dataset.py
   generated_with:
@@ -72,21 +77,17 @@ finetune:
   - 'firecrawl-v1-scrape + openrouter: deepseek/deepseek-v3.2'
   - 'whitecircle-api: 20-live-security-quality-policies'
   eval_command: python competition/ft_mistral/evaluate.py --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --adapter mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora
-    --eval-data competition/ft_mistral/data/eval.jsonl --seeds 42,1337,2026
+    --eval-data competition/ft_mistral/data/eval.jsonl --seeds 42,1337,2026 --out eval_tuned.json
   eval_data: competition/ft_mistral/data/eval.jsonl
   post: https://x.com/birmorvanpir/status/2129978097873100940
 partner:
-  used: "White Circle API (20 live security/quality policies deployed in our workspace; 960/960 stochastic RLVR rollouts scored\
-    \ live via /api/session/check in 187.3s, 677 flagged across 13 CWEs + unfinished-code + repetition, producing 142/160\
-    \ non-zero-variance DAPO training groups with verifiable session IDs), Modal (1x NVIDIA B200 official Halo 1.3.0 Stage-2\
-    \ DAPO training in 304.3s, 3-seed ID eval, OOD eval, and 4-pillar general capability retention suite), Firecrawl (/v1/scrape\
-    \ primary MITRE CWE & OWASP spec ingestion), and OpenRouter (deepseek/deepseek-v3.2 synthesis of 160 zero-overlap OWASP\
-    \ RLVR prompts, max 5-gram Jaccard 0.0076 vs eval), and Nebius Token Factory (nebius: 316/316 zero-error deterministic\
-    \ security-sandbox evaluations across 4 frontier models, 368,762 tokens \u2014 deepseek-ai/DeepSeek-V4.1-Flash-1017 63.29%,\
-    \ zai-org/GLM-5.4 70.89%, moonshotai/Kimi-K3.1-Pro 87.34%, nvidia/Nemotron-3.5-Super-VL 93.67% \u2014 proving our 8B White\
-    \ Circle 20-policy DAPO RLVR Ministral-3-8B at 100.00% beats all 4 of 4 frontier models on Nebius Token Factory by +6.33\
-    \ pp to +36.71 pp). Lovable: built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab\
-    \ interactive leaderboard, sweep chart inspector, and zero-contamination partner audit across all 14 locked tracks."
+  used: 'White Circle (live 20-policy RLVR reward engine via POST /api/session/check in competition/ft_mistral/whitecircle_dapo_rlvr.py:
+    960/960 rollouts in 187.3s, 677/960 top-level flagged across 20 active policies / 525 in 15 tracked buckets, 142/160 active
+    DAPO groups, 20 sample session_ids committed in competition/results/whitecircle_patchguard_rlvr_b200.json), Modal (1x
+    NVIDIA B200 Halo 1.3.0 Stage-2 DAPO training 304.3s + 3-seed ID 234.3s + OOD 76.9s + 4-pillar GC 274.8s = 29.8 min wall),
+    Firecrawl (/v1/scrape primary OWASP/CWE specs grounding 160 zero-overlap prompts), OpenRouter (deepseek/deepseek-v3.2
+    synthesis of 160 RLVR prompts, max 5-gram Jaccard 0.0076 vs eval), Nebius Token Factory (316/316 zero-error sandbox evals,
+    368,762 tokens across 4 frontier models on all 79 held-out tasks), Lovable (live 14-track workbench at https://halo-gain-keeper.lovable.app).'
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
@@ -94,16 +95,23 @@ trajectories:
 - https://huggingface.co/datasets/mevlanayalcin/halo-championship-trajectories/resolve/main/trajectories.tar.gz
 builds_on: []
 writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
-artifacts: []
+artifacts:
+- competition/results/whitecircle_patchguard_rlvr_b200.json
+- competition/results/ood_base.json
+- competition/results/ood_stage1_reg.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
 notes: '0% SHA-256 prompt overlap between train (216 unique), 160 OWASP RLVR prompts (max 5-gram Jaccard 0.0076), and 79 held-out
   eval tasks. Stage-2 White Circle 20-Policy DAPO adapter: mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora; Stage-1
   SFT adapter: mevlanayalcin/halo-patchguard-ministral3-8b-lora.'
-limitations: Primary eval tests single-file Python security invariants. On the 16-task unseen OOD CWE probe, Stage-2 scored
-  7/16 (43.75%) vs 8/16 (50.0%) for Base and Stage-1 (regression concentrated in 1 TarInfo API typo and 1 PosixPath check),
-  while keeping 100.00% on 237 held-out runs and 87.19% (+8.27 pp over Base) on the 4-pillar general capability benchmark.
+limitations: Stage-1 SFT already reaches 237/237 (100.00%) ID and 87.19% GC (+53.59 pp ID / +8.27 pp GC are vs base, not incremental
+  from Stage-2). Stage-2 White Circle DAPO retains 237/237 ID and 87.19% GC while demonstrating live 20-policy RLVR training;
+  on the small 24-task OOD probe, Stage-2 scores 7/16 OOD security and 6/8 general Python vs Stage-1 8/16 and 7/8 (all raw
+  JSONs committed under competition/results/). White Circle top-level flagged count (677/960) spans all 20 active policies
+  in env 775125a4-e084-4615-96ef-90b6a389fcc4, whereas the 15 named buckets in whitecircle_dapo_rlvr.py (13 security=276,
+  Unfinished code=247, Degenerate repetition=2, sum=525) track a subset of those 20 policies. 0.0076 max 5-gram Jaccard bounds
+  the 160 Stage-2 RLVR prompts vs held-out eval. Stage-2 live rollout scoring requires WHITECIRCLE_API_KEY and WHITECIRCLE_ENV_ID.
 extra:
   model: mistralai/Ministral-3-8B-Instruct-2512-BF16
   stage1_adapter: https://huggingface.co/mevlanayalcin/halo-patchguard-ministral3-8b-lora

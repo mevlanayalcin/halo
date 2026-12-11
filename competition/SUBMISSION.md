@@ -2,7 +2,7 @@
 
 - **Track:** `ft-mistral`
 - **Model:** `mistralai/Ministral-3-8B-Instruct-2512-BF16`
-- **Best-use tracks:** `modal`, `white-circle`, `openrouter`, `firecrawl`, `lovable`
+- **Best-use tracks: `modal`, `white-circle`, `openrouter`, `firecrawl`, `nebius`, `lovable`
 - **Hardware:** `1x NVIDIA B200` (Modal, `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`)
 - **Stage-2 Adapter:** `mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora`
 - **Stage-1 Adapter:** `mevlanayalcin/halo-patchguard-ministral3-8b-lora`
@@ -100,9 +100,17 @@ python competition/ft_mistral/evaluate.py \
   --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
   --adapter mevlanayalcin/halo-patchguard-ministral3-8b-wc-grpo-lora \
   --eval-data competition/ft_mistral/data/eval.jsonl \
-  --seeds 42,1337,2026
+  --seeds 42,1337,2026 --out eval_tuned.json
 ```
 
 ## Acknowledgment
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
+
+
+### Clarifications & Committed Artifacts
+
+- **Stage-2 attribution:** Stage-1 SFT already hits `237/237` (`100.00%`) ID and `87.19%` GC (`+53.59 pp` ID and `+8.27 pp` GC are versus base). Stage-2 White Circle DAPO (`scripts/training/grpo/offline.py`, orchestrated end-to-end by `competition/ft_mistral/whitecircle_dapo_rlvr.py` with `WHITECIRCLE_API_KEY` and `WHITECIRCLE_ENV_ID`) retains `237/237` ID and `87.19%` GC (OOD probe: `7/16` security / `6/8` general Python vs Stage-1 `8/16` / `7/8`).
+- **White Circle 677 vs 525 reconciliation:** `677/960` (`70.52%`) is the White Circle API top-level `data["flagged"]` count across all `20` deployed environment policies (`775125a4-e084-4615-96ef-90b6a389fcc4`), while `525` (`276` across 13 security policies + `247` Unfinished code + `2` Degenerate repetition) counts triggers inside the `15` named buckets logged by `whitecircle_dapo_rlvr.py`; remaining flags come from the other active environment policies.
+- **Jaccard scope:** `0.0076` max 5-gram Jaccard bounds the `160` Stage-2 RLVR prompts against the `79`-task held-out eval set.
+- **Committed artifacts:** `competition/results/whitecircle_patchguard_rlvr_b200.json` (includes 20 sample `session_id`s), `competition/results/ood_base.json`, `competition/results/ood_stage1_reg.json`.
