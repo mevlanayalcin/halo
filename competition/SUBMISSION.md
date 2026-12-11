@@ -49,3 +49,10 @@ python competition/bench_opt_mistral.py --base-commit 37fee13fca39a47b7ee4d3b357
 ## Acknowledgment
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
+
+
+### Custom 1-GPU Harness Justification, Hardware Provenance & Committed Artifact
+
+- **Why Ministral-3-14B + custom 1-GPU harness:** Official `mistral-small-4-sft-ep8` requires 8 GPUs and 450 GiB disk conversion; `competition/bench_opt_mistral.py` benchmarks single-GPU (`1x RTX 6000 PRO 96 GB`) `Ministral-3-14B-Instruct-2512-BF16` LoRA SFT against `37fee13f` (fast ~8 min check: `--seqs 4096 --repeats 1 --steps 12 --no-probe-max-batch`).
+- **Hardware provenance:** Initial baseline/v1 sweeps ran on Nebius; final v2.3 12-point 3-repeat sweep (`1.6618x` geomean, `1.9981x` peak, `32k b2` unlock, `max_s1_rel=0.000803`, `max_mean_rel=0.000451`) ran on `1x NVIDIA RTX PRO 6000 96 GB` (`blackwell-1.3.0`) and was re-verified on HF Jobs `rtx-pro-6000`.
+- **Committed artifact:** `competition/results/result.json`.
