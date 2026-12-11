@@ -1,0 +1,26 @@
+{
+  "model": "openai/gpt-oss-20b",
+  "adapter": "/opt/ml/model/final_composed_r64_adapter",
+  "elapsed_s": 269.7,
+  "gsm8k": {
+    "passed": 50,
+    "total": 50,
+    "pct": 100.0
+  },
+  "arc_challenge": {
+    "passed": 45,
+    "total": 50,
+    "pct": 90.0
+  },
+  "instruction_following": {
+    "passed": 14,
+    "total": 16,
+    "pct": 87.5
+  },
+  "tool_use": {
+    "passed": 12,
+    "total": 12,
+    "pct": 100.0
+  },
+  "macro_avg_pct": 94.38
+}

@@ -1,0 +1,75 @@
+{
+  "track": "ft-gpt-oss",
+  "version": "v4_halo_offline_grpo_rlvr",
+  "groups": 69,
+  "mixed_groups": 31,
+  "anchored_groups": 38,
+  "train_seconds": 456.5,
+  "eval_final": {
+    "tag": "BLIND_V4_GRPO_ft-gpt-oss",
+    "pass_mean_pct": 59.19,
+    "pass_std_pct": 2.93,
+    "compile_mean_pct": 98.28,
+    "by_family_mean": {
+      "auction_uncrossing_indicative_equilibrium_price": 82.05,
+      "binomial_american_option_early_exercise_pricer": 60.0,
+      "chained_hash_append_only_trade_blotter_verifier": 49.02,
+      "collateral_haircut_waterfall_and_margin_call": 50.0,
+      "cross_margin_span_scenario_risk_aggregator": 44.44,
+      "portfolio_rebalance_lot_rounding_cash_residual": 100.0
+    },
+    "per_seed": [
+      {
+        "seed": 42,
+        "n": 58,
+        "compiled": 57,
+        "passed": 32,
+        "compile_pct": 98.28,
+        "pass_pct": 55.17
+      },
+      {
+        "seed": 1337,
+        "n": 58,
+        "compiled": 57,
+        "passed": 35,
+        "compile_pct": 98.28,
+        "pass_pct": 60.34
+      },
+      {
+        "seed": 2026,
+        "n": 58,
+        "compiled": 57,
+        "passed": 36,
+        "compile_pct": 98.28,
+        "pass_pct": 62.07
+      }
+    ]
+  },
+  "gcap_final": {
+    "model": "openai/gpt-oss-20b",
+    "adapter": "/opt/ml/model/final_composed_r64_adapter",
+    "elapsed_s": 269.7,
+    "gsm8k": {
+      "passed": 50,
+      "total": 50,
+      "pct": 100.0
+    },
+    "arc_challenge": {
+      "passed": 45,
+      "total": 50,
+      "pct": 90.0
+    },
+    "instruction_following": {
+      "passed": 14,
+      "total": 16,
+      "pct": 87.5
+    },
+    "tool_use": {
+      "passed": 12,
+      "total": 12,
+      "pct": 100.0
+    },
+    "macro_avg_pct": 94.38
+  },
+  "wall_seconds": 5139.4
+}

@@ -10,7 +10,7 @@
 Post-trains `openai/gpt-oss-20b` using a two-stage unmodified Halo 1.3.0 pipeline keeping pretrained per-head attention sinks live and frozen (`attn_implementation: flex_attention`, `reset_sinks: false`):
 
 1. **Stage-1 Halo 1.3.0 LoRA SFT + On-Policy RFT (`sft_gptoss_20b_lora.yaml`):** `q_proj/k_proj/v_proj/o_proj` (`r=32`, `alpha=64`, `lr=6e-5`, `3` epochs, `443.0s`) on `809` strictly zero-contamination rows (`148` seed + `360` mutant-killed Bedrock rows across `60` disjoint quant-finance families + `241` sandbox-verified on-policy solutions + `60` GC self-replay rows) -> **`58.62% +/- 2.82%`**, `GC = 91.75%`.
-2. **Stage-2 Halo 1.3.0 Offline GRPO RLVR (`offline_grpo_gptoss_20b_lora.yaml`):** Runs unmodified `scripts/training/grpo/offline.py` (`loss_type: grpo`, `advantage_method: z_norm`, `kl_beta: 0.04`, `use_chunked_grpo_logprobs: true`, `r=32`, `lr=1.5e-5`, `456.5s`) over `69` live-sandbox-verified rollout groups (`648 KB`) on top of merged Stage-1, then mathematically composes both LoRA adapters bit-exact ($\Delta W = [B_1, B_2][A_1; A_2]$) into a single standard PEFT `r=64, alpha=128` adapter (`https://huggingface.co/mevlanayalcin/halo-quantcore-gptoss-20b-lora`).
+2. **Stage-2 Halo 1.3.0 Offline GRPO RLVR (`offline_grpo_gptoss_20b_lora.yaml`):** Runs unmodified `scripts/training/grpo/offline.py` (`loss_type: grpo`, `advantage_method: z_norm`, `kl_beta: 0.04`, `use_chunked_grpo_logprobs: true`, `r=32`, `lr=1.5e-5`, `456.5s`) over `69` live-sandbox-verified rollout groups (`648 KB`) on top of merged Stage-1, then mathematically composes both LoRA adapters algebraically exact block-concatenated ($\Delta W = [B_1, B_2][A_1; A_2]$) into a single standard PEFT `r=64, alpha=128` adapter (`https://huggingface.co/mevlanayalcin/halo-quantcore-gptoss-20b-lora`).
 
 ## Controlled Progression & Live-Sink Ablation (`1x NVIDIA RTX 6000 PRO 96 GB`)
 
@@ -66,9 +66,19 @@ Per-family 3-seed mean unseen execution pass rate (`58` zero-contamination tasks
 ```bash
 python scripts/training/sft.py competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml --seed=42
 python scripts/training/grpo/offline.py competition/ft_gpt_oss/offline_grpo_gptoss_20b_lora.yaml --seed=42
-python competition/ft_gpt_oss/evaluate.py --model openai/gpt-oss-20b --adapter mevlanayalcin/halo-quantcore-gptoss-20b-lora --eval-data competition/ft_gpt_oss/data/eval.jsonl --seeds 42,1337,2026 --batch-size 8 --max-new-tokens 1024
+python competition/ft_gpt_oss/evaluate.py --model openai/gpt-oss-20b --adapter mevlanayalcin/halo-quantcore-gptoss-20b-lora --eval-data competition/ft_gpt_oss/data/eval.jsonl --seeds 42,1337,2026 --batch-size 8 --max-new-tokens 1024 --out eval_tuned.json
 ```
 
 ## Acknowledgment
 
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
+
+
+### Full End-to-End v4 Reproduction & Exact Counts
+
+```bash
+python scripts/training/sft.py competition/ft_gpt_oss/sft_gptoss_20b_lora.yaml --seed=42 && python competition/ft_gpt_oss/merge_and_compose.py --mode merge --base-model openai/gpt-oss-20b --adapter checkpoints/quantcore-gptoss-20b-s1-rft --out checkpoints/quantcore-gptoss-20b-s1-rft-merged --attn-implementation flex_attention && python scripts/training/grpo/offline.py competition/ft_gpt_oss/offline_grpo_gptoss_20b_lora.yaml --seed=42 && python competition/ft_gpt_oss/merge_and_compose.py --mode compose --adapter1 checkpoints/quantcore-gptoss-20b-s1-rft --adapter2 checkpoints/quantcore-gptoss-20b-v4-grpo --out checkpoints/quantcore-gptoss-20b-v4-composed-r64
+```
+
+- **Exact pooled counts:** Base `18/174 = 10.34%` -> Selected v4 `103/174 = 59.20%` (`+48.85 pp` exact; `59.19%` mean of 2-dp seed rates; `+1` net pass over Stage-1 `102/174`). Frontier margins from exact counts: `+5.75 pp` vs DeepSeek (`31/58`), `+10.92 pp` vs Kimi (`28/58`), `+22.99 pp` vs GLM (`21/58`). 4-pillar GC: `90.38% -> 94.38%` (`+4.00 pp`).
+- **Committed artifacts:** `competition/results/eval_v4_grpo_3seed.json`, `competition/results/gc_final_v4_grpo.json`.
