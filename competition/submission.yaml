@@ -9,12 +9,13 @@ partner_tracks:
 title: 'LoopLogic-Inkling2-Mini v4-Pure: Zero-Conceptual-Overlap Halo 1.3.0 LoRA SFT (62.50%, 6.92x, GC +9.60 pp)'
 description: Post-trains thinkingmachines/Inkling-2-Mini (24 layers, layers 6-17 looped 3x) with unmodified Halo 1.3.0 LoRA
   SFT (r=32, lr=1e-4, 4 epochs, packing=false, max_length=4096) on a strictly audited 769-row zero-contamination iterative
-  algorithm + GC self-replay corpus across 115 strictly disjoint families (0 exact overlap, 0 family overlap, and 0 conceptual-family
-  overlap vs 48 held-out eval tasks; max 5-gram Jaccard=0.1209; 100% stdlib execution-verified + mutant-killed). Raises 3-seed
-  held-out pass rate from 9.03% +/- 0.99% to 62.50% +/- 2.95% (+53.47 pp, 6.92x; peak seeds 64.58% on 2 of 3 seeds; valid
-  syntax 18.06% -> 96.53%), outperforming GLM-5.4 (+6.25 pp), Nemotron-3.5-Super-VL (+4.17 pp), and Kimi-K3.1-Pro (+2.08 pp)
-  on Nebius Token Factory while raising 4-pillar general capability macro average from 49.12% to 58.73% (+9.60 pp; GSM8K 74%
-  -> 76%, ARC 10% -> 36%, IFEval 12.5% -> 31.25%) on 1x NVIDIA RTX 6000 PRO.
+  algorithm + GC self-replay corpus across 115 distinct family labels (114 strictly disjoint algorithm families [709 rows]
+  + 1 gc_self_replay family [60 rows]) (0 exact overlap, 0 family overlap, and 0 conceptual-family overlap vs 48 held-out
+  eval tasks; max 5-gram Jaccard=0.1209; 100% stdlib execution-verified + mutant-killed). Raises 3-seed held-out pass rate
+  from 9.03% +/- 0.99% to 62.50% +/- 2.95% (+53.47 pp, 6.92x; peak seeds 64.58% on 2 of 3 seeds; valid syntax 18.06% -> 96.53%),
+  outperforming GLM-5.4 (+6.25 pp), Nemotron-3.5-Super-VL (+4.17 pp), and Kimi-K3.1-Pro (+2.08 pp) on Nebius Token Factory
+  while raising 4-pillar general capability macro average from 49.12% to 58.73% (+9.60 pp; GSM8K 74% -> 76%, ARC 10% -> 36%,
+  IFEval 12.5% -> 31.25%) on 1x NVIDIA RTX 6000 PRO.
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_inkling/sft_inkling2_mini_lora.yaml --seed=42
@@ -71,11 +72,12 @@ finetune:
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-looplogic-inkling2-mini-dataset
   dataset_code: competition/ft_inkling/generate_dataset.py
   generated_with: 'Separate ledgers for final train.jsonl (769 verified rows across 115 retained families): (1) Family ledger:
-    69 initial OpenRouter/Firecrawl algorithm & GC families + 48 AWS Bedrock (global.openai.gpt-6.2-astra + global.anthropic.claude-fable-5-2)
-    disjoint algorithm families - 2 purged eval-adjacent families = 115 retained families (0% overlap with 6 held-out eval
-    families). (2) Row ledger: 769 deterministic Python-sandbox verified rows in competition/ft_inkling/data/train.jsonl (from
-    130 OpenRouter seed prompts expanded via Bedrock multi-variant synthesis + 60 GC replay rows, after deduplication and
-    purging the 2 eval-adjacent families).'
+    68 initial OpenRouter/Firecrawl algorithm families + 48 AWS Bedrock (global.openai.gpt-6.2-astra + global.anthropic.claude-fable-5-2)
+    disjoint algorithm families - 2 purged eval-adjacent families = 114 retained algorithm families (709 rows), plus 1 gc_self_replay
+    family (60 rows) = 115 total distinct family labels (769 rows) (0% overlap with 6 held-out eval families). (2) Row ledger:
+    769 deterministic Python-sandbox verified rows in competition/ft_inkling/data/train.jsonl (from 130 OpenRouter seed prompts
+    expanded via Bedrock multi-variant synthesis + 60 GC replay rows, after deduplication and purging the 2 eval-adjacent
+    families).'
   eval_command: python competition/ft_inkling/evaluate.py --model thinkingmachines/Inkling-2-Mini --adapter mevlanayalcin/halo-looplogic-inkling2-mini-lora
     --eval-data competition/ft_inkling/data/eval.jsonl --seeds 42,43,44 --batch-size 16 --max-new-tokens 1024 --out eval_tuned.json
   eval_data: competition/ft_inkling/data/eval.jsonl
@@ -101,11 +103,12 @@ agents:
   model: Gemini 4 Neon
 notes: 'Zero-contamination split verified with SHA-256 exact overlap=0, family overlap=0, conceptual-family overlap=0 (2 synthetic
   families adjacent to eval families were purged prior to clean expansion and retrain from scratch: 769 pure rows across 115
-  families), and user-prompt max 5-gram Jaccard=0.1209. Trained with unmodified Halo 1.3.0 sft.py on 1x NVIDIA RTX 6000 PRO
-  (96 GB). SD convention disclosure: all +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_inkling/evaluate.py)
-  computed on the 2-dp rounded per-seed pass rates (base 0.99% ddof=0 / 1.21% sample ddof=1; selected v4-pure 2.95% ddof=0
-  / 3.61% sample ddof=1). Intermediate ablations (v1, v3-pure) are historical training-log records without standalone committed
-  JSONs. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cyk_context_free_grammar_membership_parser:
+  distinct family labels (114 disjoint algorithm families [709 rows] + 1 gc_self_replay family [60 rows])), and user-prompt
+  max 5-gram Jaccard=0.1209. Trained with unmodified Halo 1.3.0 sft.py on 1x NVIDIA RTX 6000 PRO (96 GB). SD convention disclosure:
+  all +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_inkling/evaluate.py) computed on the
+  2-dp rounded per-seed pass rates (base 0.99% ddof=0 / 1.21% sample ddof=1; selected v4-pure 2.95% ddof=0 / 3.61% sample
+  ddof=1). Intermediate ablations (v1, v3-pure) are historical training-log records without standalone committed JSONs. Keyed
+  per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cyk_context_free_grammar_membership_parser:
   0.00% -> 33.33%; johnsons_all_pairs_shortest_paths_reweighting: 0.00% -> 42.42%; kahn_lexicographic_dag_and_feedback_arc_check:
   30.77% -> 92.31%; simplex_dual_feasibility_and_sensitivity: 0.00% -> 40.00%; suffix_automaton_distinct_substrings_and_lcs:
   0.00% -> 33.33%; tarjan_biconnected_components_and_bridges: 3.03% -> 78.79%.'

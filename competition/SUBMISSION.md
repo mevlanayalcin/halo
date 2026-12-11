@@ -7,7 +7,7 @@
 
 ## Method Summary
 
-Post-trains `thinkingmachines/Inkling-2-Mini` with unmodified Halo 1.3.0 LoRA SFT (`r=32`, `alpha=64`, `lr=1e-4`, `4` epochs, `3579.9s` training, `packing=false`, `max_length=4096`) on a strictly audited `769`-row zero-contamination corpus (`709` iterative algorithm, graph, formal-methods, and string-processing rows across `115` conceptually disjoint families plus `60` base-model general-capability self-replay rows = `769` total rows).
+Post-trains `thinkingmachines/Inkling-2-Mini` with unmodified Halo 1.3.0 LoRA SFT (`r=32`, `alpha=64`, `lr=1e-4`, `4` epochs, `3579.9s` training, `packing=false`, `max_length=4096`) on a strictly audited `769`-row zero-contamination corpus (`709` iterative algorithm, graph, formal-methods, and string-processing rows across `114` conceptually disjoint algorithm families plus `60` base-model general-capability self-replay rows in `1` `gc_self_replay` family = `115` distinct family labels / `769` total rows).
 
 ## Dataset and Strict Zero-Contamination Audit
 
@@ -77,7 +77,7 @@ python competition/ft_inkling/evaluate.py --model thinkingmachines/Inkling-2-Min
 
 ### Corpus Ledgers, Exact GC Delta & Committed Artifact
 
-- **Family ledger:** `69` initial OpenRouter/Firecrawl + GC families + `48` AWS Bedrock disjoint algorithm families − `2` purged eval-adjacent families = **`115` retained families** (`0%` overlap with the `6` held-out eval families).
+- **Family ledger:** `68` initial OpenRouter/Firecrawl algorithm families + `48` AWS Bedrock disjoint algorithm families − `2` purged eval-adjacent families = **`114` retained algorithm families** (`709` rows), plus `1` `gc_self_replay` family (`60` rows) = **`115` total distinct family labels** (`769` rows) (`0%` overlap with the `6` held-out eval families).
 - **Row ledger:** **`769` deterministic sandbox-verified rows** in `competition/ft_inkling/data/train.jsonl` (synthesized from `130` OpenRouter seed prompts + Bedrock family expansions + `60` GC replay rows, after deduplication and purging the `2` eval-adjacent families).
 - **Exact GC delta:** `49.125% -> 58.729166...%` (`+9.60 pp`, rounded from `+9.604166... pp` unrounded; Tool-Use `12/12 -> 11/12`). White Circle audit covers `24` sampled sessions (`480` verdicts, `0/360` security violations, `6/6` recall).
 - **Committed artifacts (`3` files):** `competition/results/eval_base_3seed.json` (`9.03%`), `competition/results/eval_v4_pure_3seed.json` (contains `eval_final` and `gcap_final`), and `competition/results/gc_base.json` (`49.12%`).
