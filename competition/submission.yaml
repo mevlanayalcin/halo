@@ -76,11 +76,19 @@ notes: 'Primary ranked metric is qwen3-4b-data-processing-cpu16 (41.30x on EuroH
   GRPO (qwen3-4b-offline-grpo-1gpu) are also included on this branch (v6: 4.663->7.914 = 1.697x at 6k b1, 9.485->22.844 =
   2.408x at 6k b8; v7: 4.107->7.738 = 1.884x at 6k b1, 9.506->22.987 = 2.418x at 6k b8; exact compare.py JSONs committed in
   competition/results/). test_adamw_bf16_fused_launch.py includes an additive SM120 ((12, 0)) capability assertion.'
-limitations: 'Branch touches 27 files total (24 code/manifest/test files + 3 committed JSON artifacts in competition/results/):
-  3 core data-preparation files for the primary opt-hf track plus secondary Qwen3/GRPO GPU kernel & trainer optimizations
-  and SM120 test coverage. Three of the 12 secondary Vega rows (nemotron-dp 100.39x, gemma-tok 127.88x, nemotron-tok 320.22x)
-  saw slower base throughput on shared CPU nodes; primary headline uses the clean 41.30x qwen3-4b row (and 29.56x / 89.83x
-  live HF Jobs cpu-xl verification at current HEAD).'
+limitations: 'Branch diff covers 27 changed files total: 9 data-pipeline files for the primary opt-hf track (halo/data/preprocessed/fast_prep_engine.py,
+  halo/data/preprocessed/preparation.py, halo/data/preprocessed/prepare_dataset_tool.py, halo/data/preprocessed/tokenization.py,
+  halo/data/chat_render.py, halo/data/pipeline/coordinated_map.py, halo/data/pipeline/text_rows.py, halo/data/sources/loading.py,
+  halo/entrypoints/data_setup.py), 11 secondary Qwen3/GRPO GPU kernel & trainer files (halo/kernels/head_logprobs.py, halo/kernels/qwen3_fused.py,
+  halo/model_loading/liger/cross_entropy.py, halo/model_loading/model_preparation.py, halo/models/families/qwen3.py, halo/models/head_transform.py,
+  halo/optimizers/adamw_bf16.py, halo/trainers/grpo/logprob_scoring.py, halo/trainers/grpo/offline/trainer.py, halo/trainers/parallelism/grad_clipping.py,
+  halo/trainers/parallelism/mode_setup.py), 1 SM120 test update (tests/cpu/optimizers/test_adamw_bf16_fused_launch.py), 1
+  config doc (agent-docs/reference/configuration-reference.md), and 5 submission/artifact files (submission.yaml, SUBMISSION.md,
+  3 committed JSONs under competition/results/). Of the 12 total Vega CPU16 benchmark rows (1 primary qwen3-4b-data-processing-cpu16
+  + 11 secondary rows), three secondary rows (nemotron-dp 100.39x, gemma-tok 127.88x, nemotron-tok 320.22x) saw elevated speedup
+  ratios due to slower shared-node baseline runs and are explicitly caveated; the remaining 9 clean rows span 24.47x-86.75x
+  (primary row: 41.2975x). submission.yaml specifies run.gpus: 1 per official README instructions for running reference/compare.py
+  even on CPU16 rows.'
 extra:
   model: Qwen/Qwen3-4B-Instruct-2507
   reference_row: qwen3-4b-data-processing-cpu16
