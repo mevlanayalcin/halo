@@ -60,7 +60,7 @@ Controlled hybrid architecture ablation (`AWS SageMaker ml.g7e.4xlarge`): adding
 - **OpenRouter** (`openrouter`, `deepseek/deepseek-v3.2`): generated the zero-contamination training (`177` tasks, `16` families) and unseen evaluation (`58` tasks, `6` disjoint families) suites prior to live stdlib sandbox filtering (`max 5-gram Jaccard = 0.0343`).
 - **Nebius Token Factory** (`nebius`): executed `232/232` zero-error deterministic sandbox evaluations (`213,055` tokens) across `nvidia/Nemotron-3.5-Super-VL`, `moonshotai/Kimi-K3.1-Pro`, `zai-org/GLM-5.4`, and `deepseek-ai/DeepSeek-V4.1-Flash-1017` on the exact `58` unseen tasks.
 - **White Circle** (`white-circle`): executed live 20-policy compliance screening (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/240` OWASP/CWE security-policy violations, calibrated against `6/6` = `100%` recall on red-team positive controls).
-- **AWS Bedrock & SageMaker (`1x NVIDIA RTX 6000 PRO 96 GB`)**: synthesized `282` mutant-killed zero-overlap tasks across `48` brand-new systems families (`maxJ5 = 0.0072`) and executed unmodified Halo 1.3.0 pure-Attention LoRA SFT (`916.5s`), tuned 3-seed disjoint held-out eval (`174` runs), and tuned 4-pillar GC audit.
+- **AWS Bedrock (synthesis) & AWS SageMaker (tuned runs on `1x NVIDIA RTX 6000 PRO 96 GB`, `ml.g7e.4xlarge`)**: synthesized `282` mutant-killed zero-overlap tasks across `48` brand-new systems families (`maxJ5 = 0.0072`) and executed unmodified Halo 1.3.0 pure-Attention LoRA SFT (`916.5s`), tuned 3-seed disjoint held-out eval (`174` runs), and tuned 4-pillar GC audit.
 
 ## Reproduction
 
