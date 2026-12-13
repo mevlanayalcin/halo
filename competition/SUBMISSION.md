@@ -8,6 +8,26 @@
 - **Team lead:** `@mevlanayalcin`
 - **Branch of the public fork that holds the final code:** `opt-inkling`
 
+
+## Final Official 3-Repeat Verification (`03e0458fa9e4`, `6.731x` Geomean, `RC=0`, `49/49` Checks PASS)
+
+Measured with unmodified `scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3` on `1x NVIDIA RTX PRO 6000 Blackwell Server Edition (96 GB)` in `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` (`108.7 min`, `RC=0`, `competition/results/result.json`):
+
+| Point | Base (`tok/s/GPU`) | Head (`tok/s/GPU`) | Speedup | Base VRAM | Head VRAM | Official Checks (`7/7`) |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| `seq 1k, batch 1` | `812.2` | **`6,647.8`** | **`8.185x`** | `53.6 GiB` | `42.2 GiB` | ALL PASS |
+| `seq 1k, batch 8` | `1,585.9` | **`11,532.9`** | **`7.272x`** | `84.2 GiB` | `85.2 GiB` | ALL PASS |
+| `seq 2k, batch 1` | `1,408.2` | **`8,839.9`** | **`6.277x`** | `58.0 GiB` | `49.1 GiB` | ALL PASS |
+| `seq 2k, batch 5` | `1,600.1` | **`10,545.0`** | **`6.590x`** | `92.9 GiB` | `92.2 GiB` | ALL PASS |
+| `seq 4k, batch 1` | `1,647.5` | **`10,561.4`** | **`6.411x`** | `66.7 GiB` | `62.5 GiB` | ALL PASS |
+| `seq 4k, batch 2` | `1,668.5` | **`10,655.7`** | **`6.386x`** | `84.2 GiB` | `85.2 GiB` | ALL PASS |
+| `seq 8k, batch 1` | `1,653.5` | **`10,265.2`** | **`6.208x`** | `84.2 GiB` | `85.2 GiB` | ALL PASS |
+| **Geomean (7/7 paired)** | **`1445.6`** | **`9730.0`** | **`6.731x (+573.1%)`** | — | — | **`7/7` outside noise, `49/49` PASS** |
+
+Key engineering upgrades over the earlier `2.981x` milestone:
+1. **Fused SM120 NVFP4/MXFP8 MoE Block (`halo/kernels/sm120_fused_nvfp4_moe_block.py`)**: Operates directly on Inkling-2-Mini's on-disk packed NVFP4/MXFP8 expert banks without BF16 materialization, with a **token-scale-invariant backward NVFP4 lift** (`2048/4096/8192/12288` buckets keeping `|grad * lift|` invariant as `E[|grad|] ~ 1/N_tokens`, eliminating gradient underflow on `N >= 8192`) and a **low-M W4A16 PTX-F16 forward guard** (`M <= 8192` both `w13/w2`, `8192 < M <= 16384` `w13`) keeping `step1_loss` and `loss_mean` strictly inside official tolerances on all 7 points.
+2. **SM120 CUDA C++ Flash Relative-Attention, Fused Gates & Block-Attention Residual (`sm120_flash_rel_attn.cu`, `inkling2_rel_attn_fp8.py`, `sm120_inkling2_gates.cu`, `sm120_bar.cu`)**: Replaces Python/Triton loops with native CUDA C++ kernels + FP8 attention + `B>=1` `StaticSFTCudaGraphRunner` (`halo/trainers/cuda_graph.py`) and fused static-conv residual.
+
 ## Official 3-Repeat `compare.py` Results (`base 37fee13fca39` vs `head fe44aecc0fbd`, 7/7 Checks PASS)
 
 | Point | Base (`tok/s/GPU`) | **Head (`tok/s/GPU`)** | **Speedup** | Base GiB | Head GiB | Official Checks |

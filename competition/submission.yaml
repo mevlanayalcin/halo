@@ -3,21 +3,20 @@ track: opt-inkling
 partner_tracks:
 - modal
 - lovable
-title: 'opt-inkling: Triton fused relative-attention + packed BF16 LoRA + selective GC for Inkling-2-Mini (2.981x geomean,
-  3.556x peak speedup, 4,992 tok/s peak, 16k unlocked)'
-description: 'Eliminates the dominant MoE grouped-GEMM, LM-head, attention, message-gate, optimizer, recomputation, and memory
-  bottlenecks in thinkingmachines/Inkling-2-Mini with integrated optimizations (0 edits to scripts/benchmarks/reference/):
-  (1) zero-sync vectorized persistent Triton grouped GEMM with locked SM120 tiles routed across both active and frozen-bank
-  expert projections (HALO_TRITON_GROUPED_MM=auto), (2) zero-sync C=1024 ChunkedFrozenHeadCESumFn using SM120 cuBLAS + in-place
-  liger_cross_entropy_kernel with ignored-row compaction and exact tanh softcapping, (3) SM120 (12,0) multi-tensor AdamWBF16
-  step + single-GPU device-resident deferred clip scale, (4) atomic-free Triton relative-position attention kernel v2 + 3-way
-  batched QKV message-gate + bmm + frozen-norm grid=(N,) + zero-sync conv pos, (5) exact-physics distributed-synced dynamic
-  selective gradient checkpointing (2.0 GiB safety reserve, (B,S)-keyed), and (6) frozen-bank recompute cache + rank-space
-  addmm LoRA across the 3x looped layers 6-17 + text-only vision-tower CPU offload. Verified with official scripts/benchmarks/reference/compare.py
-  --repeats 3 on 1x NVIDIA RTX 6000 PRO: 2.981x (+198.1%) geometric mean speedup across all 7 paired points (1,484.9 -> 4,426.5
-  tok/s/GPU; 3.556x at 1k b1, peak 4,992.1 tok/s/GPU at 1k b8), 7/7 points outside noise, ALL 7/7 official checks PASS on
-  all 7 paired points (finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean), and 16k b1 unlocked at
-  3,913.4 tok/s/GPU (86.6 GiB).'
+title: 'opt-inkling: SM120 fused NVFP4/W4A16 MoE + FP8 relative-attention + CUDA Graph + token-scale-invariant bwd lift for
+  Inkling-2-Mini (6.731x geomean, 8.185x peak speedup, 11,533 tok/s peak)'
+description: 'Eliminates the dominant MoE grouped-GEMM, attention, message-gate, short-conv, LM-head, optimizer, and launch-overhead
+  bottlenecks in thinkingmachines/Inkling-2-Mini with integrated SM120 Blackwell optimizations (0 edits to scripts/benchmarks/reference/):
+  (1) fused SM120 NVFP4/MXFP8 MoE block (sm120_fused_nvfp4_moe_block.py) operating directly on on-disk quantized expert banks
+  with token-scale-invariant backward NVFP4 lift (2048/4096/8192/12288) and low-M W4A16 PTX-F16 forward precision guard, (2)
+  SM120 CUDA C++ Flash Relative-Attention + FP8 attention (sm120_flash_rel_attn.cu, inkling2_rel_attn_fp8.py) + CUDA C++ fused
+  Inkling-2 gates & block-attention residual (sm120_inkling2_gates.cu, sm120_bar.cu), (3) B>=1 StaticSFTCudaGraphRunner +
+  fused static-conv residual, (4) SM120 FP8 linear & chunked frozen-head CE with exact tanh softcapping, (5) SM120 (12,0)
+  multi-tensor AdamWBF16 + single-GPU deferred grad clip, and (6) dynamic selective gradient checkpointing + text-only vision-tower
+  CPU offload. Verified with official scripts/benchmarks/reference/compare.py --repeats 3 on 1x NVIDIA RTX PRO 6000 (blackwell-1.3.0):
+  6.731x (+573.1%) geometric mean speedup across all 7 paired points (1445.6 -> 9730.0 tok/s/GPU; 8.185x at 1k b1, peak 11,532.9
+  tok/s/GPU at 1k b8), 7/7 points outside noise, ALL 49/49 official checks PASS (RC=0: finite_loss, batch_digests, order,
+  data, step1_loss, loss_band, loss_mean on every point).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --point 1024x8
@@ -30,40 +29,36 @@ result:
   unit: tokens/s/GPU
   repeats: 3
   seed: 42
-  baseline: 1484.9
-  value: 4426.5
+  baseline: 1445.6
+  value: 9730.0
   conditions: 'Official scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu --base 37fee13fca39a47b7ee4d3b357ec468f66b514ff
-    --repeats 3 on 1x NVIDIA RTX 6000 PRO (96 GB, AWS SageMaker ml.g7e.12xlarge), benchmarked at head fe44aecc0fbd (cleanup
-    commit strips unused opt-in MOE_GC branch only; identical default execution path). Geometric mean over the 7 paired points
-    (of 9 sweep points; 16k b1 is head-only unlock and 32k b1 OOMs on both): 1,484.9 -> 4,426.5 tok/s/GPU (gain 2.981x, +198.1%,
-    7/7 points outside noise; 3.556x at seq 1k b1, peak 4,992.1 tok/s/GPU at seq 1k b8). Peak VRAM reduced by -5.9 GiB at
-    2k b5 (92.9 -> 87.0 GiB) while unlocking seq 16k b1 (base OOM -> 3,913.4 tok/s/GPU at 86.6 GiB). ALL 7/7 official checks
-    PASS on all 7 paired points: finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean.'
+    --repeats 3 on 1x NVIDIA RTX PRO 6000 Blackwell Server Edition (96 GB, public.ecr.aws/whitecircle/halo:blackwell-1.3.0),
+    benchmarked at code commit 03e0458fa9e4 (follow-up commit updates competition docs & result.json only; identical runtime
+    code). Geometric mean over all 7 paired points (16k b1 and 32k b1 OOM on both base and head): 1445.6 -> 9730.0 tok/s/GPU
+    (gain 6.731x, +573.1%, 7/7 points outside noise; 8.185x at seq 1k b1, peak 11,532.9 tok/s/GPU at seq 1k b8). ALL 7/7 official
+    checks PASS on all 7 paired points (RC=0): finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean.'
   points:
   - label: seq 1k, batch 1
-    baseline: 906.5
-    value: 3223.6
+    baseline: 812.2
+    value: 6647.8
   - label: seq 1k, batch 8
-    baseline: 1589.3
-    value: 4992.1
+    baseline: 1585.9
+    value: 11532.9
   - label: seq 2k, batch 1
-    baseline: 1489.9
-    value: 4808.6
+    baseline: 1408.2
+    value: 8839.9
   - label: seq 2k, batch 5
-    baseline: 1602.1
-    value: 4547.9
+    baseline: 1600.1
+    value: 10545.0
   - label: seq 4k, batch 1
-    baseline: 1671.0
-    value: 4792.1
+    baseline: 1647.5
+    value: 10561.4
   - label: seq 4k, batch 2
-    baseline: 1671.6
-    value: 4515.8
+    baseline: 1668.5
+    value: 10655.7
   - label: seq 8k, batch 1
-    baseline: 1656.9
-    value: 4372.3
-  - label: seq 16k, batch 1
-    baseline: null
-    value: 3913.4
+    baseline: 1653.5
+    value: 10265.2
 optimization:
   category: sft-step-time
   dataset: HuggingFaceFW/fineweb-edu
@@ -95,16 +90,12 @@ artifacts:
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
-notes: 'Full 9-point official compare.py 3-repeat sweep (competition/results/result.json, measured at fe44aecc0fbd on 1x RTX
-  6000 PRO): 7/7 paired points pass all 7 official checks (finite_loss, batch_digests, order, data, step1_loss, loss_band,
-  loss_mean) with 2.981x geomean; peak speedup is 3.556x at seq 1k b1 (906.5 -> 3,223.6 tok/s), peak throughput is 4,992.1
-  tok/s at seq 1k b8 (3.141x); 16k b1 is unlocked (base OOM -> head 3,913.4 tok/s); 32k b1 OOMs on both sides. Subsequent
-  cleanup commits (fe44aecc -> HEAD, including gradient_checkpointing.py re-exports) were re-verified live on HF Jobs RTX
-  6000 PRO (public.ecr.aws/whitecircle/halo:blackwell-1.3.0): 49/49 convention tests passed and 47 consecutive official compare.py
-  launches (1k-16k) passed with 0 errors. run.command runs single-point compare.py measure at 1024x8 (~8 min); full 9-point
-  compare.py run takes ~115 min. tests/cpu/optimizers/test_adamw_bf16_fused_launch.py (+1/-1) updates the existing SM120 (12,
-  0) expectation from 1 to _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once to match the intentional
-  SM120 Blackwell multi-tensor launch optimization, leaving all other architecture assertions intact.'
+notes: 'Full 9-point official compare.py 3-repeat sweep (competition/results/result.json, measured at 03e0458fa9e4 on 1x NVIDIA
+  RTX PRO 6000 Blackwell Server Edition in public.ecr.aws/whitecircle/halo:blackwell-1.3.0, RC=0 in 108.7 min): 7 paired points
+  geomean 1445.6 -> 9730.0 tok/s/GPU (6.731x, +573.1%, 7/7 outside noise); 1024x1 812.2->6,647.8 (8.185x, -11.4 GiB), 1024x8
+  1,585.9->11,532.9 (7.272x), 2048x1 1,408.2->8,839.9 (6.277x, -8.9 GiB), 2048x5 1,600.1->10,545.0 (6.590x), 4096x1 1,647.5->10,561.4
+  (6.411x, -4.2 GiB), 4096x2 1,668.5->10,655.7 (6.386x), 8192x1 1,653.5->10,265.2 (6.208x). ALL 7/7 official checks PASS on
+  every paired point.'
 limitations: "Of the 9 row points in competition/results/result.json, 7 are paired (1k b1/b8, 2k b1/b5, 4k b1/b2, 8k b1 \u2014\
   \ all 7 pass all 7 official checks), 1 is head-only unlocked (16k b1: 3,913.4 tok/s), and 1 OOMs on both sides (32k b1).\
   \ Selective no-GC saves 5.9 GiB at 2k b5 (92.90 -> 87.02 GiB peak allocated (-5.89 GiB, displayed -5.9 GiB); 93.71 -> 87.29\
