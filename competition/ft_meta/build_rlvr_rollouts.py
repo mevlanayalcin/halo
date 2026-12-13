@@ -129,6 +129,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="dummy")
     ap.add_argument("--adapter", default=None)
+    ap.add_argument("--save-merged", default=None, help="Optional directory to save the merged Stage-1 model + tokenizer for Stage-2 offline_grpo.py")
     ap.add_argument("--tasks-data", default=None)
     ap.add_argument("--eval-data", default="competition/ft_meta/data/eval.jsonl")
     ap.add_argument("--out", default="competition/ft_meta/data/rlvr_rollouts.jsonl")
@@ -167,6 +168,12 @@ def main() -> None:
     if args.adapter:
         model = PeftModel.from_pretrained(model, args.adapter)
         model = model.merge_and_unload()
+    if args.save_merged:
+        merged_dir = Path(args.save_merged)
+        merged_dir.mkdir(parents=True, exist_ok=True)
+        model.save_pretrained(str(merged_dir))
+        tok.save_pretrained(str(merged_dir))
+        print(f"MERGED_STAGE1_SAVED: {merged_dir}", flush=True)
     model.eval()
 
     tasks = load_tasks(Path(args.tasks_data) if args.tasks_data else None, eval_p, limit=args.limit, seed=args.seed)

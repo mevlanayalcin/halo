@@ -19,9 +19,10 @@ description: 'Two-stage Halo 1.3.0 post-training on meta-models/Muse-Glimmer-30B
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 && python competition/ft_meta/build_rlvr_rollouts.py
-    --model meta-models/Muse-Glimmer-30B --adapter checkpoints/compilerforge-muse-glimmer-30b-lora --out competition/ft_meta/data/rlvr_rollouts.jsonl
-    && python scripts/training/offline_grpo.py competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42 && python
-    competition/ft_meta/compose_lora_r48.py --stage1 checkpoints/compilerforge-muse-glimmer-30b-lora --stage2 checkpoints/compilerforge-muse-glimmer-30b-rlvr-lora
+    --model meta-models/Muse-Glimmer-30B --adapter checkpoints/compilerforge-muse-glimmer-30b-lora --save-merged checkpoints/compilerforge-muse-glimmer-30b-sft-merged
+    --limit 200 --num-generations 6 --out competition/ft_meta/data/rlvr_rollouts.jsonl && python scripts/training/offline_grpo.py
+    competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42 && python competition/ft_meta/compose_lora_r48.py
+    --stage1 checkpoints/compilerforge-muse-glimmer-30b-lora --stage2 checkpoints/compilerforge-muse-glimmer-30b-rlvr-lora
     --out checkpoints/compilerforge-muse-glimmer-30b-v10-r48
   config: competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml
   gpus: 1
@@ -65,9 +66,10 @@ finetune:
   checkpoint: https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora
   recipe: competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml
   command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 && python competition/ft_meta/build_rlvr_rollouts.py
-    --model meta-models/Muse-Glimmer-30B --adapter checkpoints/compilerforge-muse-glimmer-30b-lora --out competition/ft_meta/data/rlvr_rollouts.jsonl
-    && python scripts/training/offline_grpo.py competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42 && python
-    competition/ft_meta/compose_lora_r48.py --stage1 checkpoints/compilerforge-muse-glimmer-30b-lora --stage2 checkpoints/compilerforge-muse-glimmer-30b-rlvr-lora
+    --model meta-models/Muse-Glimmer-30B --adapter checkpoints/compilerforge-muse-glimmer-30b-lora --save-merged checkpoints/compilerforge-muse-glimmer-30b-sft-merged
+    --limit 200 --num-generations 6 --out competition/ft_meta/data/rlvr_rollouts.jsonl && python scripts/training/offline_grpo.py
+    competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42 && python competition/ft_meta/compose_lora_r48.py
+    --stage1 checkpoints/compilerforge-muse-glimmer-30b-lora --stage2 checkpoints/compilerforge-muse-glimmer-30b-rlvr-lora
     --out checkpoints/compilerforge-muse-glimmer-30b-v10-r48
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-dataset
   dataset_code: competition/ft_meta/generate_dataset.py
@@ -78,7 +80,7 @@ finetune:
     (287 mutant-killed tasks, maxJ5=0.0086)'
   - 'python-stdlib-sandbox: 100%-live-verified reference solutions, mutant-kill filter, and held-out unit tests'
   eval_command: python competition/ft_meta/evaluate.py --model meta-models/Muse-Glimmer-30B --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora
-    --eval-data competition/ft_meta/data/eval.jsonl --seeds 42,43,44 --batch-size 8 --max-new-tokens 1400 --out eval_tuned.json
+    --eval-data competition/ft_meta/data/eval.jsonl --seeds 42,1337,2026 --batch-size 8 --max-new-tokens 1024 --out eval_tuned.json
   eval_data: competition/ft_meta/data/eval.jsonl
   post: https://x.com/birmorvanpir/status/2129978131083600090
 partner:
