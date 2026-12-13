@@ -1,0 +1,104 @@
+{
+  "model": "google/gemma-4-E4B-it",
+  "adapter": "/root/.cache/huggingface/hub/models--mevlanayalcin--halo-sqlproof-gemma4-e4b-lora/snapshots/e6869e881b662822c741a11e2040c62c89de3c8c",
+  "eval_items": 40,
+  "seeds": [
+    42
+  ],
+  "mean_pass_rate": 0.0,
+  "std_pass_rate": 0.0,
+  "mean_reward": 0.25,
+  "load_s": 15.3,
+  "per_seed": [
+    {
+      "seed": 42,
+      "pass_rate": 0.0,
+      "passed": 0,
+      "total": 40,
+      "syntax_rate": 42.5,
+      "schema_rate": 42.5,
+      "mean_reward": 0.25,
+      "elapsed_s": 54.2,
+      "per_family": {
+        "graph_reachability_shortest_hop_cte": 0.0,
+        "inventory_fifo_lot_allocation_match": 0.0,
+        "median_and_iqr_group_summary": 0.0,
+        "sessionization_inactivity_gap_funnel": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "ood_disjoint_sess_00",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: g.visitor_badge",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS time_diff\n    FROM exhibit_visits\n)"
+        },
+        {
+          "task_id": "ood_disjoint_sess_01",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: near \"ASC\": syntax error",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS inactivity_gap\n    FROM rail_boardings\n),\ng"
+        },
+        {
+          "task_id": "ood_disjoint_sess_02",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=65.0 ref=25",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        patron_key,\n        ts_min,\n        fine_usd,\n        ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY patron_key ORDER BY ts_min ASC) AS time_diff\n    FROM book_checkouts\n),\ngroupe"
+        },
+        {
+          "task_id": "ood_disjoint_sess_03",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        target_cat,\n        ts_min,\n        flux_val,\n        ts_min - LAG(ts_min, 1, ts_min - 45) OVER (PARTITION BY target_cat ORDER BY ts_min ASC) AS island_key\n    FROM scope_exposures\n),"
+        },
+        {
+          "task_id": "ood_disjoint_sess_04",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: near \"ASC\": syntax error",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS inactivity_gap\n    FROM exhibit_vis"
+        },
+        {
+          "task_id": "ood_disjoint_sess_05",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=35.0 ref=10",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS time_diff\n    FROM rail_boardings\n),\ngroupe"
+        },
+        {
+          "task_id": "ood_disjoint_sess_06",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=45.0 ref=15",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        patron_key,\n        ts_min,\n        fine_usd,\n        ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY patron_key ORDER BY ts_min ASC) AS time_diff\n    FROM book_checkouts\n),\ngroupe"
+        },
+        {
+          "task_id": "ood_disjoint_sess_07",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        target_cat,\n        ts_min,\n        flux_val,\n        ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY target_cat ORDER BY ts_min ASC) AS island_key\n    FROM scope_exposures\n),\ngrou"
+        },
+        {
+          "task_id": "ood_disjoint_sess_08",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=95.0 ref=40",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS time_diff\n    FROM exhibit_visits\n)"
+        },
+        {
+          "task_id": "ood_disjoint_sess_09",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=125.0 ref=55",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS time_diff\n    FROM rail_boardings\n),\ngroupe"
+        },
+        {
+          "task_id": "ood_disjoint_median_00",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: near \"(\": syntax error",
+          "sql_head": "WITH clean AS (\n    SELECT hall_code, ticket_usd\n    FROM exhibit_visits_metrics\n    WHERE ticket_usd IS NOT NULL\n),\ngrouped AS (\n    SELECT\n        hall_code,\n        COUNT(*) AS obs_count,\n        ROUND(AVG(ticket_usd)"
+        },
+        {
+          "task_id": "ood_disjoint_median_01",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: near \"(\": syntax error",
+          "sql_head": "WITH clean AS (\n    SELECT zone_code, fare_usd\n    FROM rail_boardings_metrics\n    WHERE fare_usd IS NOT NULL\n),\ngrouped AS (\n    SELECT\n        zone_code,\n        COUNT(*) AS obs_count,\n        ROUND(AVG(fare_usd), 2) A"
+        }
+      ]
+    }
+  ]
+}

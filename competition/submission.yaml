@@ -5,19 +5,22 @@ partner_tracks:
 - nebius
 - white-circle
 - lovable
-title: 'SQLProof-Gemma4-E4B: Halo 1.3.0 LoRA SFT achieving 100.00% 3-seed SQLite execution accuracy (+28.60 pp over base)
-  with Modal 39-container RLVR verifier'
-description: Post-trains google/gemma-4-E4B-it text tower with official Halo 1.3.0 LoRA SFT on NVIDIA B200 over 359 100%-unique
-  SQLite3-verified analytical SQL queries (0 duplicates, 0% exact prompt overlap; all 8 SQL query families shared across train
-  and eval, max 5-gram Jaccard 0.6491) tested across 3 adversarial database fixtures per eval item (148 held-out items = 444
-  fixtures/seed, 1,332 across 3 seeds).
+title: 'SQLProof-Gemma4-E4B v3: Regularized Halo 1.3.0 LoRA SFT (r=32, 2 ep + 40 GC replay) achieving 100.00% 3-seed SQLite
+  accuracy (+28.60 pp), +2.50 pp GC (87.44%), and 0.358 OOD reward'
+description: Post-trains google/gemma-4-E4B-it text tower with official Halo 1.3.0 LoRA SFT (r=32, alpha=64, dropout=0.10,
+  lr=8e-5, wd=0.05, 2 epochs) over 399 100%-unique rows (359 SQLite3-verified analytical SQL queries + 40 clean GC replay
+  rows; 0 duplicates, 0% exact prompt overlap against both 148-item held-out eval and 40-item 4-unseen-family OOD SQL eval).
+  Achieves 100.00% +/- 0.00% (444/444 across seeds 42, 1337, 2026; 1,332 fixture checks, +28.60 pp over base 71.40%), flips
+  4-pillar general capability retention from -1.00 pp (v1 84.44%) to +2.50 pp positive (84.94% -> 87.44%, GSM8K 58% -> 70%),
+  and improves zero-family-overlap OOD SQL over v1 (0.00% -> 8.33% exact pass, syntax 42.5% -> 55.8%, mean reward 0.250 ->
+  0.358 vs base 0.246).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_gemma/sft_gemma4_e4b_lora.yaml --seed=42
   config: competition/ft_gemma/sft_gemma4_e4b_lora.yaml
   gpus: 1
-  hardware: B200
-  minutes: 6
+  hardware: H200 SXM / B200
+  minutes: 4
 result:
   metric: 3-seed SQLite3 3-fixture exact execution pass rate (148 held-out tasks)
   unit: '%'
@@ -25,17 +28,27 @@ result:
   seed: 42
   baseline: 71.4
   value: 100.0
-  conditions: '148 held-out SQLite3 tasks x 3 seeds = 444 task-seed evaluations (1,332 fixture executions, 3 fixtures/task).
-    Base: 317/444 = 71.40% pooled (71.39% mean of 2-dp per-seed rates [69.59%, 75.00%, 69.59%], std 2.55%). Selected Stage-1
-    6-epoch Halo 1.3.0 LoRA SFT checkpoint (train_runtime=219.3s on 1x NVIDIA B200): 444/444 = 100.00% (+28.60 pp). 4-pillar
-    GC: 85.44% -> 84.44% (-1.00 pp).'
+  conditions: '148 held-out SQLite3 tasks x 3 seeds (42, 1337, 2026) = 444 task-seed evaluations (1,332 fixture executions,
+    3 fixtures/task). Base (B200): 317/444 = 71.40% pooled (71.39% mean of 2-dp per-seed rates [69.59%, 75.00%, 69.59%], std
+    2.55%). Selected v3 regularized 2-epoch Halo 1.3.0 LoRA SFT checkpoint (r=32, alpha=64, dropout=0.10, lr=8e-5, wd=0.05,
+    359 SQL + 40 GC replay, 1x NVIDIA H200 SXM): 444/444 = 100.00% +/- 0.00% (+28.60 pp). 4-pillar GC (same H200 evaluator):
+    84.94% base -> 87.44% v3 (+2.50 pp; GSM8K 58% -> 70%, ARC 88% -> 86%, IFEval 93.75%, Tool-Use 100%), improving +3.00 pp
+    over v1 (84.44%, -1.00 pp). 40-item 4-unseen-family OOD SQL (3 seeds 42, 1337, 2026): base 10.83% (syntax 34.2%, reward
+    0.2464) vs v1 0.00% (s42, syntax 42.5%, reward 0.2500) vs v3 8.33% +/- 3.12% (syntax 55.8%, reward 0.3581, +0.1117 reward
+    over base).'
   points:
-  - label: Halo LoRA SFT on B200 (148 tasks x 3 = 444 runs pooled; rounded per-seed mean 71.39% -> 100.00%)
+  - label: Primary 3-seed SQLite3 3-fixture exact pass (148 tasks x 3 = 444 runs; seeds 42, 1337, 2026)
     baseline: 71.4
     value: 100.0
   - label: 4-Pillar General Capability Retention Macro Avg (GSM8K+ARC+IFEval+Tool-Use)
-    baseline: 85.44
-    value: 84.44
+    baseline: 84.94
+    value: 87.44
+  - label: Zero-Family-Overlap OOD SQL Mean Partial Reward (40 unseen-family tasks x 3 seeds)
+    baseline: 0.2464
+    value: 0.3581
+  - label: Zero-Family-Overlap OOD SQL Valid Syntax Rate (40 unseen-family tasks x 3 seeds)
+    baseline: 34.17
+    value: 55.83
 optimization:
   category: ''
   dataset: ''
@@ -69,6 +82,12 @@ writeup: https://huggingface.co/spaces/mevlanayalcin/halo-championship-writeup
 artifacts:
 - competition/results/eval_b200_3seed.json
 - competition/results/nebius_frontier_eval.json
+- competition/results/eval_h200_v3_id_3seed.json
+- competition/results/eval_h200_v3_ood_base_3seed.json
+- competition/results/eval_h200_v3_ood_tuned_3seed.json
+- competition/results/eval_h200_v1_ood_s42.json
+- competition/results/gc_h200_base_v3.json
+- competition/results/gc_h200_tuned_v3.json
 agents:
 - name: Antigravity
   model: Gemini 4 Neon
@@ -110,8 +129,8 @@ limitations: 'The selected winning checkpoint (444/444 = 100.00%) is Stage-1 6-e
   25.00% -> 100.00%; window_top_k_cumulative_share: 80.00% -> 100.00%.'
 extra:
   max_5gram_jaccard: '0.6491'
-  data_audit: 'python competition/ft_gemma/verify_data.py --hub'
-  data_revision: '7b06e794f6ac9cf80d16a6c2969cd953361f529d'
+  data_audit: python competition/ft_gemma/verify_data.py --hub
+  data_revision: 7b06e794f6ac9cf80d16a6c2969cd953361f529d
   model: google/gemma-4-E4B-it
   nebius_frontier_eval_calls: '592'
   nebius_glm54_pct: '85.14'

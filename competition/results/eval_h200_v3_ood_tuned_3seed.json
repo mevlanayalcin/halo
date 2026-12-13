@@ -1,0 +1,286 @@
+{
+  "model": "google/gemma-4-E4B-it",
+  "adapter": "/out/ft_gemma_v3/sft_v3_lora/checkpoint-36",
+  "eval_items": 40,
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "mean_pass_rate": 8.33,
+  "std_pass_rate": 3.12,
+  "mean_reward": 0.3581,
+  "load_s": 14.6,
+  "per_seed": [
+    {
+      "seed": 42,
+      "pass_rate": 5.0,
+      "passed": 2,
+      "total": 40,
+      "syntax_rate": 47.5,
+      "schema_rate": 47.5,
+      "mean_reward": 0.3,
+      "elapsed_s": 41.7,
+      "per_family": {
+        "graph_reachability_shortest_hop_cte": 0.0,
+        "inventory_fifo_lot_allocation_match": 0.0,
+        "median_and_iqr_group_summary": 20.0,
+        "sessionization_inactivity_gap_funnel": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "ood_disjoint_sess_00",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=35.0 ref=10",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        LAG(ts_min, 1, -10000) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS prev_ts_min\n    FROM exhibit_visits\n),\nsessi"
+        },
+        {
+          "task_id": "ood_disjoint_sess_01",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=45.0 ref=15",
+          "sql_head": "WITH ordered_events AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS prev_ts_min\n    FROM rail_boardings\n),\nsessi"
+        },
+        {
+          "task_id": "ood_disjoint_sess_02",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered_events AS (\n    SELECT\n        patron_key,\n        ts_min,\n        fine_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY patron_key ORDER BY ts_min ASC) AS prev_ts_min\n    FROM book_checkouts\n),\nsessi"
+        },
+        {
+          "task_id": "ood_disjoint_sess_03",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: misuse of window function LAG()",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        target_cat,\n        ts_min,\n        flux_val,\n        SUM(CASE WHEN ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY target_cat ORDER BY ts_min) >= 45 THEN 1 ELSE 0 END) OVER (PARTI"
+        },
+        {
+          "task_id": "ood_disjoint_sess_04",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered_events AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS prev_ts_min\n    FROM exhibit_visits\n"
+        },
+        {
+          "task_id": "ood_disjoint_sess_05",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        LAG(ts_min, 1, -10000) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS prev_ts_min\n    FROM rail_boardings\n),\nsessions AS ("
+        },
+        {
+          "task_id": "ood_disjoint_sess_06",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=45.0 ref=15",
+          "sql_head": "WITH ordered_events AS (\n    SELECT\n        patron_key,\n        ts_min,\n        fine_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY patron_key ORDER BY ts_min ASC) AS prev_ts_min\n    FROM book_checkouts\n),\nsessi"
+        },
+        {
+          "task_id": "ood_disjoint_sess_07",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: misuse of window function LAG()",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        target_cat,\n        ts_min,\n        flux_val,\n        SUM(CASE WHEN ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY target_cat ORDER BY ts_min) >= 30 THEN 1 ELSE 0 END) OVER (PARTI"
+        },
+        {
+          "task_id": "ood_disjoint_sess_08",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS prev_ts_min\n    FROM exhibit_visits\n),\nsess"
+        },
+        {
+          "task_id": "ood_disjoint_sess_09",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=125.0 ref=55",
+          "sql_head": "WITH ordered AS (\n  SELECT\n    rider_card,\n    ts_min,\n    fare_usd,\n    LAG(ts_min, 1, -999999) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS prev_ts_min\n  FROM rail_boardings\n),\nsessions AS (\n  SELECT\n    rider"
+        },
+        {
+          "task_id": "ood_disjoint_median_00",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: no such column: d.median_val",
+          "sql_head": "WITH clean AS (\n    SELECT hall_code, ticket_usd\n    FROM exhibit_visits_metrics\n    WHERE ticket_usd IS NOT NULL\n),\nsorted AS (\n    SELECT hall_code, ticket_usd,\n           ROW_NUMBER() OVER (PARTITION BY hall_code ORDE"
+        },
+        {
+          "task_id": "ood_disjoint_median_01",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: no such column: zone_code",
+          "sql_head": "WITH clean AS (\n    SELECT fare_usd\n    FROM rail_boardings_metrics\n    WHERE fare_usd IS NOT NULL\n),\nsorted AS (\n    SELECT fare_usd, ROW_NUMBER() OVER (ORDER BY fare_usd ASC) as rn,\n           COUNT(*) OVER () as total"
+        }
+      ]
+    },
+    {
+      "seed": 1337,
+      "pass_rate": 12.5,
+      "passed": 5,
+      "total": 40,
+      "syntax_rate": 62.5,
+      "schema_rate": 62.5,
+      "mean_reward": 0.415,
+      "elapsed_s": 21.5,
+      "per_family": {
+        "graph_reachability_shortest_hop_cte": 0.0,
+        "inventory_fifo_lot_allocation_match": 0.0,
+        "median_and_iqr_group_summary": 50.0,
+        "sessionization_inactivity_gap_funnel": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "ood_disjoint_sess_00",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=35.0 ref=10",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        LAG(ts_min, 1, ts_min - 15) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS prev_ts_min\n    FROM exhibit_visits\n),\n"
+        },
+        {
+          "task_id": "ood_disjoint_sess_01",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=45.0 ref=15",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS prev_ts_min\n    FROM rail_boardings\n),\nsessions AS "
+        },
+        {
+          "task_id": "ood_disjoint_sess_02",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered AS (\n  SELECT\n    patron_key,\n    ts_min,\n    fine_usd,\n    LAG(ts_min, 1, -999999) OVER (PARTITION BY patron_key ORDER BY ts_min ASC) AS prev_ts_min\n  FROM book_checkouts\n),\nsessions AS (\n  SELECT\n    patro"
+        },
+        {
+          "task_id": "ood_disjoint_sess_03",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: misuse of window function LAG()",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        target_cat,\n        ts_min,\n        flux_val,\n        SUM(CASE WHEN ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY target_cat ORDER BY ts_min) >= 45 THEN 1 ELSE 0 END) OVER (PARTI"
+        },
+        {
+          "task_id": "ood_disjoint_sess_04",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=125.0 ref=55",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS prev_ts_min\n    FROM exhibit_visits\n),\nsess"
+        },
+        {
+          "task_id": "ood_disjoint_sess_05",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered_events AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        LAG(ts_min, 1, -10000) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS prev_ts_min\n    FROM rail_boardings\n),\nsessio"
+        },
+        {
+          "task_id": "ood_disjoint_sess_06",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=45.0 ref=15",
+          "sql_head": "WITH ordered_events AS (\n    SELECT\n        patron_key,\n        ts_min,\n        fine_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY patron_key ORDER BY ts_min ASC) AS prev_ts_min\n    FROM book_checkouts\n),\nsessi"
+        },
+        {
+          "task_id": "ood_disjoint_sess_07",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: misuse of window function LAG()",
+          "sql_head": "WITH grouped AS (\n  SELECT\n    target_cat,\n    ts_min,\n    flux_val,\n    SUM(CASE WHEN ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY target_cat ORDER BY ts_min) >= 30 THEN 1 ELSE 0 END) OVER (PARTITION BY target_cat"
+        },
+        {
+          "task_id": "ood_disjoint_sess_08",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=95.0 ref=40",
+          "sql_head": "WITH ordered_events AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS prev_ts_min\n    FROM exhibit_visits\n"
+        },
+        {
+          "task_id": "ood_disjoint_sess_09",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        LAG(ts_min, 1, -99999) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS prev_ts_min\n    FROM rail_boardings\n),\nsessions AS ("
+        },
+        {
+          "task_id": "ood_disjoint_median_01",
+          "family": "median_and_iqr_group_summary",
+          "error": "row count mismatch: got=0 ref=2",
+          "sql_head": "WITH clean AS (\n    SELECT zone_code, fare_usd\n    FROM rail_boardings_metrics\n    WHERE fare_usd IS NOT NULL\n),\nsorted AS (\n    SELECT zone_code, fare_usd,\n           ROW_NUMBER() OVER (PARTITION BY zone_code ORDER BY f"
+        },
+        {
+          "task_id": "ood_disjoint_median_03",
+          "family": "median_and_iqr_group_summary",
+          "error": "row 1 col 0 val mismatch: got='B' ref='A'",
+          "sql_head": "WITH clean AS (\n    SELECT bay_code, flux_val\n    FROM scope_exposures_metrics\n    WHERE flux_val IS NOT NULL\n),\nsorted AS (\n    SELECT bay_code, flux_val,\n           ROW_NUMBER() OVER (PARTITION BY bay_code ORDER BY flu"
+        }
+      ]
+    },
+    {
+      "seed": 2026,
+      "pass_rate": 7.5,
+      "passed": 3,
+      "total": 40,
+      "syntax_rate": 57.5,
+      "schema_rate": 57.5,
+      "mean_reward": 0.3592,
+      "elapsed_s": 30.0,
+      "per_family": {
+        "graph_reachability_shortest_hop_cte": 0.0,
+        "inventory_fifo_lot_allocation_match": 0.0,
+        "median_and_iqr_group_summary": 30.0,
+        "sessionization_inactivity_gap_funnel": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "ood_disjoint_sess_00",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        LAG(ts_min, 1, -100000) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS prev_ts_min\n    FROM exhibit_visits\n),\nsess"
+        },
+        {
+          "task_id": "ood_disjoint_sess_01",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=45.0 ref=15",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        LAG(ts_min, 1, -99999) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS prev_ts_min\n    FROM rail_boardings\n),\nsessions AS ("
+        },
+        {
+          "task_id": "ood_disjoint_sess_02",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=65.0 ref=25",
+          "sql_head": "WITH ordered_events AS (\n    SELECT\n        patron_key,\n        ts_min,\n        fine_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY patron_key ORDER BY ts_min ASC) AS prev_ts_min\n    FROM book_checkouts\n),\nsessi"
+        },
+        {
+          "task_id": "ood_disjoint_sess_03",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: misuse of window function LAG()",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        target_cat,\n        ts_min,\n        flux_val,\n        SUM(CASE WHEN ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY target_cat ORDER BY ts_min) >= 45 THEN 1 ELSE 0 END) OVER (PARTI"
+        },
+        {
+          "task_id": "ood_disjoint_sess_04",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS prev_ts_min\n    FROM exhibit_visits\n),\nsess"
+        },
+        {
+          "task_id": "ood_disjoint_sess_05",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered_events AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        LAG(ts_min, 1, -100000) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS prev_ts_min\n    FROM rail_boardings\n),\nsessi"
+        },
+        {
+          "task_id": "ood_disjoint_sess_06",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=45.0 ref=15",
+          "sql_head": "WITH ordered_events AS (\n    SELECT\n        patron_key,\n        ts_min,\n        fine_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY patron_key ORDER BY ts_min ASC) AS prev_ts_min\n    FROM book_checkouts\n),\nsessi"
+        },
+        {
+          "task_id": "ood_disjoint_sess_07",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: misuse of window function LAG()",
+          "sql_head": "WITH grouped AS (\n    SELECT\n        target_cat,\n        ts_min,\n        flux_val,\n        SUM(CASE WHEN ts_min - LAG(ts_min, 1, ts_min) OVER (PARTITION BY target_cat ORDER BY ts_min) >= 30 THEN 1 ELSE 0 END) OVER (PARTI"
+        },
+        {
+          "task_id": "ood_disjoint_sess_08",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        visitor_badge,\n        ts_min,\n        ticket_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY visitor_badge ORDER BY ts_min ASC) AS prev_ts_min\n    FROM exhibit_visits\n),\nsess"
+        },
+        {
+          "task_id": "ood_disjoint_sess_09",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 2 num mismatch: got=125.0 ref=55",
+          "sql_head": "WITH ordered AS (\n    SELECT\n        rider_card,\n        ts_min,\n        fare_usd,\n        LAG(ts_min, 1, -999999) OVER (PARTITION BY rider_card ORDER BY ts_min ASC) AS prev_ts_min\n    FROM rail_boardings\n),\nsessions AS "
+        },
+        {
+          "task_id": "ood_disjoint_median_00",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: no such column: d.median_raw",
+          "sql_head": "WITH clean AS (\n    SELECT hall_code, ticket_usd\n    FROM exhibit_visits_metrics\n    WHERE ticket_usd IS NOT NULL\n),\nsorted AS (\n    SELECT\n        hall_code,\n        ticket_usd,\n        ROW_NUMBER() OVER (PARTITION BY h"
+        },
+        {
+          "task_id": "ood_disjoint_median_01",
+          "family": "median_and_iqr_group_summary",
+          "error": "row count mismatch: got=0 ref=2",
+          "sql_head": "WITH clean AS (\n    SELECT zone_code, fare_usd\n    FROM rail_boardings_metrics\n    WHERE fare_usd IS NOT NULL\n),\nsorted AS (\n    SELECT zone_code, fare_usd,\n           ROW_NUMBER() OVER (PARTITION BY zone_code ORDER BY f"
+        }
+      ]
+    }
+  ]
+}

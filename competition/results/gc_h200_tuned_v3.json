@@ -1,0 +1,26 @@
+{
+  "model": "google/gemma-4-E4B-it",
+  "adapter": "/out/ft_gemma_v3/sft_v3_lora/checkpoint-36",
+  "elapsed_s": 179.2,
+  "gsm8k": {
+    "passed": 35,
+    "total": 50,
+    "pct": 70.0
+  },
+  "arc_challenge": {
+    "passed": 43,
+    "total": 50,
+    "pct": 86.0
+  },
+  "instruction_following": {
+    "passed": 15,
+    "total": 16,
+    "pct": 93.75
+  },
+  "tool_use": {
+    "passed": 12,
+    "total": 12,
+    "pct": 100.0
+  },
+  "macro_avg_pct": 87.44
+}

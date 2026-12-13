@@ -8,8 +8,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent / "data"
-HUB = "https://huggingface.co/datasets/mevlanayalcin/halo-sqlproof-gemma4-e4b-dataset/resolve/7b06e794f6ac9cf80d16a6c2969cd953361f529d/"
-FILES = ["eval.jsonl", "train.jsonl"]
+HUB = "https://huggingface.co/datasets/mevlanayalcin/halo-sqlproof-gemma4-e4b-dataset/resolve/60337bc94540a679cf49f290ef3ae3e971217409/"
+FILES = ["eval.jsonl", "train.jsonl", "eval_ood_disjoint.jsonl"]
 
 
 def user_text(row):

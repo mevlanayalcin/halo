@@ -1,0 +1,286 @@
+{
+  "model": "google/gemma-4-E4B-it",
+  "adapter": null,
+  "eval_items": 40,
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "mean_pass_rate": 10.83,
+  "std_pass_rate": 1.18,
+  "mean_reward": 0.2464,
+  "load_s": 12.4,
+  "per_seed": [
+    {
+      "seed": 42,
+      "pass_rate": 10.0,
+      "passed": 4,
+      "total": 40,
+      "syntax_rate": 32.5,
+      "schema_rate": 32.5,
+      "mean_reward": 0.2258,
+      "elapsed_s": 77.9,
+      "per_family": {
+        "graph_reachability_shortest_hop_cte": 0.0,
+        "inventory_fifo_lot_allocation_match": 0.0,
+        "median_and_iqr_group_summary": 30.0,
+        "sessionization_inactivity_gap_funnel": 10.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "ood_disjoint_sess_00",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedVisits AS (\n  -- Rank events for each visitor to determine the previous event's timestamp\n  SELECT\n    event_id,\n    visitor_badge,\n    hall_code,\n    ts_min,\n    ticket_usd,\n    LAG(ts_min, 1, -15) OVER (PART"
+        },
+        {
+          "task_id": "ood_disjoint_sess_01",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: event_id",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each rider card by timestamp\n  SELECT\n    event_id,\n    rider_card,\n    zone_code,\n    ts_min,\n    fare_usd,\n    LAG(ts_min, 1, -20000) OVER (PARTITION BY rider_card ORDER BY t"
+        },
+        {
+          "task_id": "ood_disjoint_sess_02",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each patron and calculate the time difference to the previous event\n  SELECT\n    patron_key,\n    ts_min,\n    fine_usd,\n    LAG(ts_min, 1, -1) OVER (PARTITION BY patron_key ORDE"
+        },
+        {
+          "task_id": "ood_disjoint_sess_03",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events within each target_cat by timestamp\n  SELECT\n    event_id,\n    target_cat,\n    bay_code,\n    ts_min,\n    flux_val,\n    LAG(ts_min, 1, ts_min - 46) OVER (PARTITION BY target_cat ORD"
+        },
+        {
+          "task_id": "ood_disjoint_sess_04",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: sg.visitor_badge",
+          "sql_head": "WITH RankedVisits AS (\n  -- Rank events for each visitor to determine the previous event's timestamp\n  SELECT\n    event_id,\n    visitor_badge,\n    hall_code,\n    ts_min,\n    ticket_usd,\n    LAG(ts_min, 1, -1000000) OVER "
+        },
+        {
+          "task_id": "ood_disjoint_sess_05",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each rider_card by timestamp\n  SELECT\n    event_id,\n    rider_card,\n    zone_code,\n    ts_min,\n    fare_usd,\n    LAG(ts_min, 1, -1000000) OVER (PARTITION BY rider_card ORDER BY"
+        },
+        {
+          "task_id": "ood_disjoint_sess_06",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each patron to determine the previous timestamp\n  SELECT\n    event_id,\n    patron_key,\n    desk_code,\n    ts_min,\n    fine_usd,\n    LAG(ts_min, 1, -2000000000) OVER (PARTITION "
+        },
+        {
+          "task_id": "ood_disjoint_sess_07",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events within each target_cat by timestamp\n  SELECT\n    event_id,\n    target_cat,\n    bay_code,\n    ts_min,\n    flux_val,\n    LAG(ts_min, 1, ts_min - 31) OVER (PARTITION BY target_cat ORD"
+        },
+        {
+          "task_id": "ood_disjoint_sess_09",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: sg.rider_card",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each rider card by timestamp\n  SELECT\n    event_id,\n    rider_card,\n    zone_code,\n    ts_min,\n    fare_usd,\n    LAG(ts_min, 1, -1000000) OVER (PARTITION BY rider_card ORDER BY"
+        },
+        {
+          "task_id": "ood_disjoint_median_01",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: misuse of aggregate function COUNT()",
+          "sql_head": "WITH FilteredData AS (\n  -- 1. Filter out NULL fare_usd values\n  SELECT\n    zone_code,\n    fare_usd\n  FROM rail_boardings_metrics\n  WHERE fare_usd IS NOT NULL\n),\nRankedData AS (\n  -- 2. Rank the fares within each zone_co"
+        },
+        {
+          "task_id": "ood_disjoint_median_02",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: misuse of window function LAG()",
+          "sql_head": "WITH FilteredData AS (\n  -- 1. Filter out NULL fine_usd values\n  SELECT\n    desk_code,\n    fine_usd\n  FROM book_checkouts_metrics\n  WHERE fine_usd IS NOT NULL\n),\nRankedData AS (\n  -- 2. Rank the values within each desk_c"
+        },
+        {
+          "task_id": "ood_disjoint_median_03",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: no such column: T1.obs_count",
+          "sql_head": "WITH FilteredData AS (\n  -- 1. Filter out NULL flux_val and ensure we only consider groups with at least one valid observation\n  SELECT\n    bay_code,\n    flux_val\n  FROM scope_exposures_metrics\n  WHERE flux_val IS NOT NU"
+        }
+      ]
+    },
+    {
+      "seed": 1337,
+      "pass_rate": 12.5,
+      "passed": 5,
+      "total": 40,
+      "syntax_rate": 32.5,
+      "schema_rate": 32.5,
+      "mean_reward": 0.2433,
+      "elapsed_s": 52.3,
+      "per_family": {
+        "graph_reachability_shortest_hop_cte": 0.0,
+        "inventory_fifo_lot_allocation_match": 0.0,
+        "median_and_iqr_group_summary": 50.0,
+        "sessionization_inactivity_gap_funnel": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "ood_disjoint_sess_00",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedVisits AS (\n  -- 1. Rank events per visitor and calculate the time difference to the previous event\n  SELECT\n    event_id,\n    visitor_badge,\n    hall_code,\n    ts_min,\n    ticket_usd,\n    LAG(ts_min, 1, -15) "
+        },
+        {
+          "task_id": "ood_disjoint_sess_01",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: event_id",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each rider card by timestamp\n  SELECT\n    event_id,\n    rider_card,\n    zone_code,\n    ts_min,\n    fare_usd,\n    LAG(ts_min, 1, -1000000) OVER (PARTITION BY rider_card ORDER BY"
+        },
+        {
+          "task_id": "ood_disjoint_sess_02",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: sg.patron_key",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each patron and calculate the time difference to the previous event\n  SELECT\n    patron_key,\n    ts_min,\n    fine_usd,\n    LAG(ts_min, 1, -1) OVER (PARTITION BY patron_key ORDE"
+        },
+        {
+          "task_id": "ood_disjoint_sess_03",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events within each target_cat by timestamp\n  SELECT\n    event_id,\n    target_cat,\n    bay_code,\n    ts_min,\n    flux_val,\n    LAG(ts_min, 1, ts_min - 46) OVER (PARTITION BY target_cat ORD"
+        },
+        {
+          "task_id": "ood_disjoint_sess_04",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: event_id",
+          "sql_head": "WITH RankedVisits AS (\n  -- Rank events for each visitor to determine the previous event's timestamp\n  SELECT\n    event_id,\n    visitor_badge,\n    hall_code,\n    ts_min,\n    ticket_usd,\n    LAG(ts_min, 1, -1000000) OVER "
+        },
+        {
+          "task_id": "ood_disjoint_sess_05",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each rider card by timestamp\n  SELECT\n    event_id,\n    rider_card,\n    zone_code,\n    ts_min,\n    fare_usd,\n    LAG(ts_min, 1, -1000000) OVER (PARTITION BY rider_card ORDER BY"
+        },
+        {
+          "task_id": "ood_disjoint_sess_06",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- 1. Rank events for each patron by time\n  SELECT\n    event_id,\n    patron_key,\n    desk_code,\n    ts_min,\n    fine_usd,\n    LAG(ts_min, 1, -2000000) OVER (PARTITION BY patron_key ORDER BY ts_mi"
+        },
+        {
+          "task_id": "ood_disjoint_sess_07",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events within each target_cat based on time\n  SELECT\n    event_id,\n    target_cat,\n    bay_code,\n    ts_min,\n    flux_val,\n    LAG(ts_min, 1, ts_min - 31) OVER (PARTITION BY target_cat OR"
+        },
+        {
+          "task_id": "ood_disjoint_sess_08",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: sg.visitor_badge",
+          "sql_head": "WITH RankedVisits AS (\n  -- Rank events for each visitor to determine the previous event's timestamp\n  SELECT\n    event_id,\n    visitor_badge,\n    hall_code,\n    ts_min,\n    ticket_usd,\n    LAG(ts_min, 1, -999999) OVER ("
+        },
+        {
+          "task_id": "ood_disjoint_sess_09",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: event_id",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each rider card by timestamp\n  SELECT\n    event_id,\n    rider_card,\n    zone_code,\n    ts_min,\n    fare_usd,\n    LAG(ts_min, 1, -1000000) OVER (PARTITION BY rider_card ORDER BY"
+        },
+        {
+          "task_id": "ood_disjoint_median_00",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: misuse of window function LAG()",
+          "sql_head": "WITH FilteredData AS (\n  -- Filter out NULL ticket_usd values\n  SELECT\n    hall_code,\n    ticket_usd\n  FROM exhibit_visits_metrics\n  WHERE ticket_usd IS NOT NULL\n),\nRankedData AS (\n  -- Rank the ticket_usd values within "
+        },
+        {
+          "task_id": "ood_disjoint_median_03",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: ambiguous column name: bay_code",
+          "sql_head": "WITH FilteredData AS (\n  -- 1. Filter out NULL flux_val and ensure at least one row per bay_code\n  SELECT\n    bay_code,\n    flux_val\n  FROM scope_exposures_metrics\n  WHERE flux_val IS NOT NULL\n),\nRankedData AS (\n  -- 2. "
+        }
+      ]
+    },
+    {
+      "seed": 2026,
+      "pass_rate": 10.0,
+      "passed": 4,
+      "total": 40,
+      "syntax_rate": 37.5,
+      "schema_rate": 37.5,
+      "mean_reward": 0.27,
+      "elapsed_s": 57.8,
+      "per_family": {
+        "graph_reachability_shortest_hop_cte": 10.0,
+        "inventory_fifo_lot_allocation_match": 0.0,
+        "median_and_iqr_group_summary": 30.0,
+        "sessionization_inactivity_gap_funnel": 0.0
+      },
+      "sample_failures": [
+        {
+          "task_id": "ood_disjoint_sess_00",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedVisits AS (\n  -- Rank events for each visitor to determine the previous event's timestamp\n  SELECT\n    event_id,\n    visitor_badge,\n    hall_code,\n    ts_min,\n    ticket_usd,\n    LAG(ts_min, 1, -15) OVER (PART"
+        },
+        {
+          "task_id": "ood_disjoint_sess_01",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: event_id",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each rider card by timestamp\n  SELECT\n    event_id,\n    rider_card,\n    zone_code,\n    ts_min,\n    fare_usd,\n    LAG(ts_min, 1, -999999) OVER (PARTITION BY rider_card ORDER BY "
+        },
+        {
+          "task_id": "ood_disjoint_sess_02",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: sm.session_group",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each patron by time\n  SELECT\n    event_id,\n    patron_key,\n    desk_code,\n    ts_min,\n    fine_usd,\n    LAG(ts_min, 1, -999999) OVER (PARTITION BY patron_key ORDER BY ts_min) A"
+        },
+        {
+          "task_id": "ood_disjoint_sess_03",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: sm.session_id",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events within each target_cat by timestamp\n  SELECT\n    event_id,\n    target_cat,\n    bay_code,\n    ts_min,\n    flux_val,\n    LAG(ts_min, 1, ts_min - 46) OVER (PARTITION BY target_cat ORD"
+        },
+        {
+          "task_id": "ood_disjoint_sess_04",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedVisits AS (\n  -- Rank events for each visitor to determine the previous event's timestamp\n  SELECT\n    event_id,\n    visitor_badge,\n    hall_code,\n    ts_min,\n    ticket_usd,\n    LAG(ts_min, 1, -1) OVER (PARTI"
+        },
+        {
+          "task_id": "ood_disjoint_sess_05",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: sg.rider_card",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each rider card by timestamp\n  SELECT\n    event_id,\n    rider_card,\n    zone_code,\n    ts_min,\n    fare_usd,\n    LAG(ts_min, 1, -15) OVER (PARTITION BY rider_card ORDER BY ts_m"
+        },
+        {
+          "task_id": "ood_disjoint_sess_06",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "OperationalError: no such column: sg.patron_key",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each patron by timestamp\n  SELECT\n    event_id,\n    patron_key,\n    desk_code,\n    ts_min,\n    fine_usd,\n    LAG(ts_min, 1, -20000000) OVER (PARTITION BY patron_key ORDER BY ts"
+        },
+        {
+          "task_id": "ood_disjoint_sess_07",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events within each target_cat by timestamp\n  SELECT\n    event_id,\n    target_cat,\n    bay_code,\n    ts_min,\n    flux_val,\n    LAG(ts_min, 1, ts_min - 31) OVER (PARTITION BY target_cat ORD"
+        },
+        {
+          "task_id": "ood_disjoint_sess_08",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedVisits AS (\n  -- Rank events for each visitor chronologically\n  SELECT\n    event_id,\n    visitor_badge,\n    hall_code,\n    ts_min,\n    ticket_usd,\n    LAG(ts_min, 1, -999999) OVER (PARTITION BY visitor_badge O"
+        },
+        {
+          "task_id": "ood_disjoint_sess_09",
+          "family": "sessionization_inactivity_gap_funnel",
+          "error": "row 0 col 1 num mismatch: got=3 ref=2",
+          "sql_head": "WITH RankedEvents AS (\n  -- Rank events for each rider card by timestamp\n  SELECT\n    rider_card,\n    ts_min,\n    fare_usd,\n    LAG(ts_min, 1, -100000) OVER (PARTITION BY rider_card ORDER BY ts_min) AS prev_ts_min\n  FROM"
+        },
+        {
+          "task_id": "ood_disjoint_median_00",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: unrecognized token: \"```sql\nWITH FilteredData AS (\n  -- Filter out rows where ticket_usd is NULL\n  SELECT\n    hall_code,\n    ticket_usd\n  FROM exhibit_visits_metrics\n  WHERE ticket",
+          "sql_head": "```sql\nWITH FilteredData AS (\n  -- Filter out rows where ticket_usd is NULL\n  SELECT\n    hall_code,\n    ticket_usd\n  FROM exhibit_visits_metrics\n  WHERE ticket_usd IS NOT NULL\n),\nRankedData AS (\n  -- Rank the ticket_usd "
+        },
+        {
+          "task_id": "ood_disjoint_median_01",
+          "family": "median_and_iqr_group_summary",
+          "error": "OperationalError: no such column: median_raw",
+          "sql_head": "WITH FilteredData AS (\n  -- 1. Filter out NULL fare_usd values\n  SELECT\n    zone_code,\n    fare_usd\n  FROM rail_boardings_metrics\n  WHERE fare_usd IS NOT NULL\n),\nRankedData AS (\n  -- 2. Rank the fares within each zone to"
+        }
+      ]
+    }
+  ]
+}

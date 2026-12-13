@@ -1,0 +1,79 @@
+{
+  "model": "google/gemma-4-E4B-it",
+  "adapter": "/out/ft_gemma_v3/sft_v3_lora/checkpoint-36",
+  "eval_items": 148,
+  "seeds": [
+    42,
+    1337,
+    2026
+  ],
+  "mean_pass_rate": 100.0,
+  "std_pass_rate": 0.0,
+  "mean_reward": 1.0,
+  "load_s": 14.5,
+  "per_seed": [
+    {
+      "seed": 42,
+      "pass_rate": 100.0,
+      "passed": 148,
+      "total": 148,
+      "syntax_rate": 100.0,
+      "schema_rate": 100.0,
+      "mean_reward": 1.0,
+      "elapsed_s": 79.5,
+      "per_family": {
+        "cohort_retention_rate": 100.0,
+        "double_entry_ledger_audit": 100.0,
+        "gaps_and_islands_streaks": 100.0,
+        "outer_join_anti_null_trap": 100.0,
+        "recursive_bom_rollup": 100.0,
+        "rolling_window_anomaly": 100.0,
+        "temporal_concurrency_sweep": 100.0,
+        "window_top_k_cumulative_share": 100.0
+      },
+      "sample_failures": []
+    },
+    {
+      "seed": 1337,
+      "pass_rate": 100.0,
+      "passed": 148,
+      "total": 148,
+      "syntax_rate": 100.0,
+      "schema_rate": 100.0,
+      "mean_reward": 1.0,
+      "elapsed_s": 71.5,
+      "per_family": {
+        "cohort_retention_rate": 100.0,
+        "double_entry_ledger_audit": 100.0,
+        "gaps_and_islands_streaks": 100.0,
+        "outer_join_anti_null_trap": 100.0,
+        "recursive_bom_rollup": 100.0,
+        "rolling_window_anomaly": 100.0,
+        "temporal_concurrency_sweep": 100.0,
+        "window_top_k_cumulative_share": 100.0
+      },
+      "sample_failures": []
+    },
+    {
+      "seed": 2026,
+      "pass_rate": 100.0,
+      "passed": 148,
+      "total": 148,
+      "syntax_rate": 100.0,
+      "schema_rate": 100.0,
+      "mean_reward": 1.0,
+      "elapsed_s": 70.9,
+      "per_family": {
+        "cohort_retention_rate": 100.0,
+        "double_entry_ledger_audit": 100.0,
+        "gaps_and_islands_streaks": 100.0,
+        "outer_join_anti_null_trap": 100.0,
+        "recursive_bom_rollup": 100.0,
+        "rolling_window_anomaly": 100.0,
+        "temporal_concurrency_sweep": 100.0,
+        "window_top_k_cumulative_share": 100.0
+      },
+      "sample_failures": []
+    }
+  ]
+}

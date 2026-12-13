@@ -1,5 +1,9 @@
 {
   "eval_intersection": {
+    "eval_ood_disjoint.jsonl": {
+      "casefold_whitespace": 0,
+      "exact": 0
+    },
     "train.jsonl": {
       "casefold_whitespace": 0,
       "exact": 0
@@ -22,21 +26,34 @@
       "unique_task_ids": 148,
       "unique_user_prompts": 148
     },
+    "eval_ood_disjoint.jsonl": {
+      "families": [
+        "graph_reachability_shortest_hop_cte",
+        "inventory_fifo_lot_allocation_match",
+        "median_and_iqr_group_summary",
+        "sessionization_inactivity_gap_funnel"
+      ],
+      "rows": 40,
+      "sha256": "e0d2f8ebabb46f18e187f83bf904789306e7281dd503fdae237ba4ff4c9cd55f",
+      "unique_task_ids": 40,
+      "unique_user_prompts": 34
+    },
     "train.jsonl": {
       "families": [
         "cohort_retention_rate",
         "double_entry_ledger_audit",
         "gaps_and_islands_streaks",
+        "gc_clean_replay",
         "outer_join_anti_null_trap",
         "recursive_bom_rollup",
         "rolling_window_anomaly",
         "temporal_concurrency_sweep",
         "window_top_k_cumulative_share"
       ],
-      "rows": 359,
-      "sha256": "7b690b219808ee4fc70b98f72e169f255211ad218a2449f03e5eef8cdefaa464",
-      "unique_task_ids": 359,
-      "unique_user_prompts": 359
+      "rows": 399,
+      "sha256": "75c540420065c7d0af751177deb681fdbd5e678b86464e16a918ce12f91e7700",
+      "unique_task_ids": 399,
+      "unique_user_prompts": 399
     }
   }
 }
