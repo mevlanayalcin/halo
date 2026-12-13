@@ -2,7 +2,7 @@
 
 - **Track:** `ft-meta`
 - **Base model:** `meta-models/Muse-Glimmer-30B` (`1297fd7dfeac4598948a5d15886968435c81c2b7`)
-- **Promoted HF adapter (`r=48`):** `https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora` (commit `339487e6cfa854183039404e2ba1d40147e8994a`)
+- **Promoted HF adapter (`r=48`):** `https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora` (commit `398e3030b75789da15ad45d78eef7eaf9ab9d6c3`)
 - **Public HF dataset:** `https://huggingface.co/datasets/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-dataset` (revision `b1ae217b0a7bbb4dd9c10a83005215d062125b20`)
 - **Hardware:** Stage-1 SFT (`v8-clean`) on `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.8xlarge`, `819.8s`); Stage-2 on-policy RLVR rollouts, Halo Offline GRPO DAPO, exact `r=48` LoRA composition, and all promoted v10 primary & 4-pillar GC evaluations on `1x NVIDIA H200 SXM` (`141 GB`); committed base JSONs (`eval_base_3seed.json`, `gc_base.json`) carry no embedded host field and are host-unverified by artifact metadata.
 - **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`, `lovable`
@@ -13,7 +13,7 @@
 
 Post-trains `meta-models/Muse-Glimmer-30B` in two unmodified Halo 1.3.0 stages (on top of our Muse-Glimmer-30B model-support patch shared with our `opt-meta` branch):
 1. **Stage-1 Full-Linear LoRA SFT (`v8-clean`, `r=32`, `alpha=64`, `lr=5e-5`, 3 epochs):** `scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42` targeting all 7 linear projections (`q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj`) over `471` strictly audited, prompt-disjoint compiler/IR/VM + clean verified general-capability replay rows (`0` exact prompt or family-label overlap, `max 5-gram Jaccard = 0.0389`).
-2. **Stage-2 On-Policy Sandbox RLVR + Halo Offline GRPO DAPO (`v10`, `r=16`, `beta=0.02`, `lr=2e-5`):** `competition/ft_meta/build_rlvr_rollouts.py` merges Stage-1 into `checkpoints/compilerforge-muse-glimmer-30b-sft-merged` and samples `1,200` on-policy rollouts (`200` strictly disjoint train tasks x `6` generations -> `345/1200` passing, `1,172/1200` syntactically valid -> **`81` nonzero-variance DAPO groups**, `0` eval/family overlap, summary in `competition/results/rlvr_v10_rollouts_stats.json`). Unmodified `scripts/training/grpo/offline.py competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42` optimizes the Stage-2 `r=16` adapter, which `competition/ft_meta/compose_lora_r48.py` losslessly composes algebraically with Stage-1 (`r=32`) into a single exact rank `32+16=48` PEFT adapter (`HF commit 339487e6 (`adapter_model.safetensors` sha256 `a9a4168d605b`)`).
+2. **Stage-2 On-Policy Sandbox RLVR + Halo Offline GRPO DAPO (`v10`, `r=16`, `beta=0.02`, `lr=2e-5`):** `competition/ft_meta/build_rlvr_rollouts.py` merges Stage-1 into `checkpoints/compilerforge-muse-glimmer-30b-sft-merged` and samples `1,200` on-policy rollouts (`200` strictly disjoint train tasks x `6` generations -> `345/1200` passing, `1,172/1200` syntactically valid -> **`81` nonzero-variance DAPO groups**, `0` eval/family overlap, summary in `competition/results/rlvr_v10_rollouts_stats.json`). Unmodified `scripts/training/grpo/offline.py competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42` optimizes the Stage-2 `r=16` adapter, which `competition/ft_meta/compose_lora_r48.py` losslessly composes algebraically with Stage-1 (`r=32`) into a single exact rank `32+16=48` PEFT adapter (`HF commit 398e3030 (`adapter_model.safetensors` sha256 `a9a4168d605b`)`).
 
 ## Verified Held-Out 3-Seed Results (`65` Strictly Disjoint Compiler/IR Tasks)
 
@@ -23,7 +23,7 @@ Post-trains `meta-models/Muse-Glimmer-30B` in two unmodified Halo 1.3.0 stages (
 | Per-seed `@1024` pass rate | `7.69% / 7.69% / 7.69%` | `53.85% / 58.46% / 56.92%` | **`56.92% / 58.46% / 56.92%`** (`+1.02 pp` & `2.6x` lower std vs `v8-clean`) | — |
 | Secondary `@1400` pass rate (`65 x 3`, seeds `42,43,44`) | — | — | **`58.46% +/- 0.00%` (`114/195`; `38/65` x 3)** | **Ties `GLM-5.4` (`58.46%`)** |
 | Valid Python syntax rate (`@1024` / `@1400`) | `13.85%` | `100.00%` | **`96.92%` (`@1024`) / `100.00%` (`@1400`)** | **`+83.07 pp` / `+86.15 pp`** |
-| **4-Pillar General Capability Macro Avg** | `25.12%` | `57.31%` | **`58.88%`** (`+1.57 pp` vs `v8-clean`) | **`+33.76 pp`** |
+| **4-Pillar General Capability Macro Avg** | `25.12%` | `57.31%` | **`58.88%`** (`+1.56 pp` vs `v8-clean`) | **`+33.75 pp`** |
 
 Keyed per-family 3-seed means at `@1024` (matched seeds `42, 1337, 2026`; Base -> Promoted Stage-2 `v10`, from `eval_base_3seed.json` and `eval_v10_3seed_1024.json`):
 - `escape_analysis_stack_vs_heap_allocation_pass`: `16.67%` -> **`75.93%` (`41/54` pooled; `75.92%` mean of rounded per-seed rates)**
@@ -41,7 +41,7 @@ Keyed per-family 3-seed means at `@1024` (matched seeds `42, 1337, 2026`; Base -
 | ARC-Challenge (`50` questions) | `20.00%` (`10/50`) | `0.00%` (`0/50`) | `0.00%` (`0/50`) | `-20.00 pp` |
 | IFEval (`16` verifiable constraints) | `12.50%` (`2/16`) | `31.25%` (`5/16`) | **`37.50%` (`6/16`)** | **`+25.00 pp`** |
 | Tool-Use (`12` strict JSON schemas) | `0.00%` (`0/12`) | `100.00%` (`12/12`) | **`100.00%` (`12/12`)** | **`+100.00 pp`** |
-| **4-Pillar Macro Average** | **`25.12%`** | **`57.31%`** | **`58.88%`** | **`+33.76 pp` (`+1.57 pp` vs `v8-clean`)** |
+| **4-Pillar Macro Average** | **`25.12%`** | **`57.31%`** | **`58.88%`** | **`+33.75 pp` (`+1.56 pp` vs `v8-clean`)** |
 
 ## Controlled Scaling, Purity, GC-Repair & Stage-2 RLVR Ablation
 
@@ -54,7 +54,7 @@ Keyed per-family 3-seed means at `@1024` (matched seeds `42, 1337, 2026`; Base -
 | v3-Pure (hist. log) | `471` pure rows (corrupted GC replay) | `full7` (`r=32`) | `55.90% +/- 1.92%` | `100.00%` | `38.21%` | Superseded by `v8-clean` |
 | v8-Clean 3-Seed Soup (hist. log) | `471` clean rows (3-seed concat) | `full7` (`r=96`) | `53.85% +/- 1.25%` | `100.00%` | `58.88%` | Rejected (subspace damping) |
 | Stage-1 `v8-clean` (committed) | `471` clean prompt-disjoint rows | `full7` (`r=32`) | `56.41% +/- 1.92%` | `100.00%` | `57.31%` | Stage-1 base for Stage-2 |
-| **Stage-2 `v10` DAPO (Promoted)** | **Stage-1 + `81` nonzero-var RLVR DAPO groups (`beta=0.02, lr=2e-5`)** | **`full7` exact composed `r=32+16=48`** | **`57.43% +/- 0.73%` (`@1024`) / `58.46% +/- 0.00%` (`@1400`)** | **`96.92%` / `100.00%`** | **`58.88%` (`+33.76 pp`)** | **Promoted (`+1.02 pp`, `2.6x` lower std, `+1.57 pp` GC)** |
+| **Stage-2 `v10` DAPO (Promoted)** | **Stage-1 + `81` nonzero-var RLVR DAPO groups (`beta=0.02, lr=2e-5`)** | **`full7` exact composed `r=32+16=48`** | **`57.43% +/- 0.73%` (`@1024`) / `58.46% +/- 0.00%` (`@1400`)** | **`96.92%` / `100.00%`** | **`58.88%` (`+33.75 pp`)** | **Promoted (`+1.02 pp`, `2.6x` lower std, `+1.56 pp` GC)** |
 
 ### Frontier Calibration on Nebius Token Factory (`260/260` Live Sandbox Runs, 0 API Errors)
 
