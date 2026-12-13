@@ -2,7 +2,7 @@
 
 - **Track:** `ft-meta`
 - **Base model:** `meta-models/Muse-Glimmer-30B` (`1297fd7dfeac4598948a5d15886968435c81c2b7`)
-- **Promoted HF adapter (`r=48`, `alpha=96`):** `https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora` (commit `ba47d76ce6d4f1cc188311a4af7eef79fc3a2fe6`, `adapter_model.safetensors` sha256 `a9a4168d605b8e537f2f4644a6ee4e1dc00e1aa2261351388ab917431e207917`)
+- **Promoted HF adapter (`r=48`, `alpha=96`):** `https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora` (commit `7a45ca0f047d405cf2d787dcc706b7040f109e62`, `adapter_model.safetensors` sha256 `a9a4168d605b8e537f2f4644a6ee4e1dc00e1aa2261351388ab917431e207917`)
 - **Public HF dataset:** `https://huggingface.co/datasets/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-dataset` (revision `b1ae217b0a7bbb4dd9c10a83005215d062125b20`)
 - **Hardware:** Stage-1 SFT (`v8-clean`) on `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.8xlarge`, `819.8s`); Stage-2 on-policy RLVR rollouts, Halo Offline GRPO DAPO, exact `r=48` LoRA composition, and all promoted v10 primary & 4-pillar GC evaluations on `1x NVIDIA H200 SXM` (`141 GB`). Committed base JSONs (`eval_base_3seed.json`, `gc_base.json`) carry no embedded host field, and none of the committed eval JSONs embeds `max_new_tokens` inside the JSON file itself (`evaluate.py` defaults to `--max-new-tokens 1024`, used for base and `v10_1024`, while `v10_1400` and pre-v10 `v8-clean` `eval_command` used `--max-new-tokens 1400`).
 - **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`, `lovable`
@@ -105,10 +105,12 @@ python competition/ft_meta/evaluate.py \
   --eval-data competition/ft_meta/data/eval.jsonl \
   --seeds 42,43,44 --batch-size 8 --max-new-tokens 1400 --out eval_tuned_local_1400.json
 
-# Separately verify the pinned published HuggingFace Hub adapter directly (commit ba47d76ce6d4f1cc188311a4af7eef79fc3a2fe6)
+# Separately verify the immutable published HuggingFace Hub snapshot directly (revision a86dba85666a031bda03e693f5b25393fe86b2fb, SHA-256 verified)
 python competition/ft_meta/evaluate.py \
   --model meta-models/Muse-Glimmer-30B \
   --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora \
+  --adapter-revision a86dba85666a031bda03e693f5b25393fe86b2fb \
+  --verify-adapter-sha256 a9a4168d605b8e537f2f4644a6ee4e1dc00e1aa2261351388ab917431e207917 \
   --eval-data competition/ft_meta/data/eval.jsonl \
   --seeds 42,1337,2026 --batch-size 8 --max-new-tokens 1024 --out eval_tuned_hub.json
 ```

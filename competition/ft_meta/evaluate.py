@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import statistics
@@ -48,17 +49,45 @@ def run_sandbox(code: str, test_code: str, timeout_s: float = 8.0) -> tuple[bool
 
 
 
-def _resolve_peft_adapter(adapter_path: str) -> str:
+def _verify_adapter_safetensors_sha256(adapter_dir: Path, expected_sha256: str) -> str:
+    sf = adapter_dir / "adapter_model.safetensors"
+    if not sf.is_file():
+        raise FileNotFoundError(f"Expected {sf} to verify SHA-256")
+    h = hashlib.sha256()
+    with sf.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    actual = h.hexdigest()
+    if actual.lower() != expected_sha256.lower():
+        raise ValueError(f"Adapter SHA-256 mismatch for {sf}: expected {expected_sha256}, got {actual}")
+    return actual
+
+
+def _resolve_peft_adapter(
+    adapter_path: str,
+    *,
+    revision: str | None = None,
+    verify_sha256: str | None = None,
+) -> str:
     p = Path(adapter_path)
+    resolved: Path | None = None
     if (p / "adapter_config.json").is_file():
-        return str(p)
-    cands = sorted(p.glob("checkpoint-*/adapter_config.json"), key=lambda x: int(x.parent.name.split("-")[-1]) if x.parent.name.split("-")[-1].isdigit() else 0)
-    if cands:
-        return str(cands[-1].parent)
-    return adapter_path
+        resolved = p
+    else:
+        cands = sorted(p.glob("checkpoint-*/adapter_config.json"), key=lambda x: int(x.parent.name.split("-")[-1]) if x.parent.name.split("-")[-1].isdigit() else 0)
+        if cands:
+            resolved = cands[-1].parent
+    if resolved is None and (revision or verify_sha256):
+        from huggingface_hub import snapshot_download
+        resolved = Path(snapshot_download(repo_id=adapter_path, revision=revision))
+    if verify_sha256:
+        if resolved is None:
+            raise FileNotFoundError(f"Cannot verify SHA-256 for unresolved adapter path {adapter_path}")
+        _verify_adapter_safetensors_sha256(resolved, verify_sha256)
+    return str(resolved) if resolved is not None else adapter_path
 
 
-def load_model_and_tokenizer(model_id: str, adapter_path: str | None):
+def load_model_and_tokenizer(model_id: str, adapter_path: str | None, *, adapter_revision: str | None = None, verify_adapter_sha256: str | None = None):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -84,7 +113,7 @@ def load_model_and_tokenizer(model_id: str, adapter_path: str | None):
     if adapter_path:
         from peft import PeftModel
 
-        model = PeftModel.from_pretrained(model, _resolve_peft_adapter(adapter_path))
+        model = PeftModel.from_pretrained(model, _resolve_peft_adapter(adapter_path, revision=adapter_revision, verify_sha256=verify_adapter_sha256))
         model = model.merge_and_unload()
     model.eval()
     return model, tok
@@ -130,6 +159,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--adapter", default=None)
+    ap.add_argument("--adapter-revision", default=None, help="Immutable HuggingFace Hub commit SHA to download and evaluate")
+    ap.add_argument("--verify-adapter-sha256", default=None, help="Expected SHA-256 hex digest of adapter_model.safetensors")
     ap.add_argument("--eval-data", type=Path, default=Path(__file__).resolve().parent / "data" / "eval.jsonl")
     ap.add_argument("--seeds", default="42,1337,2026")
     ap.add_argument("--batch-size", type=int, default=16)
@@ -142,7 +173,7 @@ def main() -> None:
     rows = [json.loads(l) for l in args.eval_data.read_text().splitlines() if l.strip()]
     seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
     t0 = time.perf_counter()
-    model, tok = load_model_and_tokenizer(args.model, args.adapter)
+    model, tok = load_model_and_tokenizer(args.model, args.adapter, adapter_revision=args.adapter_revision, verify_adapter_sha256=args.verify_adapter_sha256)
     load_s = time.perf_counter() - t0
 
     per_seed = []
@@ -185,6 +216,9 @@ def main() -> None:
     summary = {
         "model": args.model,
         "adapter": args.adapter,
+        "adapter_revision": args.adapter_revision,
+        "verify_adapter_sha256": args.verify_adapter_sha256,
+        "max_new_tokens": args.max_new_tokens,
         "eval_items": len(rows),
         "seeds": seeds,
         "mean_pass_rate": round(statistics.mean(rates), 2),
