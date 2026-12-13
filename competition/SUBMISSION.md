@@ -57,3 +57,7 @@ python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-sft-lora
 python scripts/benchmarks/reference/compare.py run muse-glimmer-30b-sft-lora-1gpu \
   --base d18283633f241412d888c2d9a3c3858698be38bd --repeats 3
 ```
+
+## Acknowledgment
+
+- Rules read and accepted by: `@mevlanayalcin`, 2026-12-07

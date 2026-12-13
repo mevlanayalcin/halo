@@ -87,7 +87,7 @@ finetune:
   eval_data: ''
   post: ''
 partner:
-  used: Modal (1x B200 8k-32k VRAM & step-time verification saving 42.71 GiB at 32k + Triton parity tests, ~1.2 GPU-hr), Lovable
+  used: Modal (1x NVIDIA B200 long-context 8k-32k VRAM profiling and Triton numerical parity verification, ~1.2 GPU-hr), Lovable
     (live 14-track telemetry & leaderboard workbench at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
