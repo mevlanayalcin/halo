@@ -148,7 +148,13 @@ limitations: 'Stage-1 SFT runs unmodified scripts/training/sft.py and Stage-2 DA
   (commit ff616fab at 2026-12-13T06:43:34Z; later commits cleaned stale Stage-1 optimizer files and synced README.md without
   modifying adapter_model.safetensors sha256 a9a4168d605b or adapter_config.json r=48/alpha=96). Because the ephemeral H200
   VM is deleted, post-hoc local-vs-HF sha256 re-hashing of /out/... is not possible; independent verification runs eval_command
-  directly against the public HF adapter.'
+  directly against the public HF adapter. The secondary @1400 point (58.46%, seeds 42, 43, 44) lists the @1024 base (7.69%,
+  seeds 42, 1337, 2026) as its reference baseline because base was not re-run at @1400. White Circle compliance audit covers
+  24 sampled sessions x 20 policies = 480 total policy verdicts: 15 OWASP/CWE security policies x 24 = 360 security verdicts
+  (0/360 violations, 100.0% security-clean) plus 5 non-security policies x 24 = 120 verdicts (2/24 sessions flagged on non-security
+  policy checks, 0 security hits). The linked X post (https://x.com/birmorvanpir/status/2129978131083600090) is the original
+  Stage-1 v8-clean RTX 6000 PRO announcement (56.41%) and predates the Dec 13 Stage-2 v10 H200 SXM DAPO promotion (57.43%
+  @1024, 58.46% @1400, 58.88% GC).'
 extra:
   data_audit: python competition/ft_meta/verify_data.py --hub
   data_revision: b1ae217b0a7bbb4dd9c10a83005215d062125b20
