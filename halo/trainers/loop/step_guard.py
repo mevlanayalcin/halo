@@ -174,7 +174,7 @@ class NonFiniteStepGuardMixin:
         """COLLECTIVE. Raise on every rank when any rank holds a non-finite parameter; runs only on a non-finite
         step."""
         reshard_fsdp2_modules(self.model)
-        named = [(name, to_local(param.detach())) for name, param in self.model.named_parameters()]
+        named = [(name, to_local(param.detach())) for name, param in self.model.named_parameters() if param.untyped_storage().nbytes() > 0]
         finite = torch.stack([torch.isfinite(shard).all() for _, shard in named]).tolist() if named else []
         bad = [name for (name, _), ok in zip(named, finite, strict=True) if not ok]
         reason = None

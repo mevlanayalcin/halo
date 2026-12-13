@@ -281,6 +281,74 @@ def grouped_mm_raw(mat_a: torch.Tensor, mat_b: torch.Tensor, *, offs: torch.Tens
     return F.grouped_mm(mat_a, mat_b, offs=offs)
 
 
+
+
+@triton.jit
+def _grouped_mm_2d2d_grad_b_kernel(
+    a_ptr, g_ptr, out_ptr, offs_ptr,
+    K, N,
+    stride_am, stride_ak,
+    stride_gm, stride_gn,
+    stride_oe, stride_ok, stride_on,
+    BK: tl.constexpr, BN: tl.constexpr, BM: tl.constexpr,
+):
+    pid_k = tl.program_id(0)
+    pid_n = tl.program_id(1)
+    e = tl.program_id(2)
+    m_start = 0 if e == 0 else tl.load(offs_ptr + e - 1)
+    m_end = tl.load(offs_ptr + e)
+    rk = pid_k * BK + tl.arange(0, BK)
+    rn = pid_n * BN + tl.arange(0, BN)
+    mask_k = rk < K
+    mask_n = rn < N
+    acc = tl.zeros((BK, BN), dtype=tl.float32)
+    m = m_start
+    while m < m_end:
+        rm = m + tl.arange(0, BM)
+        mask_m = rm < m_end
+        a_t = tl.load(
+            a_ptr + rm[None, :] * stride_am + rk[:, None] * stride_ak,
+            mask=mask_k[:, None] & mask_m[None, :],
+            other=0.0,
+        )
+        g = tl.load(
+            g_ptr + rm[:, None] * stride_gm + rn[None, :] * stride_gn,
+            mask=mask_m[:, None] & mask_n[None, :],
+            other=0.0,
+        )
+        acc = tl.dot(a_t, g, acc=acc, out_dtype=tl.float32)
+        m += BM
+    tl.store(
+        out_ptr + e * stride_oe + rk[:, None] * stride_ok + rn[None, :] * stride_on,
+        acc.to(out_ptr.dtype.element_ty),
+        mask=mask_k[:, None] & mask_n[None, :],
+    )
+
+
+def _triton_grouped_mm_2d2d_grad_b(
+    mat_a: torch.Tensor, grad_output: torch.Tensor, offs: torch.Tensor
+) -> torch.Tensor:
+    E = int(offs.shape[0])
+    K = int(mat_a.shape[1])
+    N = int(grad_output.shape[1])
+    out = torch.empty((E, K, N), dtype=mat_a.dtype, device=mat_a.device)
+    if E == 0 or K == 0 or N == 0:
+        return out.zero_()
+    BK = 16 if K <= 16 else (32 if K <= 32 else 64)
+    BN = 16 if N <= 16 else (32 if N <= 32 else 64)
+    BM = 64
+    grid = (triton.cdiv(K, BK), triton.cdiv(N, BN), E)
+    _grouped_mm_2d2d_grad_b_kernel[grid](
+        mat_a, grad_output, out, offs,
+        K, N,
+        mat_a.stride(0), mat_a.stride(1),
+        grad_output.stride(0), grad_output.stride(1),
+        out.stride(0), out.stride(1), out.stride(2),
+        BK=BK, BN=BN, BM=BM, num_warps=4, num_stages=2,
+    )
+    return out
+
+
 def grouped_mm_grads(mat_a, mat_b, grad_output, offs, needs_a: bool, needs_b: bool):
     """``grad_output`` and the operands must already share a dtype, as mixed-dtype ``grouped_mm`` raises."""
     if any(s == 0 for s in grad_output.stride()):
@@ -291,7 +359,22 @@ def grouped_mm_grads(mat_a, mat_b, grad_output, offs, needs_a: bool, needs_b: bo
         else:
             grad_output = grad_output.contiguous()
     grad_a = grouped_mm_raw(grad_output, mat_b.transpose(-2, -1), offs=offs) if needs_a else None
-    grad_b = F.grouped_mm(mat_a.transpose(-2, -1), grad_output, offs=offs) if needs_b else None
+    if needs_b:
+        if (
+            offs is not None
+            and mat_a.is_cuda
+            and grad_output.is_cuda
+            and mat_a.ndim == 2
+            and grad_output.ndim == 2
+            and mat_a.dtype in (torch.bfloat16, torch.float16)
+            and grad_output.dtype == mat_a.dtype
+            and torch.cuda.get_device_capability(mat_a.device)[0] >= 12
+        ):
+            grad_b = _triton_grouped_mm_2d2d_grad_b(mat_a, grad_output, offs.to(torch.int32))
+        else:
+            grad_b = F.grouped_mm(mat_a.transpose(-2, -1), grad_output, offs=offs)
+    else:
+        grad_b = None
     return grad_a, grad_b
 
 
@@ -316,4 +399,17 @@ class _GroupedMMFunction(Function):
 
 
 def grouped_mm(mat_a, mat_b, *, offs=None):
+    if (
+        offs is not None
+        and not mat_b.requires_grad
+        and mat_b.ndim == 3
+        and mat_a.is_cuda
+        and mat_a.dtype == torch.bfloat16
+        and mat_b.dtype == torch.bfloat16
+        and torch.cuda.get_device_capability(mat_a.device)[0] >= 12
+    ):
+        from halo.kernels.sm120_bf16_frozen_moe import maybe_sm120_frozen_bf16_grouped_mm
+        out = maybe_sm120_frozen_bf16_grouped_mm(mat_a, mat_b, offs)
+        if out is not None:
+            return out
     return _GroupedMMFunction.apply(mat_a, mat_b, offs)

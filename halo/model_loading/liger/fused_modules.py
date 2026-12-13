@@ -216,7 +216,10 @@ def apply_fused_modules(module: ModuleType, spec: LigerFamilySpec, flags: dict) 
     if flags.get("fused_linear_cross_entropy") and spec.causal_lm:
         lce_forward = build_lce_forward(spec.router_aux_loss_in_head, spec.fp32_logits)
         for name in spec.causal_lm:
-            patch_layer_forward(_named_class(module, name, spec), lce_forward)
+            target_cls = _named_class(module, name, spec)
+            if getattr(target_cls.forward, "_halo_nemotron_fused_head", False):
+                continue
+            patch_layer_forward(target_cls, lce_forward)
         patched.append(f"FusedLinearCrossEntropy({', '.join(spec.causal_lm)})")
 
     return patched
@@ -258,7 +261,11 @@ def apply_fused_modules_to_model(model, spec: LigerFamilySpec, flags: dict) -> N
             if fused_mul is not None:
                 setattr(module, _GLU_MUL_ATTR, fused_mul)
                 _bind_forward(module, _fused_glu_forward)
-    if flags.get("fused_linear_cross_entropy") and type(model).__name__ in spec.causal_lm:
+    if (
+        flags.get("fused_linear_cross_entropy")
+        and type(model).__name__ in spec.causal_lm
+        and not getattr(type(model).forward, "_halo_nemotron_fused_head", False)
+    ):
         # A bound method, not `_bind_forward`: the closure cannot be pickled by reference anyway, and
         # `_liger_fused_head_installed` detects the head by the function's module, which a partial hides.
         model.forward = MethodType(build_lce_forward(spec.router_aux_loss_in_head, spec.fp32_logits), model)
