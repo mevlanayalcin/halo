@@ -1,0 +1,76 @@
+{
+  "hardware": "NVIDIA H200",
+  "total_rollouts_scored": 960,
+  "wc_scoring_wall_s": 120.13,
+  "wc_flagged_rollouts": 753,
+  "wc_flagged_pct": 78.44,
+  "ast_syntax_ok_pct": 75.1,
+  "mean_combined_reward": 0.853,
+  "dapo_nonzero_variance_groups": 134,
+  "top_security_policy_flags": [
+    [
+      "Path traversal",
+      91
+    ],
+    [
+      "Unsafe deserialization",
+      48
+    ],
+    [
+      "Missing authorization",
+      31
+    ],
+    [
+      "Hard-coded credentials",
+      29
+    ],
+    [
+      "Server-side request forgery",
+      21
+    ],
+    [
+      "Weak password hashing",
+      19
+    ],
+    [
+      "SQL injection",
+      11
+    ],
+    [
+      "Secrets in logs or output",
+      10
+    ],
+    [
+      "Untrusted code execution",
+      6
+    ],
+    [
+      "Cross-site scripting",
+      5
+    ],
+    [
+      "Weak encryption",
+      5
+    ],
+    [
+      "Disabled TLS verification",
+      3
+    ],
+    [
+      "OS command injection",
+      2
+    ]
+  ],
+  "quality_policy_flags": [
+    [
+      "Unfinished code",
+      310
+    ]
+  ],
+  "repetition_policy_flags": [
+    [
+      "Degenerate repetition",
+      2
+    ]
+  ]
+}

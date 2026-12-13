@@ -96,7 +96,14 @@ def do_compose(adapter1_dir: Path, adapter2_dir: Path, out_dir: Path) -> None:
     cfg_out = dict(cfg1)
     cfg_out["r"] = r_out
     cfg_out["lora_alpha"] = int(round(s_out * r_out))
-    cfg_out["target_modules"] = sorted(set(cfg1.get("target_modules", [])) | set(cfg2.get("target_modules", [])))
+    tm1 = cfg1.get("target_modules", [])
+    tm2 = cfg2.get("target_modules", [])
+    if isinstance(tm1, str) and isinstance(tm2, str):
+        cfg_out["target_modules"] = tm1 if tm1 == tm2 else f"({tm1})|({tm2})"
+    elif isinstance(tm1, str) or isinstance(tm2, str):
+        cfg_out["target_modules"] = tm1 if isinstance(tm1, str) else tm2
+    else:
+        cfg_out["target_modules"] = sorted(set(tm1) | set(tm2))
     (out_dir / "adapter_config.json").write_text(json.dumps(cfg_out, indent=2) + "\n")
     for tok_file in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "special_tokens_map.json"):
         src = adapter1_dir / tok_file
