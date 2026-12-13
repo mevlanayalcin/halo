@@ -28,10 +28,24 @@ from halo.kernels.sm120_nvfp4_moe import (
     quantize_act_mxfp8,
     _num_sms,
     _nvfp4_dot_gmm_kernel,
+    _nvfp4_ptx_f16_fwd_kernel,
     _nvfp4_ptx_f16_bwd_dx_kernel,
 )
 
 _BWD_NVFP4_LIFT = 2048.0
+
+
+def _pick_bwd_nvfp4_lift(m_rows: int) -> float:
+    """Scale backward NVFP4 lift proportionally to M = top_k * N_tokens so |grad * lift| stays
+    invariant across batch/seq lengths (mean SFT loss scales per-token gradients as 1 / N_tokens).
+    Uses 4 discrete power-of-2 buckets for minimal Triton specialization and CUDA-Graph safety."""
+    if m_rows <= 8192:
+        return 2048.0
+    if m_rows <= 16384:
+        return 4096.0
+    if m_rows <= 32768:
+        return 8192.0
+    return 12288.0
 
 
 def sm120_fused_nvfp4_moe_block_enabled() -> bool:
@@ -417,6 +431,18 @@ class _SM120FusedNVFP4MoEBlock(torch.autograd.Function):
             h13 = torch.empty((M, 2 * W), dtype=t_c.dtype, device=dev)
             launch_mxfp8_gmm_np(x_q, x_s, w13_bank.data, w13_bank.scales, h13, offs_i32, E, 2 * W, H)
             del x_q, x_s
+        elif M <= 16384:
+            x_sorted = t_c.index_select(0, idx_c.long())
+            h13 = torch.empty((M, 2 * W), dtype=t_c.dtype, device=dev)
+            _nvfp4_ptx_f16_fwd_kernel[(_num_sms(dev),)](
+                x_sorted, w13_bank.data, w13_bank.scales, w13_bank.global_scale.float(), h13, offs_i32,
+                x_sorted.stride(0), x_sorted.stride(1),
+                w13_bank.data.stride(0), w13_bank.data.stride(1), w13_bank.data.stride(2),
+                w13_bank.scales.stride(0), w13_bank.scales.stride(1), w13_bank.scales.stride(2),
+                h13.stride(0), h13.stride(1),
+                E=E, N=2 * W, K=H, BM=64, BN=128, BK=128, num_warps=8, num_stages=3,
+            )
+            del x_sorted
         else:
             x_q = torch.empty((M, H // 2), dtype=torch.uint8, device=dev)
             x_s = torch.empty((M, H // 16), dtype=torch.float8_e4m3fn, device=dev)
@@ -448,6 +474,26 @@ class _SM120FusedNVFP4MoEBlock(torch.autograd.Function):
             y2 = torch.empty((M, H), dtype=t_c.dtype, device=dev)
             launch_mxfp8_gmm_np(a2_q, a2_s, w2_bank.data, w2_bank.scales, y2, offs_i32, E, H, W)
             del a2_q, a2_s
+        elif M <= 8192:
+            a2 = torch.empty((M, W), dtype=t_c.dtype, device=dev)
+            block_w = triton.next_power_of_2(W)
+            _glu_fwd_fp8save_bf16_kernel[(M,)](
+                h13[:, :W], h13[:, W:], g_fp8, u_fp8, gu_sc, a2,
+                M, width=W, stride_g=h13.stride(0), stride_u=h13.stride(0),
+                alpha=alpha, limit=limit, ACTIVATION=act_code,
+                BLOCK_W=block_w, num_warps=(8 if block_w >= 2048 else 4),
+            )
+            del h13
+            y2 = torch.empty((M, H), dtype=t_c.dtype, device=dev)
+            _nvfp4_ptx_f16_fwd_kernel[(_num_sms(dev),)](
+                a2, w2_bank.data, w2_bank.scales, w2_bank.global_scale.float(), y2, offs_i32,
+                a2.stride(0), a2.stride(1),
+                w2_bank.data.stride(0), w2_bank.data.stride(1), w2_bank.data.stride(2),
+                w2_bank.scales.stride(0), w2_bank.scales.stride(1), w2_bank.scales.stride(2),
+                y2.stride(0), y2.stride(1),
+                E=E, N=H, K=W, BM=64, BN=128, BK=128, num_warps=8, num_stages=3,
+            )
+            del a2
         else:
             a2_q = torch.empty((M, W // 2), dtype=torch.uint8, device=dev)
             a2_s = torch.empty((M, W // 16), dtype=torch.float8_e4m3fn, device=dev)
@@ -522,6 +568,8 @@ class _SM120FusedNVFP4MoEBlock(torch.autograd.Function):
         )
 
         if use_bwd_nvfp4:
+            bwd_lift = _pick_bwd_nvfp4_lift(M)
+            inv_bwd_lift = 1.0 / bwd_lift
             # 1. Fused weighted unpermute bwd + NVFP4 quantize -> (dy2_q, dy2_s)
             dy2_q = torch.empty((M, H // 2), dtype=torch.uint8, device=dev)
             dy2_s = torch.empty((M, H // 16), dtype=torch.float8_e4m3fn, device=dev)
@@ -529,7 +577,7 @@ class _SM120FusedNVFP4MoEBlock(torch.autograd.Function):
             _weighted_unpermute_bwd_fp8_nvfp4_kernel[(M,)](
                 go_c, y2_fp8, y2_sc, w_c, idx_c, dy2_q, dy2_s, grad_w,
                 M, hidden=H, grad_out_stride=go_c.stride(0), weight_grad=need_w,
-                HALF_H_PAD=half_h_pad, N_BLK16=half_h_pad // 8, LIFT=_BWD_NVFP4_LIFT,
+                HALF_H_PAD=half_h_pad, N_BLK16=half_h_pad // 8, LIFT=bwd_lift,
                 num_warps=8,
             )
             # 2. w2_bwd NVFP4 GMM -> da2 [M, W]
@@ -540,7 +588,7 @@ class _SM120FusedNVFP4MoEBlock(torch.autograd.Function):
                 b2q, b2s, b2gs = build_bwd_nvfp4_transient(ctx.w2_bank)
                 _tmp_b2 = True
             da2 = _nvfp4_gmm_prequant(
-                dy2_q, dy2_s, b2q, b2s, b2gs, offs_i32, E, W, H, ctx.out_dtype, 1.0 / _BWD_NVFP4_LIFT,
+                dy2_q, dy2_s, b2q, b2s, b2gs, offs_i32, E, W, H, ctx.out_dtype, inv_bwd_lift,
             )
             del dy2_q, dy2_s
             if _tmp_b2:
@@ -553,7 +601,7 @@ class _SM120FusedNVFP4MoEBlock(torch.autograd.Function):
             _glu_bwd_fp8_nvfp4_kernel[(M,)](
                 g_fp8, u_fp8, gu_sc, da2, dh13_q, dh13_s,
                 M, width=W, alpha=ctx.alpha, limit=ctx.limit, ACTIVATION=ctx.act_code,
-                HALF_W_PAD=half_w_pad, N_BLK16=half_w_pad // 8, LIFT=_BWD_NVFP4_LIFT,
+                HALF_W_PAD=half_w_pad, N_BLK16=half_w_pad // 8, LIFT=bwd_lift,
                 num_warps=(8 if half_w_pad >= 1024 else 4),
             )
             del da2
@@ -566,7 +614,7 @@ class _SM120FusedNVFP4MoEBlock(torch.autograd.Function):
                 b13q, b13s, b13gs = build_bwd_nvfp4_transient(ctx.w13_bank)
                 _tmp_b13 = True
             dx_perm = _nvfp4_gmm_prequant(
-                dh13_q, dh13_s, b13q, b13s, b13gs, offs_i32, E, H, 2 * W, ctx.out_dtype, 1.0 / _BWD_NVFP4_LIFT,
+                dh13_q, dh13_s, b13q, b13s, b13gs, offs_i32, E, H, 2 * W, ctx.out_dtype, inv_bwd_lift,
             )
             del dh13_q, dh13_s
             if _tmp_b13:
