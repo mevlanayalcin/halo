@@ -20,6 +20,20 @@ from generate_dataset import SYSTEM_PROMPT
 from tasks import FAMILIES, prompt_sha256
 
 
+
+def resolve_adapter_dir(path: str | Path) -> Path:
+    """Resolve a PEFT adapter dir whether saved at root or inside Halo's latest checkpoint-<step> subdir."""
+    p = Path(path)
+    if (p / "adapter_config.json").is_file():
+        return p
+    ckpts = sorted(
+        (d for d in p.glob("checkpoint-*") if d.is_dir() and (d / "adapter_config.json").is_file()),
+        key=lambda d: int(d.name.split("-")[-1]) if d.name.split("-")[-1].isdigit() else -1,
+    )
+    if ckpts:
+        return ckpts[-1]
+    return p
+
 def load_eval_hashes(eval_path: Path) -> set[str]:
     if not eval_path.exists():
         return set()
@@ -148,6 +162,12 @@ def main() -> None:
         grouped = [[f"```python\n{r['reference_code']}\n```", "```python\ndef broken(:\n```"] for r in tasks]
         out_rows, stats = build_offline_grpo_rows(tasks, grouped)
         assert stats["kept_groups"] == len(tasks) and stats["rollout_pass_rate"] == 50.0, stats
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            ck = Path(td) / "checkpoint-177"
+            ck.mkdir()
+            (ck / "adapter_config.json").write_text("{}")
+            assert resolve_adapter_dir(td) == ck
         print("FT_META_RLVR_SELF_TEST_OK:", stats)
         return
 
@@ -166,7 +186,8 @@ def main() -> None:
         from transformers import AutoModelForImageTextToText
         model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="auto", trust_remote_code=False)
     if args.adapter:
-        model = PeftModel.from_pretrained(model, args.adapter)
+        adapter_path = resolve_adapter_dir(args.adapter)
+        model = PeftModel.from_pretrained(model, str(adapter_path))
         model = model.merge_and_unload()
     if args.save_merged:
         merged_dir = Path(args.save_merged)
