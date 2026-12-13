@@ -124,7 +124,9 @@ limitations: 'Primary 148-item held-out eval shares the 8 analytical SQL query f
   at 2026-12-13T06:43:26Z; later commits cleaned stale v1 optimizer files and synced README.md without modifying adapter_model.safetensors
   sha256 636e47d14131 or adapter_config.json r=32/alpha=64). Because the ephemeral H200 VM is deleted, post-hoc local-vs-HF
   sha256 re-hashing of /out/... is not possible; independent verification runs eval_command directly against the public HF
-  adapter.'
+  adapter. The linked X post (https://x.com/birmorvanpir/status/2129978106832150681) is the original Modal B200 v1 announcement
+  (71.39% -> 100.0%, +28.61 pp) and predates the Dec 13 H200 SXM v3 promotion (71.40% -> 100.00%, +28.60 pp, +2.50 pp H200
+  GC, 0.3581 OOD reward).'
 extra:
   max_5gram_jaccard: '0.6491'
   data_audit: python competition/ft_gemma/verify_data.py --hub
