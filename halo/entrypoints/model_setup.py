@@ -359,6 +359,13 @@ def load_model_and_tokenizer(
         preserve_checkpoint_precision=context.policy_from_checkpoint,
         check_tokenizer=partial(reject_dropped_chat_template, args),
         mtp_head=mtp_head,
+        auto_frozen_nvfp4_experts=bool(
+            getattr(model_config, "use_peft", False)
+            and not getattr(context.parallelism_config, "merge_expert_lora_on_save", False)
+            and not getattr(args, "expert_lora_rank", 0)
+            and "expert" not in str(getattr(model_config, "lora_target_modules", "") or "").lower()
+            and "mlp" not in str(getattr(model_config, "lora_target_modules", "") or "").lower()
+        ),
     )
     finalize_liger_after_direct_load(training_config, use_liger_kernel, model)
     if context.policy_from_checkpoint:

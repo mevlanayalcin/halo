@@ -173,9 +173,10 @@ class DistributedSFTTrainer(DistributedTrainerMixin, SFTTrainer):
                 )
             loss = self._weigh_router_aux_loss(model, loss, outputs, num_items_in_batch)
         training = self.model.training
-        _record_loss_metrics(
-            self._loss_metrics["train" if training else "eval"], outputs, inputs, labels, cp_shard, training=training
-        )
+        if not (torch.cuda.is_available() and torch.cuda.is_current_stream_capturing()):
+            _record_loss_metrics(
+                self._loss_metrics["train" if training else "eval"], outputs, inputs, labels, cp_shard, training=training
+            )
         return (loss, outputs) if return_outputs else loss
 
     def _add_trl_forward_inputs(self, inputs, prediction_loss_only: bool | None) -> None:

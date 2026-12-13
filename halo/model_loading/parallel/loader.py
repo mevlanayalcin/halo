@@ -158,12 +158,42 @@ def _load_undistributed_model(
     *,
     preserve_checkpoint_precision: bool,
     wraps_experts: bool,
+    auto_frozen_nvfp4_experts: bool = False,
 ) -> PreTrainedModel:
     """COLLECTIVE: load a whole model for plain DDP/FSDP. ``wraps_experts`` adds the EP layers anyway: at
     ``ep_group_size == 1`` they distribute nothing and exist for the grouped-GEMM compute and the FSDP-managed ep1
     expert shard."""
     # Creating the groups must precede the node-serialized rank-local checkpoint replay.
     ep_config = pc.ep_config() if wraps_experts else None
+    if (
+        auto_frozen_nvfp4_experts
+        and wraps_experts
+        and ep_config is not None
+        and source.random_init_seed is None
+        and not preserve_checkpoint_precision
+        and torch.cuda.is_available()
+        and torch.cuda.get_device_capability()[0] >= 12
+    ):
+        from halo.env import env_flag
+        from halo.model_loading.parallel.ep import load_ep_model_lazy
+        from halo.model_loading.parallel.lazy_plan import agree_lazy_load
+        qcfg = getattr(from_pretrained_kwargs.get("config"), "quantization_config", None) or {}
+        if (
+            env_flag("HALO_AUTO_FROZEN_NVFP4_EXPERTS", True)
+            and qcfg.get("quant_algo") == "NVFP4"
+            and agree_lazy_load(source, frozen_quantized_experts=True)
+        ):
+            if is_global_main_process():
+                logger.info(f"[Rank 0] Auto-enabling native NVFP4 frozen expert banks on SM120+ ({source.local_dir})")
+            return load_ep_model_lazy(
+                source.local_dir,
+                ep_config,
+                model_class=model_class,
+                keep_fp32_params=pc.fp32_non_ep_params,
+                preserve_checkpoint_precision=False,
+                frozen_quantized_experts=True,
+                **from_pretrained_kwargs,
+            )
     # A checkpoint streams straight onto the GPU. A random init is drawn on CPU, then moved.
     placement = (
         {"place_on_device": True}
@@ -201,6 +231,7 @@ def _dispatch_model_loading(
     preserve_checkpoint_precision: bool,
     wraps_experts: bool,
     model_kwargs: dict,
+    auto_frozen_nvfp4_experts: bool = False,
 ) -> PreTrainedModel:
     """The per-mode loader ``pc`` selects, given the run's ``from_pretrained`` kwargs."""
     from_pretrained_kwargs = dict(
@@ -258,7 +289,10 @@ def _dispatch_model_loading(
             logger.info(f"Model loaded with CP (cp_size={pc.cp_size}, grouped_gemm_experts={wraps_experts})")
         return model
     return _load_undistributed_model(
-        *rung, preserve_checkpoint_precision=preserve_checkpoint_precision, wraps_experts=wraps_experts
+        *rung,
+        preserve_checkpoint_precision=preserve_checkpoint_precision,
+        wraps_experts=wraps_experts,
+        auto_frozen_nvfp4_experts=auto_frozen_nvfp4_experts,
     )
 
 
@@ -345,6 +379,7 @@ def load_distributed_model(
     preserve_checkpoint_precision: bool = False,
     check_tokenizer: Callable[[PreTrainedTokenizer], None] | None = None,
     mtp_head: MtpHeadRequest | None = None,
+    auto_frozen_nvfp4_experts: bool = False,
     **model_kwargs,
 ) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
     """COLLECTIVE: load the policy and its tokenizer under ``parallelism_config``. ``text_only_model`` picks a
@@ -430,6 +465,7 @@ def load_distributed_model(
         preserve_checkpoint_precision=preserve_checkpoint_precision,
         wraps_experts=wraps_experts,
         model_kwargs=model_kwargs,
+        auto_frozen_nvfp4_experts=auto_frozen_nvfp4_experts,
     )
     if mtp_head is not None:
         # Before the run policies and the kernel warm-up, which walk the modules it adds.

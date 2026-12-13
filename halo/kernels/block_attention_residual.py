@@ -9,7 +9,7 @@ import triton.language as tl
 
 from halo.env import env_flag
 
-_MAX_BLOCK_H = 1024
+_MAX_BLOCK_H = 4096
 _BWD_PARTITIONS = 128
 _bar_norm_modes: dict[type, tuple[bool, bool]] = {}
 
@@ -144,18 +144,56 @@ def _bar_fwd_mix_kernel(
     if HAS_WEIGHT:
         nw = tl.load(norm_w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
         nw = (1.0 + nw) if GEMMA_NORM else nw
-    for q in tl.static_range(Q):
-        acc = tl.zeros([BLOCK_H], dtype=tl.float32)
+    if Q == 1:
+        acc0 = tl.zeros([BLOCK_H], dtype=tl.float32)
         for k in tl.static_range(M):
             ir = tl.load(inv_rms_ptr + t * M + k)
-            wkq = tl.load(weights_ptr + (t * M + k) * Q + q)
+            wk0 = tl.load(weights_ptr + (t * M + k) * Q)
             if k < K:
                 x = tl.load(block_ptr + (t * K + k) * H + offs, mask=mask, other=0.0).to(tl.float32)
             else:
                 x = tl.load(partial_ptr + t * H + offs, mask=mask, other=0.0).to(tl.float32)
             n = (x * ir * nw) if HAS_WEIGHT else (x * ir)
-            acc += wkq * n
-        tl.store(out_ptr + (q * T + t) * H + offs, acc, mask=mask)
+            acc0 += wk0 * n
+        tl.store(out_ptr + t * H + offs, acc0, mask=mask)
+    elif Q == 4:
+        acc0 = tl.zeros([BLOCK_H], dtype=tl.float32)
+        acc1 = tl.zeros([BLOCK_H], dtype=tl.float32)
+        acc2 = tl.zeros([BLOCK_H], dtype=tl.float32)
+        acc3 = tl.zeros([BLOCK_H], dtype=tl.float32)
+        for k in tl.static_range(M):
+            ir = tl.load(inv_rms_ptr + t * M + k)
+            w_base = weights_ptr + (t * M + k) * 4
+            w0 = tl.load(w_base)
+            w1 = tl.load(w_base + 1)
+            w2 = tl.load(w_base + 2)
+            w3 = tl.load(w_base + 3)
+            if k < K:
+                x = tl.load(block_ptr + (t * K + k) * H + offs, mask=mask, other=0.0).to(tl.float32)
+            else:
+                x = tl.load(partial_ptr + t * H + offs, mask=mask, other=0.0).to(tl.float32)
+            n = (x * ir * nw) if HAS_WEIGHT else (x * ir)
+            acc0 += w0 * n
+            acc1 += w1 * n
+            acc2 += w2 * n
+            acc3 += w3 * n
+        tl.store(out_ptr + (0 * T + t) * H + offs, acc0, mask=mask)
+        tl.store(out_ptr + (1 * T + t) * H + offs, acc1, mask=mask)
+        tl.store(out_ptr + (2 * T + t) * H + offs, acc2, mask=mask)
+        tl.store(out_ptr + (3 * T + t) * H + offs, acc3, mask=mask)
+    else:
+        for q in tl.static_range(Q):
+            acc = tl.zeros([BLOCK_H], dtype=tl.float32)
+            for k in tl.static_range(M):
+                ir = tl.load(inv_rms_ptr + t * M + k)
+                wkq = tl.load(weights_ptr + (t * M + k) * Q + q)
+                if k < K:
+                    x = tl.load(block_ptr + (t * K + k) * H + offs, mask=mask, other=0.0).to(tl.float32)
+                else:
+                    x = tl.load(partial_ptr + t * H + offs, mask=mask, other=0.0).to(tl.float32)
+                n = (x * ir * nw) if HAS_WEIGHT else (x * ir)
+                acc += wkq * n
+            tl.store(out_ptr + (q * T + t) * H + offs, acc, mask=mask)
 
 
 @triton.jit(do_not_specialize=["T", "H", "inv_sqrt_h"])
@@ -248,12 +286,14 @@ def _bar_bwd_dx_kernel(
     t = tl.program_id(0).to(tl.int64)
     if t >= T:
         return
-    for k in tl.static_range(M):
-        ir = tl.load(inv_rms_ptr + t * M + k)
-        acc_gx = tl.zeros([BLOCK_H], dtype=tl.float32)
-        for h0 in range(0, H, BLOCK_H):
-            offs = h0 + tl.arange(0, BLOCK_H)
-            mask = offs < H
+    if H <= BLOCK_H:
+        offs = tl.arange(0, BLOCK_H)
+        mask = offs < H
+        if HAS_WEIGHT:
+            nw = tl.load(norm_w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+            nw_eff = (1.0 + nw) if GEMMA_NORM else nw
+        for k in tl.static_range(M):
+            ir = tl.load(inv_rms_ptr + t * M + k)
             if k < K:
                 x = tl.load(block_ptr + (t * K + k) * H + offs, mask=mask, other=0.0).to(tl.float32)
             else:
@@ -265,38 +305,63 @@ def _bar_bwd_dx_kernel(
                 do = tl.load(dout_ptr + (q * T + t) * H + offs, mask=mask, other=0.0).to(tl.float32)
                 qv = tl.load(query_ptr + q * H + offs, mask=mask, other=0.0).to(tl.float32)
                 dn += wkq * do + dlkq * qv
-            if HAS_WEIGHT:
-                nw = tl.load(norm_w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
-                g = dn * ((1.0 + nw) if GEMMA_NORM else nw)
-            else:
-                g = dn
-            acc_gx += g * x
-        c_k = (ir * ir * ir / H) * tl.sum(acc_gx, axis=0)
-
-        for h0 in range(0, H, BLOCK_H):
-            offs = h0 + tl.arange(0, BLOCK_H)
-            mask = offs < H
-            if k < K:
-                x = tl.load(block_ptr + (t * K + k) * H + offs, mask=mask, other=0.0).to(tl.float32)
-            else:
-                x = tl.load(partial_ptr + t * H + offs, mask=mask, other=0.0).to(tl.float32)
-            dn = tl.zeros([BLOCK_H], dtype=tl.float32)
-            for q in tl.static_range(Q):
-                wkq = tl.load(weights_ptr + (t * M + k) * Q + q)
-                dlkq = tl.load(dlogits_ptr + (t * M + k) * Q + q)
-                do = tl.load(dout_ptr + (q * T + t) * H + offs, mask=mask, other=0.0).to(tl.float32)
-                qv = tl.load(query_ptr + q * H + offs, mask=mask, other=0.0).to(tl.float32)
-                dn += wkq * do + dlkq * qv
-            if HAS_WEIGHT:
-                nw = tl.load(norm_w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
-                g = dn * ((1.0 + nw) if GEMMA_NORM else nw)
-            else:
-                g = dn
+            g = (dn * nw_eff) if HAS_WEIGHT else dn
+            c_k = (ir * ir * ir / H) * tl.sum(g * x, axis=0)
             dx = ir * g - c_k * x
             if k < K:
                 tl.store(dblock_ptr + (t * K + k) * H + offs, dx.to(dblock_ptr.dtype.element_ty), mask=mask)
             else:
                 tl.store(dpartial_ptr + t * H + offs, dx.to(dpartial_ptr.dtype.element_ty), mask=mask)
+    else:
+        for k in tl.static_range(M):
+            ir = tl.load(inv_rms_ptr + t * M + k)
+            acc_gx = tl.zeros([BLOCK_H], dtype=tl.float32)
+            for h0 in range(0, H, BLOCK_H):
+                offs = h0 + tl.arange(0, BLOCK_H)
+                mask = offs < H
+                if k < K:
+                    x = tl.load(block_ptr + (t * K + k) * H + offs, mask=mask, other=0.0).to(tl.float32)
+                else:
+                    x = tl.load(partial_ptr + t * H + offs, mask=mask, other=0.0).to(tl.float32)
+                dn = tl.zeros([BLOCK_H], dtype=tl.float32)
+                for q in tl.static_range(Q):
+                    wkq = tl.load(weights_ptr + (t * M + k) * Q + q)
+                    dlkq = tl.load(dlogits_ptr + (t * M + k) * Q + q)
+                    do = tl.load(dout_ptr + (q * T + t) * H + offs, mask=mask, other=0.0).to(tl.float32)
+                    qv = tl.load(query_ptr + q * H + offs, mask=mask, other=0.0).to(tl.float32)
+                    dn += wkq * do + dlkq * qv
+                if HAS_WEIGHT:
+                    nw = tl.load(norm_w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+                    g = dn * ((1.0 + nw) if GEMMA_NORM else nw)
+                else:
+                    g = dn
+                acc_gx += g * x
+            c_k = (ir * ir * ir / H) * tl.sum(acc_gx, axis=0)
+
+            for h0 in range(0, H, BLOCK_H):
+                offs = h0 + tl.arange(0, BLOCK_H)
+                mask = offs < H
+                if k < K:
+                    x = tl.load(block_ptr + (t * K + k) * H + offs, mask=mask, other=0.0).to(tl.float32)
+                else:
+                    x = tl.load(partial_ptr + t * H + offs, mask=mask, other=0.0).to(tl.float32)
+                dn = tl.zeros([BLOCK_H], dtype=tl.float32)
+                for q in tl.static_range(Q):
+                    wkq = tl.load(weights_ptr + (t * M + k) * Q + q)
+                    dlkq = tl.load(dlogits_ptr + (t * M + k) * Q + q)
+                    do = tl.load(dout_ptr + (q * T + t) * H + offs, mask=mask, other=0.0).to(tl.float32)
+                    qv = tl.load(query_ptr + q * H + offs, mask=mask, other=0.0).to(tl.float32)
+                    dn += wkq * do + dlkq * qv
+                if HAS_WEIGHT:
+                    nw = tl.load(norm_w_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+                    g = dn * ((1.0 + nw) if GEMMA_NORM else nw)
+                else:
+                    g = dn
+                dx = ir * g - c_k * x
+                if k < K:
+                    tl.store(dblock_ptr + (t * K + k) * H + offs, dx.to(dblock_ptr.dtype.element_ty), mask=mask)
+                else:
+                    tl.store(dpartial_ptr + t * H + offs, dx.to(dpartial_ptr.dtype.element_ty), mask=mask)
 
 
 @triton.jit(do_not_specialize=["T", "H", "N_PART"])
@@ -421,7 +486,7 @@ class _FusedBlockAttentionResidual(torch.autograd.Function):
             HAS_WEIGHT=has_w,
             GEMMA_NORM=gemma_norm,
             BLOCK_H=block_h,
-            num_warps=4,
+            num_warps=(8 if block_h >= 2048 else 4),
         )
         _bar_fwd_mix_kernel[(tokens, triton.cdiv(hidden, block_h))](
             bs_flat,
@@ -438,7 +503,7 @@ class _FusedBlockAttentionResidual(torch.autograd.Function):
             HAS_WEIGHT=has_w,
             GEMMA_NORM=gemma_norm,
             BLOCK_H=block_h,
-            num_warps=4,
+            num_warps=(8 if block_h >= 2048 else 4),
         )
         ctx.save_for_backward(bs_flat, p_flat, nw if has_w else None, q_2d, weights, inv_rms)
         ctx.meta = (
@@ -480,7 +545,7 @@ class _FusedBlockAttentionResidual(torch.autograd.Function):
             tokens,
             block_h,
         ) = ctx.meta
-        dout = grad_out.float().reshape(num_q, tokens, hidden).contiguous()
+        dout = grad_out.reshape(num_q, tokens, hidden).contiguous()
         dlogits = torch.empty((tokens, total_m, num_q), device=dout.device, dtype=torch.float32)
         nw_arg = nw if has_w else torch.empty(1, device=dout.device, dtype=torch.float32)
 
@@ -503,7 +568,7 @@ class _FusedBlockAttentionResidual(torch.autograd.Function):
             HAS_WEIGHT=has_w,
             GEMMA_NORM=gemma_norm,
             BLOCK_H=block_h,
-            num_warps=4,
+            num_warps=(8 if block_h >= 2048 else 4),
         )
 
         need_x = ctx.needs_input_grad[0] or ctx.needs_input_grad[1]
@@ -529,7 +594,7 @@ class _FusedBlockAttentionResidual(torch.autograd.Function):
                 HAS_WEIGHT=has_w,
                 GEMMA_NORM=gemma_norm,
                 BLOCK_H=block_h,
-                num_warps=4,
+                num_warps=(8 if block_h >= 2048 else 4),
             )
 
         need_param = ctx.needs_input_grad[3] or (has_w and ctx.needs_input_grad[2])
@@ -563,7 +628,7 @@ class _FusedBlockAttentionResidual(torch.autograd.Function):
                 HAS_WEIGHT=has_w,
                 GEMMA_NORM=gemma_norm,
                 BLOCK_H=block_h,
-                num_warps=4,
+                num_warps=(8 if block_h >= 2048 else 4),
             )
             if ctx.needs_input_grad[3]:
                 dquery = dquery_part.sum(dim=0).view(query_shape).to(query_dtype)
@@ -577,6 +642,103 @@ class _FusedBlockAttentionResidual(torch.autograd.Function):
             dquery,
             None,
             None,
+        )
+
+
+
+import os as _os
+_SM120_BAR_EXT = None
+_SM120_BAR_TRIED = False
+
+
+def _get_sm120_bar_ext():
+    global _SM120_BAR_EXT, _SM120_BAR_TRIED
+    if _SM120_BAR_TRIED:
+        return _SM120_BAR_EXT
+    _SM120_BAR_TRIED = True
+    if _os.environ.get("HALO_SM120_CUDA_BAR", "1") in ("0", "false", "False"):
+        return None
+    try:
+        from pathlib import Path as _P
+        from torch.utils.cpp_extension import load as _load_ext
+        cu_path = _P(__file__).resolve().parent / "csrc" / "sm120_bar.cu"
+        if not cu_path.exists():
+            return None
+        _os.environ.setdefault("TORCH_CUDA_ARCH_LIST", "12.0")
+        _SM120_BAR_EXT = _load_ext(
+            name="sm120_bar_v4",
+            sources=[str(cu_path)],
+            extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo", "-arch=sm_120"],
+            verbose=False,
+        )
+    except Exception:
+        _SM120_BAR_EXT = None
+    return _SM120_BAR_EXT
+
+
+class _FusedBlockAttentionResidualCUDA(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, block_states, partial, norm_weight, query, eps, gemma_norm):
+        ext = _get_sm120_bar_ext()
+        orig_bs_shape = block_states.shape
+        orig_p_shape = partial.shape
+        hidden = orig_p_shape[-1]
+        k_blocks = orig_bs_shape[-2]
+        tokens = partial.numel() // hidden
+        bs_c = block_states.contiguous().view(tokens, k_blocks, hidden)
+        p_c = partial.contiguous().view(tokens, hidden)
+        # Mixed-dtype native support in sm120_bar_v3 — ZERO .float() copy!
+        nw_f32 = norm_weight.float().contiguous() if norm_weight is not None else None
+        q_f32 = query.float().contiguous().view(-1, hidden)
+        out_bf16 = env_flag("HALO_INKLING2_BAR_BF16_OUT", True) and (block_states.dtype == torch.bfloat16 or partial.dtype == torch.bfloat16)
+        out, weights, inv_rms = ext.fwd(bs_c, p_c, nw_f32, q_f32, float(eps), bool(gemma_norm), bool(out_bf16))
+        ctx.save_for_backward(bs_c, p_c, nw_f32, q_f32, weights, inv_rms)
+        ctx.orig_bs_shape = orig_bs_shape
+        ctx.orig_p_shape = orig_p_shape
+        ctx.orig_bs_dtype = block_states.dtype
+        ctx.orig_p_dtype = partial.dtype
+        ctx.query_shape = query.shape
+        ctx.query_dtype = query.dtype
+        ctx.norm_dtype = norm_weight.dtype if norm_weight is not None else torch.float32
+        ctx.gemma_norm = bool(gemma_norm)
+        ctx.has_w = norm_weight is not None
+        return out.view(q_f32.shape[0], *orig_p_shape)
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        ext = _get_sm120_bar_ext()
+        bs_c, p_c, nw_f32, q_f32, weights, inv_rms = ctx.saved_tensors
+        tokens, k_blocks, hidden = bs_c.shape
+        num_q = q_f32.shape[0]
+        dout_c = (grad_out if grad_out.dtype in (torch.bfloat16, torch.float32) else grad_out.float()).contiguous().view(num_q, tokens, hidden)
+        need_params = (ctx.has_w and ctx.needs_input_grad[2]) or ctx.needs_input_grad[3]
+        dblock, dpartial, dlogits = ext.bwd(
+            bs_c, p_c, nw_f32, q_f32, dout_c, weights, inv_rms, ctx.gemma_norm, need_params
+        )
+        dout_f32 = dout_c
+        dnormw = None
+        dquery = None
+        if need_params:
+            n_part = min(_BWD_PARTITIONS, tokens)
+            block_h = _block_h(hidden)
+            dquery_part = torch.zeros((n_part, num_q, hidden), device=bs_c.device, dtype=torch.float32)
+            dnormw_part = torch.zeros((n_part, hidden), device=bs_c.device, dtype=torch.float32) if ctx.has_w else dquery_part
+            nw_arg = nw_f32 if ctx.has_w else p_c
+            _bar_bwd_dparams_kernel[(n_part, triton.cdiv(hidden, block_h))](
+                bs_c, p_c, nw_arg, q_f32, dout_f32, weights, inv_rms, dlogits,
+                dquery_part, dnormw_part, tokens, hidden, n_part,
+                K=k_blocks, M=k_blocks + 1, Q=num_q, HAS_WEIGHT=ctx.has_w,
+                GEMMA_NORM=ctx.gemma_norm, BLOCK_H=block_h,
+                num_warps=(8 if block_h >= 2048 else 4),
+            )
+            if ctx.needs_input_grad[3]:
+                dquery = dquery_part.sum(dim=0).view(ctx.query_shape).to(ctx.query_dtype)
+            if ctx.has_w and ctx.needs_input_grad[2]:
+                dnormw = dnormw_part.sum(dim=0).to(ctx.norm_dtype)
+        return (
+            dblock.to(ctx.orig_bs_dtype).view(ctx.orig_bs_shape) if ctx.needs_input_grad[0] else None,
+            dpartial.to(ctx.orig_p_dtype).view(ctx.orig_p_shape) if ctx.needs_input_grad[1] else None,
+            dnormw, dquery, None, None,
         )
 
 
@@ -595,4 +757,16 @@ def fused_block_attention_residual(
     has_weight, gemma_norm = mode
     weight = norm.weight if has_weight else None
     eps = float(getattr(norm, "eps", getattr(norm, "variance_epsilon", 1e-6)))
+    hidden = partial_block_states.shape[-1]
+    k_blocks = block_states.shape[-2]
+    num_q = query.numel() // hidden
+    if (
+        hidden <= 3072 and hidden % 4 == 0
+        and k_blocks + 1 <= 16
+        and num_q in (1, 2, 4)
+        and partial_block_states.dtype in (torch.float32, torch.bfloat16)
+        and block_states.dtype in (torch.float32, torch.bfloat16)
+        and _get_sm120_bar_ext() is not None
+    ):
+        return _FusedBlockAttentionResidualCUDA.apply(block_states, partial_block_states, weight, query, eps, gemma_norm)
     return _FusedBlockAttentionResidual.apply(block_states, partial_block_states, weight, query, eps, gemma_norm)

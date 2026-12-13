@@ -299,6 +299,134 @@ class _FusedGLU(torch.autograd.Function):
         return dgate.view(ctx.shape), dup.view(ctx.shape), None
 
 
+
+
+def _fp8_moe_acts_enabled(t: torch.Tensor) -> bool:
+    import os
+    if os.environ.get("HALO_FP8_MOE_ACTS", "1").strip().lower() in ("", "0", "false", "off", "no"):
+        return False
+    return (
+        t.is_cuda
+        and t.dtype == torch.bfloat16
+        and torch.cuda.get_device_capability(t.device)[0] >= 12
+    )
+
+
+@triton.jit(do_not_specialize=["n_rows"])
+def _glu_fwd_fp8save_kernel(
+    gate_ptr,
+    up_ptr,
+    out_ptr,
+    g_fp8_ptr,
+    u_fp8_ptr,
+    sc_ptr,
+    n_rows,
+    width,
+    stride_gate,
+    stride_up,
+    alpha,
+    limit,
+    ACTIVATION: tl.constexpr,
+    CLAMP_ACTIVATED: tl.constexpr,
+    UP_PLUS_ONE: tl.constexpr,
+    BLOCK_W: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    if row >= n_rows:
+        return
+    cols = tl.arange(0, BLOCK_W)
+    mask = cols < width
+    gate = tl.load(gate_ptr + row * stride_gate + cols, mask=mask, other=0.0).to(tl.float32)
+    up = tl.load(up_ptr + row * stride_up + cols, mask=mask, other=0.0).to(tl.float32)
+    if ACTIVATION == 0:
+        out = gate * tl.sigmoid(gate) * up
+    elif ACTIVATION == 1:
+        activated, _ = _gelu_tanh_terms(gate)
+        out = activated * up
+    elif ACTIVATION == 3:
+        g_cap = alpha * tanh(gate / alpha) if alpha > 0.0 else gate
+        u_cap = limit * tanh(up / limit) if limit > 0.0 else up
+        out = g_cap * tl.sigmoid(gate) * u_cap
+    else:
+        activated, up_g, _, _, _ = _clamped_glu_terms(gate, up, alpha, limit, CLAMP_ACTIVATED, UP_PLUS_ONE)
+        out = activated * up_g
+    tl.store(out_ptr + row * width + cols, out, mask=mask)
+    g_sc = tl.maximum(tl.max(tl.abs(gate)) / 448.0, 1e-12)
+    u_sc = tl.maximum(tl.max(tl.abs(up)) / 448.0, 1e-12)
+    tl.store(sc_ptr + row * 2, g_sc)
+    tl.store(sc_ptr + row * 2 + 1, u_sc)
+    tl.store(g_fp8_ptr + row * width + cols, (gate * (1.0 / g_sc)).to(tl.float8e4nv), mask=mask)
+    tl.store(u_fp8_ptr + row * width + cols, (up * (1.0 / u_sc)).to(tl.float8e4nv), mask=mask)
+
+
+@triton.jit(do_not_specialize=["n_rows"])
+def _glu_bwd_fp8_kernel(
+    g_fp8_ptr,
+    u_fp8_ptr,
+    sc_ptr,
+    dout_ptr,
+    dgate_ptr,
+    dup_ptr,
+    n_rows,
+    width,
+    stride_dgate,
+    stride_dup,
+    alpha,
+    limit,
+    ACTIVATION: tl.constexpr,
+    CLAMP_ACTIVATED: tl.constexpr,
+    UP_PLUS_ONE: tl.constexpr,
+    BLOCK_W: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    if row >= n_rows:
+        return
+    cols = tl.arange(0, BLOCK_W)
+    mask = cols < width
+    g_sc = tl.load(sc_ptr + row * 2)
+    u_sc = tl.load(sc_ptr + row * 2 + 1)
+    gate = tl.load(g_fp8_ptr + row * width + cols, mask=mask, other=0.0).to(tl.float32) * g_sc
+    up = tl.load(u_fp8_ptr + row * width + cols, mask=mask, other=0.0).to(tl.float32) * u_sc
+    dout = tl.load(dout_ptr + row * width + cols, mask=mask, other=0.0).to(tl.float32)
+    if ACTIVATION == 0:
+        sigmoid = tl.sigmoid(gate)
+        activated = gate * sigmoid
+        dgate = dout * up * (sigmoid * (1.0 + gate * (1.0 - sigmoid)))
+        dup = dout * activated
+    elif ACTIVATION == 1:
+        activated, tanh_inner = _gelu_tanh_terms(gate)
+        inner_grad = _GELU_SQRT_2_OVER_PI * (1.0 + 3.0 * _GELU_TANH_COEFF * (gate * gate))
+        activation_grad = 0.5 * (1.0 + tanh_inner) + 0.5 * gate * (1.0 - tanh_inner * tanh_inner) * inner_grad
+        dgate = dout * up * activation_grad
+        dup = dout * activated
+    elif ACTIVATION == 3:
+        sig = tl.sigmoid(gate)
+        if alpha > 0.0:
+            tg = tanh(gate / alpha)
+            g_cap = alpha * tg
+            dg_cap = 1.0 - tg * tg
+        else:
+            g_cap = gate
+            dg_cap = tl.full(gate.shape, 1.0, tl.float32)
+        if limit > 0.0:
+            tu = tanh(up / limit)
+            u_cap = limit * tu
+            du_cap = 1.0 - tu * tu
+        else:
+            u_cap = up
+            du_cap = tl.full(up.shape, 1.0, tl.float32)
+        dgate = dout * u_cap * (dg_cap * sig + g_cap * sig * (1.0 - sig))
+        dup = dout * (g_cap * sig) * du_cap
+    else:
+        activated, up_g, gate_a, s, glu = _clamped_glu_terms(gate, up, alpha, limit, CLAMP_ACTIVATED, UP_PLUS_ONE)
+        dglu = s + gate_a * alpha * s * (1.0 - s)
+        dgate_act = tl.where(glu <= limit, dglu, 0.0) if CLAMP_ACTIVATED else tl.where(gate <= limit, dglu, 0.0)
+        dgate = dout * up_g * dgate_act
+        dup = dout * activated * tl.where((up >= -limit) & (up <= limit), 1.0, 0.0)
+    tl.store(dgate_ptr + row * stride_dgate + cols, dgate, mask=mask)
+    tl.store(dup_ptr + row * stride_dup + cols, dup, mask=mask)
+
+
 class _FusedPackedGLU(torch.autograd.Function):
     """Over a ``[..., 2M]`` ``[gate | up]`` output, read in place with the gradient written as one buffer, so no
     ``.contiguous()`` copies of the halves and no ``cat`` behind ``chunk``."""
@@ -307,14 +435,62 @@ class _FusedPackedGLU(torch.autograd.Function):
     def forward(ctx, gate_up: torch.Tensor, combine: GluCombine) -> torch.Tensor:
         shape = gate_up.shape
         rows2d = _as_rows(gate_up)
+        n_rows = rows2d.shape[0]
         width = shape[-1] // 2
+        ctx.combine, ctx.shape, ctx.orig_dtype = combine, shape, rows2d.dtype
+        if _fp8_moe_acts_enabled(rows2d) and 0 < width <= 2048 and n_rows > 0:
+            block_w = triton.next_power_of_2(width)
+            out = torch.empty((n_rows, width), device=rows2d.device, dtype=rows2d.dtype)
+            g_fp8 = torch.empty((n_rows, width), device=rows2d.device, dtype=torch.float8_e4m3fn)
+            u_fp8 = torch.empty((n_rows, width), device=rows2d.device, dtype=torch.float8_e4m3fn)
+            sc = torch.empty((n_rows, 2), device=rows2d.device, dtype=torch.float32)
+            _glu_fwd_fp8save_kernel[(n_rows,)](
+                rows2d[:, :width],
+                rows2d[:, width:],
+                out,
+                g_fp8,
+                u_fp8,
+                sc,
+                n_rows,
+                width,
+                rows2d.stride(0),
+                rows2d.stride(0),
+                **_kernel_args(combine),
+                BLOCK_W=block_w,
+                num_warps=4 if block_w <= 1024 else 8,
+            )
+            ctx.fp8_saved = True
+            ctx.save_for_backward(g_fp8, u_fp8, sc)
+            return out.view(*shape[:-1], width)
+        ctx.fp8_saved = False
         ctx.save_for_backward(rows2d)
-        ctx.combine, ctx.shape = combine, shape
         out = _glu_forward(rows2d[:, :width], rows2d[:, width:], combine)
         return out.view(*shape[:-1], width)
 
     @staticmethod
     def backward(ctx, grad_out: torch.Tensor):
+        if ctx.fp8_saved:
+            g_fp8, u_fp8, sc = ctx.saved_tensors
+            n_rows, width = g_fp8.shape
+            grad = torch.empty((n_rows, width * 2), device=g_fp8.device, dtype=ctx.orig_dtype)
+            if n_rows > 0:
+                block_w = triton.next_power_of_2(width)
+                _glu_bwd_fp8_kernel[(n_rows,)](
+                    g_fp8,
+                    u_fp8,
+                    sc,
+                    grad_out.contiguous().view(n_rows, width),
+                    grad[:, :width],
+                    grad[:, width:],
+                    n_rows,
+                    width,
+                    grad.stride(0),
+                    grad.stride(0),
+                    **_kernel_args(ctx.combine),
+                    BLOCK_W=block_w,
+                    num_warps=4 if block_w <= 1024 else 8,
+                )
+            return grad.view(ctx.shape), None
         (rows2d,) = ctx.saved_tensors
         width = rows2d.shape[-1] // 2
         grad = torch.empty(rows2d.shape, device=rows2d.device, dtype=rows2d.dtype)

@@ -40,6 +40,8 @@ def scoped_checkpoint_func(inner: Callable) -> Callable:
             with scope:
                 return function(*call_args, **call_kwargs)
 
+        if torch.cuda.is_available() and torch.cuda.is_current_stream_capturing():
+            return torch.utils.checkpoint.checkpoint(in_scope, *args, use_reentrant=False, preserve_rng_state=False, **{k: v for k, v in kwargs.items() if k not in ("use_reentrant", "preserve_rng_state")})
         return inner(in_scope, *args, **kwargs)
 
     scoped._ep_scoped = True

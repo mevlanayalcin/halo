@@ -145,10 +145,20 @@ class _FrozenBankGroupedMM(Function):
     def forward(ctx, mat_a: torch.Tensor, offs: torch.Tensor | None, bank: FrozenExpertBank) -> torch.Tensor:
         offs = None if offs is None else offs.to(torch.int32)
         ctx.bank = bank
+        if (
+            bank.quant_format in ("nvfp4", "mxfp8")
+            and offs is not None
+            and mat_a.dtype == torch.bfloat16
+        ):
+            from halo.kernels.sm120_nvfp4_moe import sm120_frozen_moe_fwd, sm120_nvfp4_moe_mode, supports_sm120_frozen_moe
+            if supports_sm120_frozen_moe(bank.data, bank.quant_format, bank.in_features, bank.out_features):
+                mode = sm120_nvfp4_moe_mode()
+                ctx.sm120_nvfp4_mode = mode
+                ctx.cached_weight = False
+                ctx.save_for_backward(offs)
+                return sm120_frozen_moe_fwd(mat_a, bank, offs, mode)
+        ctx.sm120_nvfp4_mode = None
         weight_t = bank.dequantize_linear().to(mat_a.dtype).transpose(1, 2)
-        # During activation-checkpoint recompute, backward runs immediately after this layer finishes; caching the
-        # single active layer's dequantized weight eliminates 1/3 of all NVFP4/MXFP8 dequantizations bit-identically
-        # with zero extra VRAM during the first forward or non-checkpointed training.
         scope = active_recompute_scope()
         if (in_backward_pass() or (scope is not None and scope.is_recompute)) and mat_a.requires_grad:
             ctx.cached_weight = True
@@ -160,6 +170,13 @@ class _FrozenBankGroupedMM(Function):
 
     @staticmethod
     def backward(ctx, grad_output: torch.Tensor):
+        if ctx.sm120_nvfp4_mode is not None:
+            (offs,) = ctx.saved_tensors
+            if not ctx.needs_input_grad[0]:
+                return None, None, None
+            from halo.kernels.sm120_nvfp4_moe import sm120_frozen_moe_bwd_dx
+            grad_a = sm120_frozen_moe_bwd_dx(grad_output, ctx.bank, offs, ctx.sm120_nvfp4_mode)
+            return grad_a, None, None
         if ctx.cached_weight:
             offs, weight = ctx.saved_tensors
             if weight.dtype != grad_output.dtype:

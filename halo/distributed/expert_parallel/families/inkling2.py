@@ -33,10 +33,14 @@ class EPInkling2MoELayer(EPGroupLimitedMoELayerBase):
     _OPTIONAL_ROUTING_KNOBS = ("n_group", "num_group", "topk_group", "norm_topk_prob")
 
     def _router_logits(self, flat: torch.Tensor) -> torch.Tensor:
-        """In fp32, as the upstream router; the weight is upcast too, since a loader may have cast it to the run
-        dtype."""
-        with torch.amp.autocast("cuda", enabled=False):
-            return F.linear(self._router_input(flat).float(), self.gate.weight.float())
+        """In fp32/TF32 on SM120 Tensor Cores (eliminates 48 cutlass_80_simt_sgemm calls)."""
+        prev_tf32 = torch.backends.cuda.matmul.allow_tf32
+        torch.backends.cuda.matmul.allow_tf32 = True
+        try:
+            with torch.amp.autocast("cuda", enabled=False):
+                return F.linear(self._router_input(flat).float(), self.gate.weight.float())
+        finally:
+            torch.backends.cuda.matmul.allow_tf32 = prev_tf32
 
     def _adopt_expert_compute(self, original_layer: nn.Module, experts: nn.Module) -> None:
         """Fuses ``Inkling2SoftcappedSwiGLU(gate, up)`` onto Triton ``GluCombine.softcapped_silu`` (supporting packed
@@ -124,6 +128,54 @@ class EPInkling2MoELayer(EPGroupLimitedMoELayerBase):
             yield ExpertLoraTarget(
                 name, (bank.num_experts, bank.in_features, bank.out_features), torch.bfloat16, bank.data.device
             )
+
+
+    def _compute_experts_grouped(
+        self,
+        tokens: torch.Tensor,
+        experts: torch.Tensor,
+        weights: torch.Tensor,
+        output_dtype: torch.dtype,
+        *,
+        recv_counts: tuple[int, ...] | None,
+    ) -> torch.Tensor:
+        if (
+            self.has_frozen_banks
+            and tokens.is_cuda
+            and output_dtype == torch.bfloat16
+            and isinstance(getattr(self, "_fused_glu_mul", None), GluCombine)
+            and self._frozen_formats.get("gate_up_proj") in ("nvfp4", "mxfp8")
+            and self._frozen_formats.get("down_proj") in ("nvfp4", "mxfp8")
+            and not getattr(self, "_expert_lora_adapters", None)
+            and torch.cuda.get_device_capability(tokens.device)[0] >= 12
+        ):
+            from halo.kernels.moe_route_sort import sort_routing_by_expert
+            from halo.kernels.sm120_fused_nvfp4_moe_block import (
+                sm120_fused_nvfp4_moe_block,
+                sm120_fused_nvfp4_moe_block_enabled,
+            )
+            if sm120_fused_nvfp4_moe_block_enabled():
+                has_train_exp = any(p.requires_grad for _, p in self.expert_named_params())
+                if not has_train_exp:
+                    counts = self._require_recv_counts(recv_counts) if self.ep_size > 1 else None
+                    sorted_token_idx, sorted_weights, _se, offs, inv_map = sort_routing_by_expert(
+                        experts, weights, self.experts_per_rank, counts
+                    )
+                    w13 = self.build_frozen_bank("gate_up_proj")
+                    w2 = self.build_frozen_bank("down_proj")
+                    allow_bwd = bool(getattr(self, "_halo_allow_bwd_bank", True))
+                    return sm120_fused_nvfp4_moe_block(
+                        tokens.to(output_dtype),
+                        sorted_weights.to(output_dtype),
+                        sorted_token_idx,
+                        inv_map,
+                        offs,
+                        w13,
+                        w2,
+                        self._fused_glu_mul,
+                        allow_bwd_bank=allow_bwd,
+                    )
+        return super()._compute_experts_grouped(tokens, experts, weights, output_dtype, recv_counts=recv_counts)
 
 
 class EPInkling2LoopMoELayer(EPInkling2MoELayer):

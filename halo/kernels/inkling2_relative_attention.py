@@ -1066,6 +1066,26 @@ def fused_inkling2_relative_attention(
         return None
     if query.shape[1] % key.shape[1] != 0:
         return None
+    if query.dtype in (torch.bfloat16, torch.float16) and torch.cuda.get_device_capability(query.device)[0] >= 12:
+        from halo.kernels.inkling2_rel_attn_fp8 import (
+            _Inkling2RelativeAttentionCUDAFP8,
+            _Inkling2RelativeAttentionFP8,
+            _get_sm120_flash_rel_attn_ext,
+            inkling2_fp8_attn_enabled,
+        )
+        if inkling2_fp8_attn_enabled():
+            if (
+                getattr(position_bias, "_halo_rel_proj", None) is not None
+                and head_dim == 128
+                and position_bias.shape[-1] == 16
+                and _get_sm120_flash_rel_attn_ext() is not None
+            ):
+                return _Inkling2RelativeAttentionCUDAFP8.apply(
+                    query, key, value, position_bias, sinks, first_query.to(torch.int32), valid, float(scaling)
+                )
+            return _Inkling2RelativeAttentionFP8.apply(
+                query, key, value, position_bias, sinks, first_query.to(torch.int32), valid, float(scaling)
+            )
     return _Inkling2RelativeAttention.apply(
         query, key, value, position_bias, sinks, first_query.to(torch.int32), valid, float(scaling)
     )

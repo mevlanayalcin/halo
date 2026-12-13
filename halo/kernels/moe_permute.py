@@ -141,6 +141,36 @@ class MoEGatherPermute(torch.autograd.Function):
         return gather_reduce_rows(grad_sorted, inv_map), None, None
 
 
+
+
+@triton.jit(do_not_specialize=["hidden", "grad_out_stride"])
+def _weighted_unpermute_bwd_fp8_kernel(
+    grad_out_ptr,
+    expert_fp8_ptr,
+    expert_sc_ptr,
+    weight_ptr,
+    token_idx_ptr,
+    grad_expert_ptr,
+    grad_weight_ptr,
+    hidden,
+    grad_out_stride,
+    BLOCK_H: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    token = tl.load(token_idx_ptr + row).to(tl.int64)
+    weight = tl.load(weight_ptr + row).to(tl.float32)
+    row_sc = tl.load(expert_sc_ptr + row).to(tl.float32)
+    dot = tl.zeros((BLOCK_H,), dtype=tl.float32)
+    for start in range(0, hidden, BLOCK_H):
+        cols = start + tl.arange(0, BLOCK_H)
+        mask = cols < hidden
+        grad = tl.load(grad_out_ptr + token * grad_out_stride + cols, mask=mask, other=0.0).to(tl.float32)
+        tl.store(grad_expert_ptr + row * hidden + cols, grad * weight, mask=mask)
+        y = tl.load(expert_fp8_ptr + row * hidden + cols, mask=mask, other=0.0).to(tl.float32)
+        dot += grad * y
+    tl.store(grad_weight_ptr + row, tl.sum(dot, axis=0) * row_sc)
+
+
 class MoEWeightedUnpermute(torch.autograd.Function):
     """``out[r] = sum_k w[j] * expert_out[j]`` for ``j = inv_map[r, k]``. Numerically the eager ``expert_out * w`` then
     padded gather-sum, without the intermediate bf16 rounding of each weighted row. ``expert_out`` is saved only when
@@ -148,15 +178,31 @@ class MoEWeightedUnpermute(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, expert_out, weights, sorted_token_idx, inv_map):
-        # The backward kernel indexes both by row with unit strides.
+        import os
         expert_out, weights = expert_out.contiguous(), weights.contiguous()
         ctx.weight_grad = ctx.needs_input_grad[1]
-        ctx.save_for_backward(expert_out if ctx.weight_grad else None, weights, sorted_token_idx.contiguous())
-        return gather_reduce_rows(expert_out, inv_map, weights)
+        use_fp8 = (
+            ctx.weight_grad
+            and expert_out.is_cuda
+            and expert_out.dtype == torch.bfloat16
+            and expert_out.shape[0] > 0
+            and os.environ.get("HALO_FP8_MOE_ACTS", "1").strip().lower() not in ("", "0", "false", "off", "no")
+            and torch.cuda.get_device_capability(expert_out.device)[0] >= 12
+        )
+        out = gather_reduce_rows(expert_out, inv_map, weights)
+        if use_fp8:
+            from halo.kernels.sm120_fp8_linear import quantize_rowwise_fp8
+            exp_fp8, exp_sc = quantize_rowwise_fp8(expert_out)
+            ctx.fp8_saved = True
+            ctx.save_for_backward(exp_fp8, exp_sc, weights, sorted_token_idx.contiguous())
+        else:
+            ctx.fp8_saved = False
+            ctx.save_for_backward(expert_out if ctx.weight_grad else None, None, weights, sorted_token_idx.contiguous())
+        return out
 
     @staticmethod
     def backward(ctx, grad_out):
-        expert_out, weights, sorted_token_idx = ctx.saved_tensors
+        expert_out, exp_sc, weights, sorted_token_idx = ctx.saved_tensors
         if not grad_out.is_cuda:
             gathered = grad_out.index_select(0, sorted_token_idx)
             grad_expert = gathered * weights.unsqueeze(-1).to(gathered.dtype)
@@ -165,27 +211,38 @@ class MoEWeightedUnpermute(torch.autograd.Function):
             accumulate = torch.promote_types(expert_out.dtype, torch.float32)  # fp32 at least, fp64 kept
             grad_weights = (gathered.to(accumulate) * expert_out.to(accumulate)).sum(-1)
             return grad_expert, grad_weights.to(weights.dtype), None, None
-        # Autograd casts the incoming gradient to the forward output's dtype, which is expert_out's.
         n_sorted, hidden = sorted_token_idx.shape[0], grad_out.shape[-1]
-        # Under EP the gradient arrives as a row-strided view of the padded transport buffer, read in place.
         if grad_out.stride(-1) != 1:
             grad_out = grad_out.contiguous()
         grad_expert = torch.empty((n_sorted, hidden), device=grad_out.device, dtype=grad_out.dtype)
         grad_weights = torch.empty(n_sorted if ctx.weight_grad else 0, device=grad_out.device, dtype=torch.float32)
         if n_sorted:
-            _weighted_unpermute_bwd_kernel[(n_sorted,)](
-                grad_out,
-                # Unread without the weight gradient; grad_expert has expert_out's dtype, so the binary is the same.
-                expert_out if ctx.weight_grad else grad_expert,
-                weights,
-                sorted_token_idx,
-                grad_expert,
-                grad_weights,
-                hidden,
-                grad_out.stride(0),
-                int(ctx.weight_grad),
-                BLOCK_H=_BLOCK_H,
-            )
+            if ctx.fp8_saved:
+                _weighted_unpermute_bwd_fp8_kernel[(n_sorted,)](
+                    grad_out,
+                    expert_out,
+                    exp_sc,
+                    weights,
+                    sorted_token_idx,
+                    grad_expert,
+                    grad_weights,
+                    hidden,
+                    grad_out.stride(0),
+                    BLOCK_H=_BLOCK_H,
+                )
+            else:
+                _weighted_unpermute_bwd_kernel[(n_sorted,)](
+                    grad_out,
+                    expert_out if ctx.weight_grad else grad_expert,
+                    weights,
+                    sorted_token_idx,
+                    grad_expert,
+                    grad_weights,
+                    hidden,
+                    grad_out.stride(0),
+                    int(ctx.weight_grad),
+                    BLOCK_H=_BLOCK_H,
+                )
         return grad_expert, grad_weights.to(weights.dtype) if ctx.weight_grad else None, None, None
 
 

@@ -29,6 +29,35 @@ except ImportError:
     _HAS_TRITON = False
 
 
+
+_SM120_GATES_EXT = None
+_SM120_GATES_TRIED = False
+
+def _get_sm120_inkling2_gates_ext():
+    import os
+    global _SM120_GATES_EXT, _SM120_GATES_TRIED
+    if _SM120_GATES_TRIED:
+        return _SM120_GATES_EXT
+    _SM120_GATES_TRIED = True
+    if os.environ.get("HALO_SM120_CUDA_GATES", "1") in ("0", "false", "False"):
+        return None
+    try:
+        from pathlib import Path as _P
+        from torch.utils.cpp_extension import load as _load_ext
+        cu_path = _P(__file__).resolve().parent / "csrc" / "sm120_inkling2_gates.cu"
+        if not cu_path.exists():
+            return None
+        os.environ.setdefault("TORCH_CUDA_ARCH_LIST", "12.0")
+        _SM120_GATES_EXT = _load_ext(
+            name="sm120_inkling2_gates_v1",
+            sources=[str(cu_path)],
+            extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo", "-arch=sm_120"],
+            verbose=False,
+        )
+    except Exception:
+        _SM120_GATES_EXT = None
+    return _SM120_GATES_EXT
+
 def inkling2_fused_gates_enabled() -> bool:
     """Enabled by default; set ``HALO_INKLING2_FUSED_GATES=0`` to force stock eager gating."""
     return env_flag("HALO_INKLING2_FUSED_GATES", default=True)
@@ -510,6 +539,18 @@ class _FusedL2ClipFn(torch.autograd.Function):
         pos_c = position_ids.contiguous() if has_log else xc.new_empty(1, dtype=torch.long)
         pos_b_stride = int(pos_c.stride(0)) if (has_log and pos_c.ndim == 2 and pos_c.shape[0] > 1) else 0
 
+        ext = _get_sm120_inkling2_gates_ext() if (D == 128 and xc.dtype in (torch.bfloat16, torch.float32) and (not has_scale or sc.dtype in (torch.bfloat16, torch.float32)) and (not has_log or pos_c.dtype == torch.long)) else None
+        if ext is not None:
+            out = ext.l2_clip_d128_fwd(xc, sc if has_scale else None, pos_c if has_log else None, S, H, pos_b_stride, float(threshold), float(log_alpha), float(log_n_floor))
+            ctx.save_for_backward(xc, sc if has_scale else None, pos_c if has_log else None)
+            ctx.has_scale = has_scale
+            ctx.has_log = has_log
+            ctx.threshold = threshold
+            ctx.log_alpha = log_alpha
+            ctx.log_n_floor = log_n_floor
+            ctx.pos_b_stride = pos_b_stride
+            ctx.scale_dtype = scale.dtype if has_scale else None
+            return out
         out = torch.empty_like(xc)
         block_d = triton.next_power_of_2(D)
         _l2_clip_fwd_kernel[(B * S, H)](
@@ -550,25 +591,30 @@ class _FusedL2ClipFn(torch.autograd.Function):
 
         dx = None
         if ctx.needs_input_grad[0]:
-            dx = torch.empty_like(xc)
-            _l2_clip_bwd_dx_kernel[(B * S, H)](
-                dyc,
-                xc,
-                dummy_sc,
-                dummy_pos,
-                dx,
-                S,
-                H,
-                D=D,
-                BLOCK_D=block_d,
-                threshold=ctx.threshold,
-                log_alpha=ctx.log_alpha,
-                log_n_floor=ctx.log_n_floor,
-                POS_B_STRIDE=ctx.pos_b_stride,
-                HAS_SCALE=ctx.has_scale,
-                HAS_LOG=ctx.has_log,
-                num_warps=4 if block_d >= 128 else 2,
-            )
+            ext = _get_sm120_inkling2_gates_ext() if (D == 128 and xc.dtype in (torch.bfloat16, torch.float32) and (not ctx.has_scale or sc.dtype in (torch.bfloat16, torch.float32)) and (not ctx.has_log or pos_c.dtype == torch.long)) else None
+            if ext is not None:
+                dx = ext.l2_clip_d128_bwd_dx(dyc, xc, sc if ctx.has_scale else None, pos_c if ctx.has_log else None, S, H, ctx.pos_b_stride, float(ctx.threshold), float(ctx.log_alpha), float(ctx.log_n_floor))
+            else:
+                dx = torch.empty_like(xc)
+                _l2_clip_bwd_dx_kernel[(B * S, H)](
+                    dyc,
+                    xc,
+                    dummy_sc,
+                    dummy_pos,
+                    dx,
+                    S,
+                    H,
+                    D=D,
+                    BLOCK_D=block_d,
+                    threshold=ctx.threshold,
+                    log_alpha=ctx.log_alpha,
+                    log_n_floor=ctx.log_n_floor,
+                    POS_B_STRIDE=ctx.pos_b_stride,
+                    HAS_SCALE=ctx.has_scale,
+                    HAS_LOG=ctx.has_log,
+                    num_warps=4 if block_d >= 128 else 2,
+                )
+
 
         dscale = None
         if ctx.has_scale and ctx.needs_input_grad[1]:
@@ -1400,11 +1446,85 @@ class _TanhBlendRMSNormPacked3WayFn(torch.autograd.Function):
         )
 
 
+
+
+class _DualUnweightedRMSNormCat3WaySharedHFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, h, m0, m1, m2, eps0: float, eps1: float, eps2: float, out_dtype: torch.dtype):
+        orig_shape = h.shape
+        H = orig_shape[-1]
+        h_2d = h.reshape(-1, H).contiguous()
+        m0_2d = m0.reshape(-1, H).contiguous()
+        m1_2d = m1.reshape(-1, H).contiguous()
+        m2_2d = m2.reshape(-1, H).contiguous()
+        ext = _get_sm120_inkling2_gates_ext()
+        out3, rh, rm = ext.dual_rmsnorm_cat_3way_shared_h_fwd(
+            h_2d, m0_2d, m1_2d, m2_2d, float(eps0), float(eps1), float(eps2), out_dtype == torch.bfloat16
+        )
+        ctx.save_for_backward(h_2d, m0_2d, m1_2d, m2_2d, rh, rm)
+        ctx.orig_shape = orig_shape
+        return out3
+
+    @staticmethod
+    def backward(ctx: Any, dout3: torch.Tensor):
+        h_2d, m0_2d, m1_2d, m2_2d, rh, rm = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        ext = _get_sm120_inkling2_gates_ext()
+        dh, dm0, dm1, dm2 = ext.dual_rmsnorm_cat_3way_shared_h_bwd(
+            dout3.contiguous(), h_2d, m0_2d, m1_2d, m2_2d, rh, rm
+        )
+        return (
+            dh.view(orig_shape), dm0.view(orig_shape), dm1.view(orig_shape), dm2.view(orig_shape),
+            None, None, None, None,
+        )
+
+
+class _TanhBlendRMSNormPacked3WaySharedHFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, h, m0, m1, m2, fm3, w0, w1, w2, eps0: float, eps1: float, eps2: float, out_dtype: torch.dtype):
+        orig_shape = h.shape
+        H = orig_shape[-1]
+        h_2d = h.reshape(-1, H).contiguous()
+        m0_2d = m0.reshape(-1, H).contiguous()
+        m1_2d = m1.reshape(-1, H).contiguous()
+        m2_2d = m2.reshape(-1, H).contiguous()
+        fm3_c = fm3.contiguous()
+        ext = _get_sm120_inkling2_gates_ext()
+        o0, o1, o2, r = ext.tanh_blend_rmsnorm_3way_shared_h_fwd(
+            h_2d, m0_2d, m1_2d, m2_2d, fm3_c, w0.contiguous(), w1.contiguous(), w2.contiguous(),
+            float(eps0), float(eps1), float(eps2), out_dtype == torch.bfloat16,
+        )
+        ctx.save_for_backward(h_2d, m0_2d, m1_2d, m2_2d, fm3_c, w0.contiguous(), w1.contiguous(), w2.contiguous(), r)
+        ctx.orig_shape = orig_shape
+        return o0.view(orig_shape), o1.view(orig_shape), o2.view(orig_shape)
+
+    @staticmethod
+    def backward(ctx: Any, dy0: torch.Tensor, dy1: torch.Tensor, dy2: torch.Tensor):
+        h_2d, m0_2d, m1_2d, m2_2d, fm3_c, w0, w1, w2, r = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        H = orig_shape[-1]
+        ext = _get_sm120_inkling2_gates_ext()
+        dh, dm0, dm1, dm2, dfm3 = ext.tanh_blend_rmsnorm_3way_shared_h_bwd_nodw(
+            dy0.reshape(-1, H).contiguous(), dy1.reshape(-1, H).contiguous(), dy2.reshape(-1, H).contiguous(),
+            h_2d, m0_2d, m1_2d, m2_2d, fm3_c, w0, w1, w2, r,
+        )
+        return (
+            dh.view(orig_shape), dm0.view(orig_shape), dm1.view(orig_shape), dm2.view(orig_shape),
+            dfm3, None, None, None, None, None, None, None,
+        )
+
 def fused_dual_unweighted_rmsnorm_cat_3way(
     h0: torch.Tensor, h1: torch.Tensor, h2: torch.Tensor,
     m0: torch.Tensor, m1: torch.Tensor, m2: torch.Tensor,
     eps0: float, eps1: float, eps2: float, out_dtype: torch.dtype,
 ) -> torch.Tensor:
+    if (
+        h0 is h1 and h0 is h2 and h0.is_cuda and h0.shape[-1] % 8 == 0 and h0.numel() > 0
+        and h0.dtype in (torch.bfloat16, torch.float32) and m0.dtype in (torch.bfloat16, torch.float32)
+        and m0.dtype == m1.dtype == m2.dtype and out_dtype in (torch.bfloat16, torch.float32)
+        and _get_sm120_inkling2_gates_ext() is not None
+    ):
+        return _DualUnweightedRMSNormCat3WaySharedHFn.apply(h0, m0, m1, m2, float(eps0), float(eps1), float(eps2), out_dtype)
     if _use_triton(h0) and h0.shape == h1.shape == h2.shape == m0.shape == m1.shape == m2.shape and h0.shape[-1] <= 16384 and h0.numel() > 0:
         return _DualUnweightedRMSNormCat3WayFn.apply(h0, h1, h2, m0, m1, m2, float(eps0), float(eps1), float(eps2), out_dtype)
     return torch.stack([
@@ -1414,6 +1534,74 @@ def fused_dual_unweighted_rmsnorm_cat_3way(
     ], dim=0)
 
 
+
+class _TanhBlendRMSNormPacked3WaySharedHRecomputeFMFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, h, m0, m1, m2, gh3, w_fm_t, w0, w1, w2, eps0: float, eps1: float, eps2: float, out_dtype: torch.dtype):
+        orig_shape = h.shape
+        H = orig_shape[-1]
+        h_2d = h.reshape(-1, H).contiguous()
+        m0_2d = m0.reshape(-1, H).contiguous()
+        m1_2d = m1.reshape(-1, H).contiguous()
+        m2_2d = m2.reshape(-1, H).contiguous()
+        fm3 = torch.bmm(gh3, w_fm_t)
+        ext = _get_sm120_inkling2_gates_ext()
+        w0_c, w1_c, w2_c = w0.contiguous(), w1.contiguous(), w2.contiguous()
+        o0, o1, o2, r = ext.tanh_blend_rmsnorm_3way_shared_h_fwd(
+            h_2d, m0_2d, m1_2d, m2_2d, fm3, w0_c, w1_c, w2_c,
+            float(eps0), float(eps1), float(eps2), out_dtype == torch.bfloat16,
+        )
+        del fm3
+        ctx.save_for_backward(h_2d, m0_2d, m1_2d, m2_2d, gh3, w0_c, w1_c, w2_c, r)
+        ctx.w_fm_t = w_fm_t
+        ctx.orig_shape = orig_shape
+        return o0.view(orig_shape), o1.view(orig_shape), o2.view(orig_shape)
+
+    @staticmethod
+    def backward(ctx: Any, dy0: torch.Tensor, dy1: torch.Tensor, dy2: torch.Tensor):
+        h_2d, m0_2d, m1_2d, m2_2d, gh3, w0_c, w1_c, w2_c, r = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        H = orig_shape[-1]
+        w_fm_t = ctx.w_fm_t
+        fm3 = torch.bmm(gh3, w_fm_t)
+        ext = _get_sm120_inkling2_gates_ext()
+        dh, dm0, dm1, dm2, dfm3 = ext.tanh_blend_rmsnorm_3way_shared_h_bwd_nodw(
+            dy0.reshape(-1, H).contiguous(), dy1.reshape(-1, H).contiguous(), dy2.reshape(-1, H).contiguous(),
+            h_2d, m0_2d, m1_2d, m2_2d, fm3, w0_c, w1_c, w2_c, r,
+        )
+        del fm3
+        dgh3 = torch.bmm(dfm3, w_fm_t.transpose(1, 2))
+        del dfm3
+        return (
+            dh.view(orig_shape), dm0.view(orig_shape), dm1.view(orig_shape), dm2.view(orig_shape),
+            dgh3, None, None, None, None, None, None, None, None,
+        )
+
+
+def fused_tanh_blend_rmsnorm_3way_from_gh3(
+    h0: torch.Tensor, h1: torch.Tensor, h2: torch.Tensor,
+    m0: torch.Tensor, m1: torch.Tensor, m2: torch.Tensor,
+    gh3: torch.Tensor, w_fm_t: torch.Tensor,
+    w0: torch.Tensor, w1: torch.Tensor, w2: torch.Tensor,
+    eps0: float, eps1: float, eps2: float, out_dtype: torch.dtype,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    if (
+        h0 is h1 and h0 is h2 and h0.is_cuda and h0.shape[-1] % 8 == 0 and h0.numel() > 0
+        and (not w0.requires_grad) and (not w1.requires_grad) and (not w2.requires_grad)
+        and h0.dtype in (torch.bfloat16, torch.float32) and m0.dtype in (torch.bfloat16, torch.float32)
+        and m0.dtype == m1.dtype == m2.dtype and gh3.dtype == torch.bfloat16 and w_fm_t.dtype == torch.bfloat16
+        and w0.dtype == w1.dtype == w2.dtype and w0.dtype in (torch.bfloat16, torch.float32)
+        and out_dtype == torch.bfloat16
+        and _get_sm120_inkling2_gates_ext() is not None
+    ):
+        return _TanhBlendRMSNormPacked3WaySharedHRecomputeFMFn.apply(
+            h0, m0, m1, m2, gh3, w_fm_t, w0, w1, w2, float(eps0), float(eps1), float(eps2), out_dtype
+        )
+    fm_3 = torch.bmm(gh3, w_fm_t)
+    return fused_tanh_blend_rmsnorm_packed_3way(
+        h0, h1, h2, m0, m1, m2, fm_3, w0, w1, w2, eps0, eps1, eps2, out_dtype
+    )
+
 def fused_tanh_blend_rmsnorm_packed_3way(
     h0: torch.Tensor, h1: torch.Tensor, h2: torch.Tensor,
     m0: torch.Tensor, m1: torch.Tensor, m2: torch.Tensor,
@@ -1421,6 +1609,18 @@ def fused_tanh_blend_rmsnorm_packed_3way(
     w0: torch.Tensor, w1: torch.Tensor, w2: torch.Tensor,
     eps0: float, eps1: float, eps2: float, out_dtype: torch.dtype,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    if (
+        h0 is h1 and h0 is h2 and h0.is_cuda and h0.shape[-1] % 8 == 0 and h0.numel() > 0
+        and (not w0.requires_grad) and (not w1.requires_grad) and (not w2.requires_grad)
+        and h0.dtype in (torch.bfloat16, torch.float32) and m0.dtype in (torch.bfloat16, torch.float32)
+        and m0.dtype == m1.dtype == m2.dtype and fm3.dtype == torch.bfloat16
+        and w0.dtype == w1.dtype == w2.dtype and w0.dtype in (torch.bfloat16, torch.float32)
+        and out_dtype == torch.bfloat16
+        and _get_sm120_inkling2_gates_ext() is not None
+    ):
+        return _TanhBlendRMSNormPacked3WaySharedHFn.apply(
+            h0, m0, m1, m2, fm3, w0, w1, w2, float(eps0), float(eps1), float(eps2), out_dtype
+        )
     if _use_triton(h0) and h0.shape == h1.shape == h2.shape == m0.shape == m1.shape == m2.shape and h0.shape[-1] <= 16384 and h0.numel() > 0:
         return _TanhBlendRMSNormPacked3WayFn.apply(
             h0, h1, h2, m0, m1, m2, fm3, w0, w1, w2, float(eps0), float(eps1), float(eps2), out_dtype

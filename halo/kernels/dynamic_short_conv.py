@@ -452,6 +452,7 @@ def _static_conv_fwd_kernel(
     b_ptr,
     mask_ptr,
     pos_ptr,
+    res_ptr,
     out_ptr,
     seq_len,
     hidden,
@@ -460,6 +461,7 @@ def _static_conv_fwd_kernel(
     HAS_BIAS: tl.constexpr,
     HAS_MASK: tl.constexpr,
     HAS_POS: tl.constexpr,
+    HAS_ADD_RES: tl.constexpr,
     BLOCK_T: tl.constexpr,
     BLOCK_H: tl.constexpr,
 ):
@@ -503,10 +505,17 @@ def _static_conv_fwd_kernel(
         w_lag = tl.load(w_ptr + offs_h * K + (K - 1 - lag), mask=m_h, other=0.0).to(tl.float32)
         acc += tl.where(valid_src[:, None], c_src * w_lag[None, :], 0.0)
 
-    out = (acc + x_cur) * inv_sqrt
+    out_t = ((acc + x_cur) * inv_sqrt).to(out_ptr.dtype.element_ty)
+    if HAS_ADD_RES:
+        res_v = tl.load(
+            res_ptr + base_x + offs_t[:, None] * hidden + offs_h[None, :],
+            mask=m_t[:, None] & m_h[None, :],
+            other=0.0,
+        )
+        out_t = (out_t.to(tl.float32) + res_v.to(tl.float32)).to(out_ptr.dtype.element_ty)
     tl.store(
         out_ptr + base_x + offs_t[:, None] * hidden + offs_h[None, :],
-        out.to(out_ptr.dtype.element_ty),
+        out_t,
         mask=m_t[:, None] & m_h[None, :],
     )
 
@@ -648,6 +657,7 @@ class _FusedStaticShortConvFn(torch.autograd.Function):
         bias: torch.Tensor | None,
         conv_mask: torch.Tensor | None,
         positions: torch.Tensor | None,
+        add_residual: torch.Tensor | None = None,
     ) -> torch.Tensor:
         xc = x.contiguous()
         wc = weight.contiguous()
@@ -661,6 +671,8 @@ class _FusedStaticShortConvFn(torch.autograd.Function):
         B, S, H = xc.shape
         K = wc.shape[1]
         inv_sqrt = 1.0 / math.sqrt(K + 1)
+        has_add_res = add_residual is not None
+        rc = add_residual.contiguous() if has_add_res else xc.new_empty(1)
         out = torch.empty_like(xc)
 
         block_t = 32
@@ -672,6 +684,7 @@ class _FusedStaticShortConvFn(torch.autograd.Function):
             bc,
             mc,
             pc,
+            rc,
             out,
             S,
             H,
@@ -680,6 +693,7 @@ class _FusedStaticShortConvFn(torch.autograd.Function):
             HAS_BIAS=has_bias,
             HAS_MASK=has_mask,
             HAS_POS=has_pos,
+            HAS_ADD_RES=has_add_res,
             BLOCK_T=block_t,
             BLOCK_H=block_h,
             num_warps=4,
@@ -688,6 +702,7 @@ class _FusedStaticShortConvFn(torch.autograd.Function):
         ctx.has_bias = has_bias
         ctx.has_mask = has_mask
         ctx.has_pos = has_pos
+        ctx.has_add_res = has_add_res
         ctx.K = K
         ctx.inv_sqrt = inv_sqrt
         ctx.w_dtype = weight.dtype
@@ -762,7 +777,8 @@ class _FusedStaticShortConvFn(torch.autograd.Function):
             if need_db:
                 db = part_db.sum(dim=0).to(ctx.b_dtype)
 
-        return dx, dw, db, None, None
+        d_add_res = dy if ctx.has_add_res else None
+        return dx, dw, db, None, None, d_add_res
 
 
 def fused_static_short_conv(
@@ -771,6 +787,7 @@ def fused_static_short_conv(
     bias: torch.Tensor | None,
     conv_mask: torch.Tensor | None = None,
     positions: torch.Tensor | None = None,
+    add_residual: torch.Tensor | None = None,
 ) -> torch.Tensor | None:
     """Fused Triton static causal short convolution ``(conv1d(masked_x, weight, bias) + x) / sqrt(K + 1)`` directly on
     ``[B, S, H]`` with built-in document-boundary masking (zero fp32 buffer, zero transpose, zero ``index_add`` loop)."""
@@ -784,4 +801,4 @@ def fused_static_short_conv(
         return None
     if positions is not None and hidden_states.shape[0] != 1:
         return None
-    return _FusedStaticShortConvFn.apply(hidden_states, weight, bias, conv_mask, positions)
+    return _FusedStaticShortConvFn.apply(hidden_states, weight, bias, conv_mask, positions, add_residual)
