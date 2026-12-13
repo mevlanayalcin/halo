@@ -358,7 +358,7 @@ def apply_distributed_selective_gc(
             Dkv = _cfg_int(text_cfg, "num_key_value_heads", 8) * head_dim
             ff_term = max(3 * inter_dim, 4 * top_k * moe_i)
             est_pl = int(1.15 * n_tokens * 2 * (8 * H + 4 * Dq + 2 * Dkv + ff_term))
-            cal_pl = int(n_tokens * 180 * 1024)
+            cal_pl = int(n_tokens * 300 * 1024)
             per_layer = max(est_pl, cal_pl)
             k_unckpt = min(len(layers), avail // max(1, per_layer))
         cache[n_tokens] = k_unckpt

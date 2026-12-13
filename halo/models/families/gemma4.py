@@ -253,7 +253,7 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
             and h2.dtype == torch.bfloat16
             and h2.shape[1] % 16 == 0
             and torch.cuda.get_device_capability(h2.device)[0] >= 12
-            and env_flag("HALO_SM120_FP8_HEAD", default=True)
+            and env_flag("HALO_SM120_FP8_HEAD", default=False)
         )
         V_pad = ((V + 15) // 16) * 16 if use_fp8_head else V
         if use_fp8_head:
@@ -705,6 +705,8 @@ def _sm120_gemma4_enabled(device: torch.device) -> bool:
         return False
     if not env_flag("HALO_GEMMA4_SM120", default=True):
         return False
+    if not env_flag("HALO_SM120_GEMMA4_FP8", default=False):
+        return False
     from halo.kernels.sm120_fp8_linear import sm120_fp8_linear_enabled
     from halo.kernels.sm120_nvfp4_linear import sm120_nvfp4_linear_enabled
     return sm120_fp8_linear_enabled() and sm120_nvfp4_linear_enabled()
@@ -767,7 +769,7 @@ def _prepack_gemma4_sm120_weights(model: torch.nn.Module, device: torch.device) 
                         if isinstance(w, torch.Tensor) and not w.requires_grad and w.ndim == 3 and w.dtype == torch.bfloat16:
                             get_or_pack_bf16_experts(w, free_bf16=True)
         lm_head = getattr(model, "lm_head", None)
-        if lm_head is not None and getattr(lm_head, "weight", None) is not None and not lm_head.weight.requires_grad:
+        if env_flag("HALO_SM120_FP8_HEAD", default=False) and lm_head is not None and getattr(lm_head, "weight", None) is not None and not lm_head.weight.requires_grad:
             hw = lm_head.weight
             if getattr(hw, "_halo_sm120_fp8_head_pack", None) is None and hw.dtype == torch.bfloat16 and hw.shape[1] % 16 == 0:
                 V = int(hw.shape[0])

@@ -9,6 +9,7 @@ verifying finite loss, step-1 loss parity, per-step loss_band, and mean loss par
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -109,13 +110,25 @@ def run_one_launch(
         env.setdefault(k, v)
 
     log_file = out_dir / "launch.log"
-    reuse = os.environ.get("HALO_BENCH_REUSE_LOGS", "1").strip().lower() not in ("0", "false", "no", "off")
+    meta_file = out_dir / "launch_meta.json"
+    reuse = os.environ.get("HALO_BENCH_REUSE_LOGS", "0").strip().lower() in ("1", "true", "yes", "on")
+    try:
+        _head_sha = subprocess.check_output(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], text=True).strip()
+    except Exception:
+        _head_sha = "unknown"
+    _halo_env = sorted((k, v) for k, v in env.items() if k.startswith("HALO_"))
+    _cache_key = hashlib.sha256(json.dumps({"sha": _head_sha, "env": _halo_env, "seq": seq_len, "bs": batch_size, "steps": steps}, sort_keys=True).encode()).hexdigest()
     log = None
-    if reuse and log_file.is_file():
-        cached_log = log_file.read_text(errors="replace")
-        if "'train_runtime':" in cached_log and "Traceback (most recent call last):" not in cached_log:
-            log = cached_log
-            print(f"  [reuse launch.log] {out_dir}", flush=True)
+    if reuse and log_file.is_file() and meta_file.is_file():
+        try:
+            _prev_key = json.loads(meta_file.read_text()).get("cache_key")
+        except Exception:
+            _prev_key = None
+        if _prev_key == _cache_key:
+            cached_log = log_file.read_text(errors="replace")
+            if "'train_runtime':" in cached_log and "Traceback (most recent call last):" not in cached_log:
+                log = cached_log
+                print(f"  [reuse launch.log] {out_dir}", flush=True)
     if log is None:
         cmd = [sys.executable, "-u", str(repo_dir / "scripts/training/sft.py"), str(cfg_path)]
         try:
@@ -126,6 +139,7 @@ def run_one_launch(
             return {"ok": False, "oom": False, "timeout": True, "rc": -1, "tail": f"TimeoutExpired after {timeout_s}s"}
         log = proc.stdout + "\n" + proc.stderr
         log_file.write_text(log)
+        meta_file.write_text(json.dumps({"cache_key": _cache_key}))
         if proc.returncode != 0:
             oom = "OutOfMemoryError" in log or "CUDA out of memory" in log
             tb_idx = log.rfind("Traceback (most recent call last):")
@@ -238,6 +252,9 @@ def bench_point(
         "label": label,
         "seq": seq,
         "batch": batch,
+        "repeats": repeats,
+        "base_runs": [round(x, 1) for x in base_vals],
+        "head_runs": [round(x, 1) for x in head_vals],
         "baseline": round(b_med, 1) if b_med else None,
         "value": round(h_med, 1) if h_med else None,
         "base_oom": base_oom,

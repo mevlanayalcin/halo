@@ -21,7 +21,7 @@ from halo.kernels.sm120_nvfp4_moe import (
 
 
 def sm120_bf16_frozen_moe_mode() -> str:
-    return os.environ.get("HALO_SM120_BF16_MOE", "nvfp4").strip().lower()
+    return os.environ.get("HALO_SM120_BF16_MOE", "off").strip().lower()
 
 
 def sm120_bf16_frozen_moe_enabled() -> bool:
