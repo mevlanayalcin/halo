@@ -129,13 +129,14 @@ notes: 'Two-stage Halo 1.3.0 post-training on meta-models/Muse-Glimmer-30B: Stag
   (HF mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora commit 7a45ca0f / immutable weights pin a86dba85, adapter_model.safetensors
   sha256 a9a4168d605b). Matched-seed 3-seed evaluation (seeds 42, 1337, 2026; 195 runs each) @1024 tokens (eval_v10_3seed_1024.json):
   Base 15/195 (7.69% +/- 0.00%) -> Stage-2 v10 112/195 = 57.44% pooled / 57.43% mean of rounded per-seed rates [56.92%, 58.46%,
-  56.92%] +/- 0.73% ddof=0 (0.89% ddof=1; syntax 96.92%; +49.74 pp, 7.47x vs base). At max_new_tokens=1400 (eval_v10_3seed_1400.json,
-  seeds 42, 43, 44): 114/195 = 58.46% +/- 0.00% (100.00% syntax, tying zai-org/GLM-5.4 58.46%, +2.05 pp over Stage-1 v8-clean
-  56.41% +/- 1.92% on matched seeds 42, 43, 44, conditional on unembedded v8-clean token budget). 4-pillar GC (same evaluator,
-  gc_base.json vs gc_v10_tuned.json): 25.12% -> 58.88% (+33.75 pp vs base, +1.56 pp vs Stage-1 v8-clean 57.31%; GSM8K 98.0%,
-  IFEval 37.50%, Tool-Use 100.0%, ARC 0.0%; 0 GC-replay prompts appear verbatim in eval_general_capabilities.py). Complete
-  per-family 3-seed means @1024 across all 6 eval families (total 65 tasks x 3 = 195 runs; Base -> v10): brzozowski_regex_derivative_matcher
-  (n=1): 0.00% -> 0.00% (0/3); chaitin_briggs_graph_coloring_register_allocator (n=15): 0.00% -> 68.89% (31/45); escape_analysis_stack_vs_heap_allocation_pass
+  56.92%] +/- 0.73% ddof=0 (0.89% ddof=1; syntax 96.92%; +49.74 pp, 7.47x vs committed base, conditional on historical unembedded
+  1024-token base budget). At max_new_tokens=1400 (eval_v10_3seed_1400.json, seeds 42, 43, 44): 114/195 = 58.46% +/- 0.00%
+  (100.00% syntax, tying zai-org/GLM-5.4 58.46%, +2.05 pp over Stage-1 v8-clean 56.41% +/- 1.92% on matched seeds 42, 43,
+  44, conditional on unembedded v8-clean token budget). 4-pillar GC (same evaluator, gc_base.json vs gc_v10_tuned.json): 25.12%
+  -> 58.88% (+33.75 pp vs base, +1.56 pp vs Stage-1 v8-clean 57.31%; GSM8K 98.0%, IFEval 37.50%, Tool-Use 100.0%, ARC 0.0%;
+  0 GC-replay prompts appear verbatim in eval_general_capabilities.py). Complete per-family 3-seed means @1024 across all
+  6 eval families (total 65 tasks x 3 = 195 runs; Base -> v10): brzozowski_regex_derivative_matcher (n=1): 0.00% -> 0.00%
+  (0/3); chaitin_briggs_graph_coloring_register_allocator (n=15): 0.00% -> 68.89% (31/45); escape_analysis_stack_vs_heap_allocation_pass
   (n=18): 16.67% -> 75.93% pooled (41/54; 75.92% rounded-seed mean); lr0_closure_goto_and_slr1_conflict_checker (n=8): 0.00%
   -> 54.17% (13/24); ssa_phi_insertion_and_variable_renaming (n=7): 0.00% -> 23.81% (5/21); tail_call_elimination_to_loop_ir_transform
   (n=16): 12.50% -> 45.83% (22/48). Sum = 0+31+41+13+5+22 = 112/195.'
@@ -150,21 +151,22 @@ limitations: 'Stage-1 SFT runs unmodified scripts/training/sft.py and Stage-2 DA
   while v10_1400 and the pre-v10 v8-clean eval_command used --max-new-tokens 1400); accordingly, all base @1024 (+49.74 pp,
   7.47x) and Stage-1 v8-clean @1400 (+2.05 pp) comparisons are qualified as conditional on those invoked budgets rather than
   embedded JSON fields. Exact pooled pass rate @1024 (matched seeds 42, 1337, 2026): Base 15/195 (7.69%) -> v10 112/195 (57.44%
-  pooled, 57.43% mean of rounded per-seed rates; +49.74 pp, 7.47x; syntax 96.92%). Note that Stage-1 v8-clean (eval_v8_clean_3seed.json:
-  110/195 = 56.41% +/- 1.92%, 100.00% compile, seeds 42, 43, 44) ran on the earlier SageMaker evaluator whose JSON does not
-  embed max_new_tokens (the pre-v10 repo eval_command used --max-new-tokens 1400); accordingly, direct matched-seed comparison
-  with v8-clean is @1400 (v10 114/195 = 58.46% +/- 0.00% vs v8-clean 110/195 = 56.41% +/- 1.92%, +2.05 pp and 0.00% vs 1.92%
-  SD), while v10 @1024 (57.43%) is compared strictly against committed eval_base_3seed.json (7.69%, matched seeds 42, 1337,
-  2026; evaluate.py default 1024 tokens, max_new_tokens not embedded in JSON) and Nebius comparators (edging DeepSeek-V4.1-Flash-1017
-  56.92% by +0.51 pp = +1 pass across 195 evaluations). The secondary @1400 point sets baseline to null because no separate
-  @1400 base JSON is committed (all base comparisons and the 7.47x gain refer exclusively to matched-seed @1024). Unrounded
-  4-pillar GC macro averages are 25.125% (base), 57.3125% (Stage-1 v8-clean), and 58.875% (Stage-2 v10), giving exact deltas
-  +33.75 pp vs base and +1.56 pp vs Stage-1 (displayed rounded to 2 dp as 25.12%, 57.31%, and 58.88%); GC rises via GSM8K
-  (98.0%), IFEval (37.50%), and Tool-Use (100.0%), while ARC-Challenge drops 10/50 -> 0/50. All +/- spreads are population
-  SD (ddof=0, matching evaluate.py): v10 @1024 0.73% ddof=0 / 0.89% ddof=1; v10 @1400 0.00%. Stage-2 RLVR rollout file (rlvr_rollouts.jsonl,
-  81 nonzero-variance groups from 1,200 rollouts over 200 strictly disjoint executable train tasks sampled from the 411-task
-  compiler pool in train.jsonl) is generated dynamically by build_rlvr_rollouts.py --tasks-data competition/ft_meta/data/train.jsonl
-  --limit 200 --num-generations 6 (summary stats committed in rlvr_v10_rollouts_stats.json). Adapter provenance: eval_v10_3seed_1024.json
+  pooled, 57.43% mean of rounded per-seed rates; +49.74 pp, 7.47x vs committed base, conditional on historical unembedded
+  1024-token base budget; syntax 96.92%). Note that Stage-1 v8-clean (eval_v8_clean_3seed.json: 110/195 = 56.41% +/- 1.92%,
+  100.00% compile, seeds 42, 43, 44) ran on the earlier SageMaker evaluator whose JSON does not embed max_new_tokens (the
+  pre-v10 repo eval_command used --max-new-tokens 1400); accordingly, direct matched-seed comparison with v8-clean is @1400
+  (v10 114/195 = 58.46% +/- 0.00% vs v8-clean 110/195 = 56.41% +/- 1.92%, +2.05 pp and 0.00% vs 1.92% SD), while v10 @1024
+  (57.43%) is compared strictly against committed eval_base_3seed.json (7.69%, matched seeds 42, 1337, 2026; evaluate.py default
+  1024 tokens, max_new_tokens not embedded in JSON) and Nebius comparators (edging DeepSeek-V4.1-Flash-1017 56.92% by +0.51
+  pp = +1 pass across 195 evaluations). The secondary @1400 point sets baseline to null because no separate @1400 base JSON
+  is committed (all base comparisons and the 7.47x gain refer exclusively to matched-seed @1024). Unrounded 4-pillar GC macro
+  averages are 25.125% (base), 57.3125% (Stage-1 v8-clean), and 58.875% (Stage-2 v10), giving exact deltas +33.75 pp vs base
+  and +1.56 pp vs Stage-1 (displayed rounded to 2 dp as 25.12%, 57.31%, and 58.88%); GC rises via GSM8K (98.0%), IFEval (37.50%),
+  and Tool-Use (100.0%), while ARC-Challenge drops 10/50 -> 0/50. All +/- spreads are population SD (ddof=0, matching evaluate.py):
+  v10 @1024 0.73% ddof=0 / 0.89% ddof=1; v10 @1400 0.00%. Stage-2 RLVR rollout file (rlvr_rollouts.jsonl, 81 nonzero-variance
+  groups from 1,200 rollouts over 200 strictly disjoint executable train tasks sampled from the 411-task compiler pool in
+  train.jsonl) is generated dynamically by build_rlvr_rollouts.py --tasks-data competition/ft_meta/data/train.jsonl --limit
+  200 --num-generations 6 (summary stats committed in rlvr_v10_rollouts_stats.json). Adapter provenance: eval_v10_3seed_1024.json
   evaluated local path /out/ft_meta_v10/armB_kl02_lr2e5/composed_r48 on the ephemeral H200 SXM VM (now terminated), which
   was uploaded directly via HfApi.upload_folder immediately after evaluation (commit ff616fab at 2026-12-13T06:43:34Z; later
   commits cleaned stale Stage-1 optimizer files and synced README.md without modifying adapter_model.safetensors sha256 a9a4168d605b

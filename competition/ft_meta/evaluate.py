@@ -49,6 +49,23 @@ def run_sandbox(code: str, test_code: str, timeout_s: float = 8.0) -> tuple[bool
 
 
 
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def _validate_adapter_args(
+    adapter_path: str | None,
+    revision: str | None,
+    verify_sha256: str | None,
+) -> None:
+    if (revision is not None or verify_sha256 is not None) and (not adapter_path or not adapter_path.strip()):
+        raise ValueError("--adapter-revision and --verify-adapter-sha256 require --adapter")
+    if revision is not None and not _COMMIT_SHA_RE.fullmatch(revision):
+        raise ValueError(f"--adapter-revision must be an explicit 40-char hex commit SHA, got {revision!r}")
+    if verify_sha256 is not None and not _SHA256_RE.fullmatch(verify_sha256):
+        raise ValueError(f"--verify-adapter-sha256 must be a 64-char hex SHA-256 digest, got {verify_sha256!r}")
+
+
 def _verify_adapter_safetensors_sha256(adapter_dir: Path, expected_sha256: str) -> str:
     sf = adapter_dir / "adapter_model.safetensors"
     if not sf.is_file():
@@ -69,25 +86,59 @@ def _resolve_peft_adapter(
     revision: str | None = None,
     verify_sha256: str | None = None,
 ) -> str:
+    if not adapter_path or not adapter_path.strip():
+        raise ValueError("adapter_path must be non-empty")
+    _validate_adapter_args(adapter_path, revision, verify_sha256)
+
     p = Path(adapter_path)
-    resolved: Path | None = None
-    if (p / "adapter_config.json").is_file():
-        resolved = p
-    else:
-        cands = sorted(p.glob("checkpoint-*/adapter_config.json"), key=lambda x: int(x.parent.name.split("-")[-1]) if x.parent.name.split("-")[-1].isdigit() else 0)
+    p_exp = p.expanduser()
+    is_local = p.exists() or p_exp.exists() or adapter_path.startswith(("/", "./", "../", "~"))
+    local_base = p if p.exists() else p_exp
+    local_resolved: Path | None = None
+    if (local_base / "adapter_config.json").is_file():
+        local_resolved = local_base
+    elif local_base.is_dir():
+        cands = sorted(
+            local_base.glob("checkpoint-*/adapter_config.json"),
+            key=lambda x: int(x.parent.name.split("-")[-1]) if x.parent.name.split("-")[-1].isdigit() else 0,
+        )
         if cands:
-            resolved = cands[-1].parent
-    if resolved is None and (revision or verify_sha256):
+            local_resolved = cands[-1].parent
+
+    if revision is not None:
+        if is_local or local_resolved is not None:
+            raise ValueError(
+                f"--adapter-revision ({revision}) conflicts with local path {adapter_path!r}; "
+                "local checkpoints cannot override an explicit Hub revision"
+            )
         from huggingface_hub import snapshot_download
         resolved = Path(snapshot_download(repo_id=adapter_path, revision=revision))
-    if verify_sha256:
-        if resolved is None:
-            raise FileNotFoundError(f"Cannot verify SHA-256 for unresolved adapter path {adapter_path}")
+    elif verify_sha256 is not None:
+        if local_resolved is not None:
+            resolved = local_resolved
+        elif is_local:
+            raise FileNotFoundError(
+                f"Local adapter path {adapter_path!r} does not contain adapter_config.json or checkpoint-*/adapter_config.json"
+            )
+        else:
+            raise ValueError(
+                f"--verify-adapter-sha256 on remote HuggingFace repo {adapter_path!r} requires an explicit --adapter-revision commit SHA"
+            )
+    else:
+        return str(local_resolved) if local_resolved is not None else adapter_path
+
+    if verify_sha256 is not None:
         _verify_adapter_safetensors_sha256(resolved, verify_sha256)
-    return str(resolved) if resolved is not None else adapter_path
+    return str(resolved)
 
 
 def load_model_and_tokenizer(model_id: str, adapter_path: str | None, *, adapter_revision: str | None = None, verify_adapter_sha256: str | None = None):
+    _validate_adapter_args(adapter_path, adapter_revision, verify_adapter_sha256)
+    resolved_adapter = (
+        _resolve_peft_adapter(adapter_path, revision=adapter_revision, verify_sha256=verify_adapter_sha256)
+        if adapter_path
+        else None
+    )
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -110,10 +161,10 @@ def load_model_and_tokenizer(model_id: str, adapter_path: str | None, *, adapter
             device_map="auto",
             trust_remote_code=False,
         )
-    if adapter_path:
+    if resolved_adapter:
         from peft import PeftModel
 
-        model = PeftModel.from_pretrained(model, _resolve_peft_adapter(adapter_path, revision=adapter_revision, verify_sha256=verify_adapter_sha256))
+        model = PeftModel.from_pretrained(model, resolved_adapter)
         model = model.merge_and_unload()
     model.eval()
     return model, tok
@@ -159,8 +210,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--adapter", default=None)
-    ap.add_argument("--adapter-revision", default=None, help="Immutable HuggingFace Hub commit SHA to download and evaluate")
-    ap.add_argument("--verify-adapter-sha256", default=None, help="Expected SHA-256 hex digest of adapter_model.safetensors")
+    ap.add_argument("--adapter-revision", default=None, help="Explicit immutable 40-char HuggingFace Hub commit SHA (requires --adapter; rejects local paths)")
+    ap.add_argument("--verify-adapter-sha256", default=None, help="Expected 64-char SHA-256 hex digest of adapter_model.safetensors (requires --adapter; remote Hub repos also require --adapter-revision)")
     ap.add_argument("--eval-data", type=Path, default=Path(__file__).resolve().parent / "data" / "eval.jsonl")
     ap.add_argument("--seeds", default="42,1337,2026")
     ap.add_argument("--batch-size", type=int, default=16)
@@ -169,6 +220,10 @@ def main() -> None:
     ap.add_argument("--top-p", type=float, default=0.95)
     ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
+    try:
+        _validate_adapter_args(args.adapter, args.adapter_revision, args.verify_adapter_sha256)
+    except ValueError as exc:
+        ap.error(str(exc))
 
     rows = [json.loads(l) for l in args.eval_data.read_text().splitlines() if l.strip()]
     seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
