@@ -127,3 +127,25 @@ Use the committed JSONL files or the pinned dataset for the actual run. `generat
 The generator writes to a fresh temporary directory by default. An explicit `--out-dir` must name a new directory. The earlier statistics described a generation step. The manifest now measures the actual released inputs.
 
 The maximum five-token Jaccard similarity across all 471 SFT rows and 65 evaluation prompts is 0.0389. For each user prompt, lowercase the text, extract tokens with `[a-z0-9_]+` and form a set of consecutive five-token tuples. Compare every training and evaluation pair by dividing the intersection size by the union size, using zero for an empty union. Round only the final maximum to four decimal places. The 124 original training rows alone give the same maximum. The 287 rows with `ftmetav3_` identifiers alone give 0.0086.
+
+## Full 2-Stage Reproduction (Stage-1 SFT + Stage-2 DAPO + Exact `r=48` Composition)
+
+```bash
+# 1. Stage-1 full-linear LoRA SFT (r=32)
+python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42
+
+# 2. Generate on-policy sandbox RLVR rollouts (200 disjoint train tasks x 6 -> 81 nonzero-variance groups)
+python competition/ft_meta/build_rlvr_rollouts.py \
+  --model meta-models/Muse-Glimmer-30B \
+  --adapter checkpoints/compilerforge-muse-glimmer-30b-lora \
+  --out competition/ft_meta/data/rlvr_rollouts.jsonl
+
+# 3. Stage-2 Halo Offline GRPO DAPO (beta=0.02, lr=2e-5, r=16 full-linear)
+python scripts/training/offline_grpo.py competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42
+
+# 4. Exact algebraic block-diagonal LoRA composition (r=32+16=48)
+python competition/ft_meta/compose_lora_r48.py \
+  --stage1 checkpoints/compilerforge-muse-glimmer-30b-lora \
+  --stage2 checkpoints/compilerforge-muse-glimmer-30b-rlvr-lora \
+  --out checkpoints/compilerforge-muse-glimmer-30b-v10-r48
+```

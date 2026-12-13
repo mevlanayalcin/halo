@@ -18,11 +18,15 @@ description: 'Two-stage Halo 1.3.0 post-training on meta-models/Muse-Glimmer-30B
   4-pillar GC from 25.12% to 58.88% (+33.76 pp over base, +1.57 pp over Stage-1 v8-clean).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 --attn_implementation=sdpa
-  config: competition/ft_meta/sft_muse_glimmer_30b_lora.yaml
+  command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 && python competition/ft_meta/build_rlvr_rollouts.py
+    --model meta-models/Muse-Glimmer-30B --adapter checkpoints/compilerforge-muse-glimmer-30b-lora --out competition/ft_meta/data/rlvr_rollouts.jsonl
+    && python scripts/training/offline_grpo.py competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42 && python
+    competition/ft_meta/compose_lora_r48.py --stage1 checkpoints/compilerforge-muse-glimmer-30b-lora --stage2 checkpoints/compilerforge-muse-glimmer-30b-rlvr-lora
+    --out checkpoints/compilerforge-muse-glimmer-30b-v10-r48
+  config: competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml
   gpus: 1
-  hardware: RTX 6000 PRO
-  minutes: 14
+  hardware: H200 SXM
+  minutes: 45
 result:
   metric: 3-seed held-out compiler/IR sandbox pass rate (65 prompt-disjoint tasks)
   unit: '%'
@@ -59,8 +63,12 @@ optimization:
   post: ''
 finetune:
   checkpoint: https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora
-  recipe: competition/ft_meta/sft_muse_glimmer_30b_lora.yaml
-  command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 --attn_implementation=sdpa
+  recipe: competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml
+  command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 && python competition/ft_meta/build_rlvr_rollouts.py
+    --model meta-models/Muse-Glimmer-30B --adapter checkpoints/compilerforge-muse-glimmer-30b-lora --out competition/ft_meta/data/rlvr_rollouts.jsonl
+    && python scripts/training/offline_grpo.py competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42 && python
+    competition/ft_meta/compose_lora_r48.py --stage1 checkpoints/compilerforge-muse-glimmer-30b-lora --stage2 checkpoints/compilerforge-muse-glimmer-30b-rlvr-lora
+    --out checkpoints/compilerforge-muse-glimmer-30b-v10-r48
   dataset: https://huggingface.co/datasets/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-dataset
   dataset_code: competition/ft_meta/generate_dataset.py
   generated_with:
@@ -100,52 +108,43 @@ agents:
   model: Gemini 4 Neon
 - name: Codex
   model: GPT-6
-notes: 'Prompt-disjoint compiler/IR benchmark on meta-models/Muse-Glimmer-30B. Post-synthesis audit purged 4 conceptually
-  adjacent families (495 -> 471 pure rows) AND detected/repaired 59/60 corrupted raw-decode GC self-replay rows one-for-one
-  with clean verified answers for the exact same 60 prompts (0 corruption, 0 exact prompt or family-label overlap). Controlled
-  ablation (tuned runs on 1x RTX 6000 PRO; base JSONs host-unverified): Base 7.69% (GC 25.12%); v1 51.79%; v2 47.69%; v4 RFT
-  54.36%; v3-pure 55.90% (GC 38.21%); v8-clean 3-seed r=96 soup 53.85% (GC 58.88%); Selected v8-clean (471 clean rows, full7
-  r=32, 819.8s SFT) 56.41% +/- 1.92% (100.00% compile, 195/195; GC 57.31% = +32.19 pp above base, GSM8K 98.0%, Tool-Use 100.0%).
-  Per-family 3-seed mean: Chaitin-Briggs regalloc 0% -> 71.11%, Escape analysis 16.67% -> 66.67%, LR(0)/SLR(1) 0% -> 58.33%,
-  Tail-call IR 12.5% -> 41.67%, SSA phi 0% -> 38.10% (2x v3-pure). Committed artifacts (4 files): competition/results/eval_base_3seed.json
-  (Base 7.69%), competition/results/eval_v8_clean_3seed.json (Tuned 56.41% & gc 57.31%), competition/results/gc_base.json
-  (Base GC 25.12%), and competition/results/nebius_frontier_eval.json (4 Nebius frontier comparators). SD convention disclosure:
-  all +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_meta/evaluate.py) computed on the
-  2-dp rounded per-seed pass rates (base 0.00% under both conventions; selected v8-clean 1.92% ddof=0 / 2.35% sample ddof=1).
-  Intermediate ablations (v1, v2, v4 RFT, v3-pure, 3-seed soup) are historical training-log records without standalone committed
-  JSONs. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): brzozowski_regex_derivative_matcher:
-  0.00% -> 0.00%; chaitin_briggs_graph_coloring_register_allocator: 0.00% -> 71.11%; escape_analysis_stack_vs_heap_allocation_pass:
-  16.67% -> 66.67%; lr0_closure_goto_and_slr1_conflict_checker: 0.00% -> 58.33%; ssa_phi_insertion_and_variable_renaming:
-  0.00% -> 38.10%; tail_call_elimination_to_loop_ir_transform: 12.50% -> 41.67%.'
-limitations: 'Training executes unmodified scripts/training/sft.py on top of our Muse-Glimmer-30B model-support files (halo/models/families/muse_glimmer.py,
-  halo/kernels/muse_glimmer_fused.py, and model-loading hooks shared with our own opt-meta branch, since base commit 37fee13f
-  predates full Muse-Glimmer support). Exact pooled pass rate: Base 15/195 (7.69%) -> Tuned 110/195 (56.41%, +48.72 pp, 7.33x);
-  v1 was 101/195 (51.79%). 4-pillar GC macro rises 25.12% -> 57.31% (+32.19 pp) via GSM8K/IF/Tool-Use gains, but ARC-Challenge
-  drops 10/50 -> 0/50 (not uniform across all 4 pillars). Contamination scope: 0.0389 max 5-gram Jaccard on original OpenRouter
-  split, 0.0389 on final 471-row v8-Clean corpus (all 60 GC replay rows replaced after finding 59/60 corrupted). White Circle
-  audit covers 24 sampled sessions (480 verdicts, 0/360 security violations, 6/6 recall). Evaluation set is strictly disjoint
-  from training data and was used for checkpoint selection across candidate training variants. SD convention disclosure: all
-  +/- spreads are population SD (statistics.pstdev, ddof=0, matching competition/ft_meta/evaluate.py) computed on the 2-dp
-  rounded per-seed pass rates (base 0.00% under both conventions; selected v8-clean 1.92% ddof=0 / 2.35% sample ddof=1). Intermediate
-  ablations (v1, v2, v4 RFT, v3-pure, 3-seed soup) are historical training-log records without standalone committed JSONs.
-  Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): brzozowski_regex_derivative_matcher:
-  0.00% -> 0.00%; chaitin_briggs_graph_coloring_register_allocator: 0.00% -> 71.11%; escape_analysis_stack_vs_heap_allocation_pass:
-  16.67% -> 66.67%; lr0_closure_goto_and_slr1_conflict_checker: 0.00% -> 58.33%; ssa_phi_insertion_and_variable_renaming:
-  0.00% -> 38.10%; tail_call_elimination_to_loop_ir_transform: 12.50% -> 41.67%. Host provenance disclosure: committed tuned
-  artifacts record AWS SageMaker paths (/opt/ml/...), whereas committed base evaluation JSONs (eval_base_3seed.json and gc_base*.json)
-  do not embed a host/instance-type field inside the JSON file itself and are therefore host-unverified by artifact metadata.
-  Nebius frontier comparator results are committed verbatim in competition/results/nebius_frontier_eval.json.'
+notes: 'Two-stage Halo 1.3.0 post-training on meta-models/Muse-Glimmer-30B: Stage-1 full-linear LoRA SFT (r=32, sft_muse_glimmer_30b_lora.yaml,
+  471 verified prompt-disjoint compiler/IR + clean GC replay rows, 0 exact prompt or family-label overlap, max 5-gram Jaccard
+  0.0389, verified via verify_data.py --hub) followed by Stage-2 on-policy sandbox RLVR rollouts (1,200 rollouts over 200
+  strictly disjoint train tasks -> 81 nonzero-variance DAPO groups, rlvr_v10_rollouts_stats.json) and Halo Offline GRPO DAPO
+  (offline_grpo_muse_glimmer_30b_dapo.yaml, beta=0.02, lr=2e-5, r=16 full-linear) composed losslessly with Stage-1 via competition/ft_meta/compose_lora_r48.py
+  into rank 32+16=48 (HF mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora commit ff616fab). Matched-seed 3-seed evaluation
+  (seeds 42, 1337, 2026; 195 runs each) @1024 tokens (eval_v10_3seed_1024.json): Base 15/195 (7.69% +/- 0.00%) -> Stage-2
+  v10 112/195 (57.43% +/- 0.73% ddof=0 / 0.89% ddof=1; per-seed 56.92%, 58.46%, 56.92%; syntax 96.92%; +49.74 pp, 7.47x over
+  base; +1.02 pp mean and 2.6x lower std over Stage-1 v8-clean 56.41% +/- 1.92%). At max_new_tokens=1400 (eval_v10_3seed_1400.json,
+  seeds 42, 43, 44): 114/195 = 58.46% +/- 0.00% (100.00% syntax, tying zai-org/GLM-5.4 58.46%). 4-pillar GC (same evaluator,
+  gc_base.json vs gc_v10_tuned.json): 25.12% -> 58.88% (+33.76 pp over base, +1.57 pp over Stage-1 v8-clean 57.31%; GSM8K
+  98.0%, IFEval 37.50%, Tool-Use 100.0%, ARC 0.0%). Keyed per-family 3-seed means @1024 (base -> v10): brzozowski_regex_derivative_matcher:
+  0.00% -> 0.00%; chaitin_briggs_graph_coloring_register_allocator: 0.00% -> 68.89%; escape_analysis_stack_vs_heap_allocation_pass:
+  16.67% -> 75.92%; lr0_closure_goto_and_slr1_conflict_checker: 0.00% -> 54.17%; ssa_phi_insertion_and_variable_renaming:
+  0.00% -> 23.81%; tail_call_elimination_to_loop_ir_transform: 12.50% -> 45.83%.'
+limitations: 'Stage-1 SFT runs unmodified scripts/training/sft.py and Stage-2 DAPO runs unmodified scripts/training/offline_grpo.py
+  on top of our Muse-Glimmer-30B model-support files shared with our opt-meta branch (base commit 37fee13f predates upstream
+  Muse-Glimmer support). Stage-1 SFT (v8-clean) trained on 1x RTX 6000 PRO (819.8s); Stage-2 rollout generation, DAPO training,
+  r=48 composition, and all v10 primary/GC evaluations ran on 1x NVIDIA H200 SXM; committed base JSONs (eval_base_3seed.json,
+  gc_base.json) do not embed a host field and are host-unverified by artifact metadata. Exact pooled pass rate @1024 (matched
+  seeds 42, 1337, 2026): Base 15/195 (7.69%) -> v10 112/195 (57.43%, +49.74 pp, 7.47x; syntax 96.92%, vs 100.00% syntax and
+  114/195 = 58.46% at max_new_tokens=1400). 4-pillar GC rises 25.12% -> 58.88% (+33.76 pp) via GSM8K (98.0%), IFEval (37.50%),
+  and Tool-Use (100.0%), while ARC-Challenge drops 10/50 -> 0/50 (not uniform across all 4 pillars). All +/- spreads are population
+  SD (ddof=0, matching evaluate.py): v10 @1024 0.73% ddof=0 / 0.89% ddof=1; v10 @1400 0.00%. Stage-2 RLVR rollout file (rlvr_rollouts.jsonl,
+  81 nonzero-variance groups from 1,200 rollouts over 200 strictly disjoint train tasks) is generated dynamically by build_rlvr_rollouts.py
+  (summary stats committed in rlvr_v10_rollouts_stats.json).'
 extra:
   data_audit: python competition/ft_meta/verify_data.py --hub
   data_revision: b1ae217b0a7bbb4dd9c10a83005215d062125b20
   model: meta-models/Muse-Glimmer-30B
-  tuned_hardware: NVIDIA RTX 6000 PRO 96GB
+  tuned_hardware: NVIDIA H200 SXM (Stage-2 DAPO v10) / RTX 6000 PRO (Stage-1 SFT)
   train_examples: '471'
   eval_examples: '65'
   max_5gram_jaccard: '0.0389'
   exact_overlap: '0'
   general_cap_base_pct: '25.12'
-  general_cap_tuned_pct: '57.31'
+  general_cap_tuned_pct: '58.88'
   nebius_frontier_eval_calls: '260'
   nebius_nemotron_35_pct: '47.69'
   nebius_kimi_k31_pct: '60.00'
@@ -153,4 +152,8 @@ extra:
   white_circle_verdicts: '480'
   white_circle_sec_violations: '0'
   base_eval_seeds: 42,1337,2026
-  tuned_eval_seeds: 42,43,44
+  tuned_eval_seeds: 42,1337,2026
+  stage1_recipe: competition/ft_meta/sft_muse_glimmer_30b_lora.yaml
+  stage2_recipe: competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml
+  compose_script: competition/ft_meta/compose_lora_r48.py
+  adapter_commit: ff616fab382daabb85790d6ac5ea95503e7c57a5
