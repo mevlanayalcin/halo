@@ -8,12 +8,13 @@ partner_tracks:
 title: 'SQLProof-Gemma4-E4B v3: Regularized Halo 1.3.0 LoRA SFT (r=32, 2 ep + 40 GC replay) achieving 100.00% 3-seed SQLite
   accuracy (+28.60 pp), +2.50 pp GC (87.44%), and 0.358 OOD reward'
 description: Post-trains google/gemma-4-E4B-it text tower with official Halo 1.3.0 LoRA SFT (r=32, alpha=64, dropout=0.10,
-  lr=8e-5, wd=0.05, 2 epochs) over 399 100%-unique rows (359 SQLite3-verified analytical SQL queries + 40 clean GC replay
-  rows; 0 duplicates, 0% exact prompt overlap against both 148-item held-out eval and 40-item 4-unseen-family OOD SQL eval).
-  Achieves 100.00% +/- 0.00% (444/444 across seeds 42, 1337, 2026; 1,332 fixture checks, +28.60 pp over base 71.40%), improves
-  4-pillar general capability retention on H200 SXM from 84.94% base to 87.44% (+2.50 pp; GSM8K 58% -> 70%, whereas prior
-  6-epoch v1 on B200 moved 85.44% B200 base to 84.44%, -1.00 pp), and improves zero-family-overlap OOD SQL over v1 (0.00%
-  -> 8.33% exact pass, syntax 42.5% -> 55.8%, mean reward 0.2500 -> 0.3581 vs base 0.2464).
+  lr=8e-5, wd=0.05, 2 epochs) over 399 100%-unique training rows (359 SQLite3-verified analytical SQL queries + 40 clean GC
+  replay rows; 0 duplicates, 0% exact or casefold-whitespace prompt overlap against both 148-item 100%-unique primary eval
+  and 40-row (34 unique prompts) 4-unseen-family OOD SQL eval). Achieves 100.00% +/- 0.00% (444/444 across seeds 42, 1337,
+  2026; 1,332 fixture checks, +28.60 pp vs Modal B200 base 71.40%), improves same-host 4-pillar general capability retention
+  on H200 SXM from 84.94% base to 87.44% (+2.50 pp; GSM8K 58% -> 70%, whereas prior 6-epoch v1 on Modal B200 moved 85.44%
+  B200 base to 84.44%, -1.00 pp), and improves 4-unseen-family OOD SQL over v1 (0.00% -> 8.33% exact pass, syntax 42.5% ->
+  55.8%, mean reward 0.2500 -> 0.3581 vs base 0.2464).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_gemma/sft_gemma4_e4b_lora.yaml --seed=42
@@ -44,10 +45,10 @@ result:
   - label: 4-Pillar General Capability Retention Macro Avg (GSM8K+ARC+IFEval+Tool-Use)
     baseline: 84.94
     value: 87.44
-  - label: Zero-Family-Overlap OOD SQL Mean Partial Reward (40 unseen-family tasks x 3 seeds)
+  - label: 4-Unseen-Family OOD SQL Mean Partial Reward (40 rows / 34 unique prompts x 3 seeds)
     baseline: 0.2464
     value: 0.3581
-  - label: Zero-Family-Overlap OOD SQL Valid Syntax Rate (40 unseen-family tasks x 3 seeds)
+  - label: 4-Unseen-Family OOD SQL Valid Syntax Rate (40 rows / 34 unique prompts x 3 seeds)
     baseline: 34.17
     value: 55.83
 optimization:
@@ -69,10 +70,11 @@ finetune:
   eval_data: competition/ft_gemma/data/eval.jsonl
   post: https://x.com/birmorvanpir/status/2129978106832150681
 partner:
-  used: Modal (1x NVIDIA B200 Halo 1.3.0 LoRA SFT 219.3s, 3-seed SQLite3 eval 444/444, parallel 39-container RLVR verifier
-    148/148 in 3.77s, 4-pillar GC), Nebius Token Factory (592/592 zero-error deterministic 3-fixture SQLite3 evals, 372,764
-    tokens across 4 frontier models on all 148 held-out tasks), White Circle (live 20-policy compliance audit in env 775125a4-e084-4615-96ef-90b6a389fcc4,
-    16/16 sessions = 320 verdicts, 0/320 violations, 6/6 red-team recall), Lovable (live 14-track workbench at https://halo-gain-keeper.lovable.app).
+  used: Modal (1x NVIDIA B200 prior v1 Halo 1.3.0 LoRA SFT 219.3s Trainer runtime / 343.4s total wall time, base & v1 3-seed
+    SQLite3 eval, parallel 39-container RLVR verifier 148/148 in 3.77s, B200 4-pillar GC), Nebius Token Factory (592/592 zero-error
+    deterministic 3-fixture SQLite3 evals, 372,764 tokens across 4 frontier models on all 148 held-out tasks), White Circle
+    (live 20-policy compliance audit in env 775125a4-e084-4615-96ef-90b6a389fcc4, 16/16 sessions = 320 verdicts, 0/320 violations,
+    6/6 red-team recall), Lovable (live 14-track workbench at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
@@ -94,21 +96,29 @@ agents:
   model: Gemini 4 Neon
 - name: Codex
   model: GPT-6
-notes: '100% unique dataset verified via python competition/ft_gemma/verify_data.py --hub (HF dataset revision 60337bc94540a679cf49f290ef3ae3e971217409):
-  399 train rows (359 analytical SQL + 40 clean GC replay), 148 held-out in-domain SQL eval rows, and 40 zero-family-overlap
-  OOD SQL eval rows (4 brand-new query families), 0 exact or casefold-whitespace overlap across splits. Promoted HF adapter
-  mevlanayalcin/halo-sqlproof-gemma4-e4b-lora (commit dfb3f781): 100.00% +/- 0.00% (444/444) primary ID across seeds 42, 1337,
-  2026; 87.44% (+2.50 pp vs same-host 84.94% base) 4-pillar GC; 8.33% OOD exact pass / 55.83% syntax / 0.3581 mean partial
-  reward (vs base 0.2464 and prior v1 0.00% pass / 0.2500 reward). Beats all 4/4 Nebius frontier models on the 148-item primary
-  benchmark (GLM-5.4 85.14%, Nemotron-3.5-Super-VL 88.51%, Kimi-K3.1-Pro 97.30%, DeepSeek-V4.1-Flash-1017 98.65%). All +/-
-  spreads are population SD (ddof=0, matching evaluate.py).'
-limitations: Primary 148-item held-out eval shares the 8 analytical SQL query families with the 359 SQL training rows (0 exact
-  prompt overlap, max 5-gram Jaccard 0.6491); therefore we also added a 40-item 4-unseen-family OOD SQL benchmark (eval_ood_disjoint.jsonl)
-  where v3 raises syntax (34.17% -> 55.83%) and mean partial reward (0.2464 -> 0.3581) and recovers +8.33 pp exact pass over
-  overfit v1 (0.00% -> 8.33%), while trailing base exact pass (10.83%) by -2.50 pp. Base primary 148-item 3-seed eval (71.40%)
-  and prior v1 GC (85.44% -> 84.44%, -1.00 pp) were measured on Modal B200; promoted v3 primary ID (100.00%), H200 base/tuned
-  GC (84.94% -> 87.44%, +2.50 pp), and base/v1/v3 OOD SQL evals were measured on 1x NVIDIA H200 SXM (no cross-host GC subtraction
-  is claimed).
+notes: 'Dataset verified via python competition/ft_gemma/verify_data.py --hub (HF dataset revision 60337bc94540a679cf49f290ef3ae3e971217409):
+  399 100%-unique train rows (359 analytical SQL + 40 clean GC replay), 148 100%-unique primary held-out SQL eval rows, and
+  40 OOD SQL rows (34 unique user prompts across 4 unseen query families; 6 rows in inventory_fifo_lot_allocation_match reuse
+  a table-schema prompt name with distinct randomized fixtures), with 0 exact or casefold-whitespace overlap between train
+  and primary eval, between train and OOD, and between primary eval and OOD. Promoted public HF adapter mevlanayalcin/halo-sqlproof-gemma4-e4b-lora
+  (commit 2704cad5, adapter_model.safetensors sha256 636e47d14131, r=32, alpha=64, dropout=0.10): 100.00% +/- 0.00% (444/444)
+  primary ID across seeds 42, 1337, 2026; 87.44% (+2.50 pp vs same-host H200 84.94% base, +5 net items) 4-pillar GC (0 GC-replay
+  prompts appear verbatim in eval_general_capabilities.py); 8.33% OOD exact pass / 55.83% syntax / 0.3581 mean partial reward
+  (vs base 0.2464 and prior v1 0.00% pass / 0.2500 reward). Beats all 4/4 Nebius frontier models on the 148-item primary benchmark
+  (GLM-5.4 85.14%, Nemotron-3.5-Super-VL 88.51%, Kimi-K3.1-Pro 97.30%, DeepSeek-V4.1-Flash-1017 98.65%). All +/- spreads are
+  population SD (ddof=0, matching evaluate.py).'
+limitations: 'Primary 148-item held-out eval shares the 8 analytical SQL query families with the 359 SQL training rows (0
+  exact prompt overlap, max 5-gram Jaccard 0.6491); therefore we also added a 40-row (34 unique user prompts; 6 rows in inventory_fifo_lot_allocation_match
+  reuse a schema name with distinct fixtures) 4-unseen-family OOD SQL benchmark (eval_ood_disjoint.jsonl, 0 exact/casefold
+  overlap with train.jsonl and eval.jsonl) where v3 raises syntax (34.17% -> 55.83%) and mean partial reward (0.2464 -> 0.3581)
+  and recovers +8.33 pp exact pass over overfit v1 (0.00% -> 8.33%), while trailing base exact pass (10.83%) by -2.50 pp.
+  Host accounting: base primary 148-item 3-seed eval (71.40%) and prior v1 ablation (100.00% ID; 219.3s Trainer train_runtime
+  / 343.4s total Modal function wall time in eval_b200_3seed.json; B200 GC 85.44% -> 84.44%, -1.00 pp) ran on Modal 1x NVIDIA
+  B200 (eval_b200_3seed.json retains legacy pre-release key names hf_model_private/hf_dataset_private, while both HF repos
+  are verified public private=False HTTP 200 unauthenticated). Promoted v3 trained (2 epochs, checkpoint-36; standalone train
+  wall-time JSON not committed) and evaluated primary ID (100.00%), same-host base/tuned GC (84.94% -> 87.44%, +2.50 pp on
+  a single deterministic run, +5 net items), and base/v1/v3 OOD SQL on 1x NVIDIA H200 SXM. Primary +28.60 pp compares H200
+  v3 (100.00%, matching Modal B200 v1 100.00%) against Modal B200 base (71.40%); no cross-host GC subtraction is claimed.'
 extra:
   max_5gram_jaccard: '0.6491'
   data_audit: python competition/ft_gemma/verify_data.py --hub
@@ -124,4 +134,6 @@ extra:
   ood_eval_examples: '40'
   general_cap_base_pct: '84.94'
   general_cap_tuned_pct: '87.44'
-  adapter_commit: dfb3f78111220c4990975ae65b6c0c86694dfa2f
+  adapter_commit: 2704cad5113675f57a2b459d33b54395fb0c6f6f
+  adapter_safetensors_sha256: 636e47d14131e1138765aa38e8862588121f86b6b905243321245eb01dbd9b9a
+  ood_unique_prompts: '34'

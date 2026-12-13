@@ -60,6 +60,12 @@ def summarize():
         if any(overlap.values()):
             raise ValueError(f"{name} overlaps evaluation prompts: {overlap}")
         result["eval_intersection"][name] = overlap
+    if "train.jsonl" in prompts and "eval_ood_disjoint.jsonl" in prompts:
+        tr, ood = prompts["train.jsonl"], prompts["eval_ood_disjoint.jsonl"]
+        tr_ood = {"exact": len(tr & ood), "casefold_whitespace": len(normalized(tr) & normalized(ood))}
+        if any(tr_ood.values()):
+            raise ValueError(f"train.jsonl overlaps eval_ood_disjoint.jsonl: {tr_ood}")
+        result["train_to_ood_intersection"] = tr_ood
     return result
 
 

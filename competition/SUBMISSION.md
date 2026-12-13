@@ -7,12 +7,12 @@
 - **Base model:** `google/gemma-4-E4B-it` (`4ecc2ba63bcac23ba4a767fc87025b1450f84c9c`)
 - **Hardware:** Promoted v3 training, 3-seed primary ID eval, H200 base/tuned 4-pillar GC, and 40-item OOD SQL evals on `1x NVIDIA H200 SXM` (`141 GB`, `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`); base primary 3-seed eval (`71.40%`), prior v1 6-epoch ablation (`85.44% -> 84.44%`), and 39-container parallel SQLite3 verification on Modal `1x NVIDIA B200` (no cross-host GC subtraction is claimed).
 - **Best-use tracks:** `modal`, `nebius`, `white-circle`, `lovable`
-- **Public HF checkpoint (promoted v3):** `https://huggingface.co/mevlanayalcin/halo-sqlproof-gemma4-e4b-lora` (commit `dfb3f78111220c4990975ae65b6c0c86694dfa2f`)
+- **Public HF checkpoint (promoted v3):** `https://huggingface.co/mevlanayalcin/halo-sqlproof-gemma4-e4b-lora` (commit `2704cad5113675f57a2b459d33b54395fb0c6f6f`)
 - **Public HF dataset:** `https://huggingface.co/datasets/mevlanayalcin/halo-sqlproof-gemma4-e4b-dataset` (revision `60337bc94540a679cf49f290ef3ae3e971217409`)
 
 ## Task and Dataset Hygiene
 
-`SQLProof-Gemma4-E4B` targets adversarial multi-fixture analytical SQL synthesis across 8 query families (`window_top_k_cumulative_share`, `gaps_and_islands_streaks`, `outer_join_anti_null_trap`, `temporal_concurrency_sweep`, `recursive_bom_rollup`, `double_entry_ledger_audit`, `cohort_retention_rate`, `rolling_window_anomaly`), plus a brand-new **40-item 4-unseen-family OOD SQL benchmark** (`competition/ft_gemma/data/eval_ood_disjoint.jsonl`) with zero query-family overlap.
+`SQLProof-Gemma4-E4B` targets adversarial multi-fixture analytical SQL synthesis across 8 query families (`window_top_k_cumulative_share`, `gaps_and_islands_streaks`, `outer_join_anti_null_trap`, `temporal_concurrency_sweep`, `recursive_bom_rollup`, `double_entry_ledger_audit`, `cohort_retention_rate`, `rolling_window_anomaly`), plus a brand-new **40-row (`34` unique user prompts; 6 rows in `inventory_fifo_lot_allocation_match` reuse a schema name with distinct fixtures) 4-unseen-family OOD SQL benchmark** (`competition/ft_gemma/data/eval_ood_disjoint.jsonl`) with zero query-family overlap.
 
 - **100% unique training set (`399` rows):** `359` distinct SQLite3-verified analytical SQL prompts + `40` verified general-capability replay rows (`0` duplicates, `0%` exact or casefold-whitespace overlap against both `eval.jsonl` and `eval_ood_disjoint.jsonl`, verified via `python competition/ft_gemma/verify_data.py --hub`; max 5-gram Jaccard `0.6491` on shared-family ID eval, `0/148 >= 0.70`).
 - **Adversarial multi-fixture evaluation:** Each of the `148` held-out ID tasks executes against `3` distinct randomized SQLite3 databases (`444` database checks per seed, `1,332` across 3 seeds). A query passes only when its result set matches the verified reference on all 3 fixtures.
@@ -55,7 +55,7 @@ Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thi
 
 ## Platforms used
 
-- **Modal** (`modal`): ran base primary 3-seed evaluation, prior v1 `1x NVIDIA B200` Halo 1.3.0 SFT ablation (`219.3s`), parallel 39-container RLVR SQLite3 verifier (`148/148` in `3.77s`), and B200 4-pillar GC benchmarking.
+- **Modal** (`modal`): ran base primary 3-seed evaluation, prior v1 `1x NVIDIA B200` Halo 1.3.0 SFT ablation (`219.3s` Trainer `train_runtime` / `343.4s` total Modal wall time in `eval_b200_3seed.json`), parallel 39-container RLVR SQLite3 verifier (`148/148` in `3.77s`), and B200 4-pillar GC benchmarking.
 - **Nebius Token Factory** (`nebius`): executed `592/592` zero-error deterministic 3-fixture SQLite3 evaluations (`372,764` tokens) across 4 frontier models on all `148` held-out tasks.
 - **White Circle** (`white-circle`): live 20-policy compliance audit (environment `775125a4-e084-4615-96ef-90b6a389fcc4`, `16/16` completed = `320` verdicts, `0/320` violations = `100.0%` clean, `6/6` red-team recall).
 - **Lovable** (`lovable`): interactive 14-track telemetry, benchmark comparison, and submission audit workbench published at https://halo-gain-keeper.lovable.app.
