@@ -29,7 +29,7 @@
 
 1. **Fused SM120 NVFP4/MXFP8 MoE Block (`halo/kernels/sm120_fused_nvfp4_moe_block.py`, `halo/kernels/sm120_nvfp4_moe.py`)**:
    - Executes directly on Inkling-2-Mini's on-disk packed NVFP4 (20 layers / 44 passes) and MXFP8 (4 layers) frozen expert banks without full BF16 dequantization, fusing gather-permute + quantization, softcapped SwiGLU + FP8 activation save, and weighted unpermute backward.
-   - **Token-scale-invariant backward NVFP4 lift (`_pick_bwd_nvfp4_lift`)**: scales backward lift across 4 token-scale buckets (`2048` for `M <= 8192`, `4096` for `<= 16384`, `8192` for `<= 32768`, `12288` for `> 32768`) so `|grad * lift|` stays invariant as `E[|grad|] ~ 1/N_tokens`, preventing small-gradient subnormal flush-to-zero on `N >= 8192` points while keeping CUDA-Graph safety.
+   - **Piecewise bucketed backward NVFP4 lift compensation (`_pick_bwd_nvfp4_lift`)**: scales backward lift across 4 token-scale buckets (`2048` for `M <= 8192`, `4096` for `<= 16384`, `8192` for `<= 32768`, `12288` for `> 32768`) to coarsely compensate for `E[|grad|] ~ 1/N_tokens` across batch/sequence regimes, preventing small-gradient subnormal flush-to-zero on `N >= 8192` points while keeping CUDA-Graph safety.
    - **Low-`M` W4A16 PTX-F16 forward guard**: routes low-token batches (`M <= 8192` both `w13/w2`, `8192 < M <= 16384` `w13`) through `_nvfp4_ptx_f16_fwd_kernel` (exact BF16 activations × NVFP4 weights), keeping `step1_loss` and `loss_mean` strictly inside official bands on all 7 points.
 2. **SM120 CUDA C++ Flash Relative-Attention, Fused Gates & Block-Attention Residual (`sm120_flash_rel_attn.cu`, `inkling2_rel_attn_fp8.py`, `sm120_inkling2_gates.cu`, `sm120_bar.cu`)**:
    - Custom SM120 CUDA C++ kernels for Inkling-2's relative-logit attention + FP8 attention, batched QKV message-gates, fused static short-conv residual, and block-attention residual.
@@ -37,7 +37,7 @@
    - Captures `B >= 1` steady-state SFT steps after warmup, eliminating Python/dispatch overhead across 48 looped MoE passes.
 4. **SM120 FP8 Linear, Chunked Frozen-Head CE, Multi-Tensor `AdamWBF16` & Selective GC**:
    - `C=1024` chunked frozen-head CE with exact `30.0` tanh softcapping (`cross_entropy.py`), SM120 `(12, 0)` multi-tensor `AdamWBF16` (`adamw_bf16.py`), single-GPU deferred grad-norm clipping (`grad_clipping.py`, `mode_setup.py`), dynamic selective GC, and text-only vision-tower CPU offload.
-   - Historical progression: prior BF16/Triton milestone (`fe44aecc`) reached `2.981x` (`4,426.5 tok/s`); adding SM120 fused NVFP4/MXFP8 MoE, CUDA C++ attention/gates, CUDA Graph, and token-scale-invariant backward lift advanced verified official geomean to **`6.731x`** (`9,730.0 tok/s`, `49/49` official checks PASS).
+   - Historical progression: prior BF16/Triton milestone (`fe44aecc`) reached `2.981x` (`4,426.5 tok/s`); adding SM120 fused NVFP4/MXFP8 MoE, CUDA C++ attention/gates, CUDA Graph, and piecewise bucketed backward NVFP4 lift compensation advanced verified official geomean to **`6.731x`** (`9,730.0 tok/s`, `49/49` official checks PASS).
 
 ## Platforms used
 
