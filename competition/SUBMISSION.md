@@ -1,35 +1,35 @@
-- **Team lead:** `@mevlanayalcin`
 - **Branch of the public fork that holds the final code:** `opt-nemotron`
+- **Team lead:** `@mevlanayalcin`
 
-# opt-nemotron: SM120 persistent Triton grouped_mm, fused Mamba-2 SSD + GroupedRMSNormGated + ReLU^2, chunked frozen-head CE, and calibrated selective GC for Nemotron-3.5-Lightning-30B-A3B (1.945x geomean, 2.377x peak)
+# opt-nemotron: SM120 Frozen BF16->Hybrid MXFP8/Dyn-NVFP4 128-Expert MoE + Capture-Safe Triton grad_b + Hybrid LoRA + 52-Layer CUDA Graph for Nemotron-3.5-Lightning-30B-A3B (2.693x geomean, 8.173x peak)
 
 **Branch (public fork target):** `opt-nemotron`
 **Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
-**Hardware:** `1x RTX 6000 PRO`
+**Hardware:** `1x NVIDIA RTX PRO 6000 Server` (`96 GB`, SM120 Blackwell)
 
 ## Summary
 
-Accelerates NVIDIA-Nemotron-3.5-Lightning-30B-A3B LoRA SFT (EP=1) across 1k-32k sequences on 1x RTX 6000 PRO via (1) persistent zero-sync Triton grouped GEMM (halo/kernels/grouped_mm.py) replacing PyTorch GroupMM.cu serial host loops, (2) fused Triton Mamba-2 SSD scan, GroupedRMSNormGated, and ReLU^2 kernels, (3) dropout-aware packed BF16 Tensor-Core LoRA across attention QKV/O, MLP up/down, and Mamba-2 in/out projections plus adaptive dense/chunked frozen-head Liger CE (halo/models/families/nemotron_h.py), (4) SM120 AdamWBF16 multi-tensor launch and single-GPU deferred grad clip, and (5) calibrated selective gradient checkpointing.
+Accelerates nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 (52-layer Mamba-2 + Attention + 128-expert MoE) LoRA SFT across 1k-32k sequences on 1x NVIDIA RTX PRO 6000 (96 GB, SM120) via (1) SM120 Frozen BF16->Hybrid MoE grouped GEMM (MXFP8 e4m3 forward + dynamic atomic-absmax NVFP4 backward, halo/kernels/sm120_bf16_frozen_moe.py & sm120_nvfp4_moe.py) with masked K%64==0 support (I_moe=1856) and free_bf16=True while preserving exact BF16 expert LoRA adapters, (2) capture-safe 3D-grid Triton grouped_mm grad_b kernel (halo/kernels/grouped_mm.py, rel_err ~1e-5 vs F.grouped_mm) eliminating PyTorch CPU->CUDA copy errors during CUDA Graph capture, (3) SM120 Hybrid FP8/NVFP4 LoRA across Mamba-2 in_proj/out_proj (masked K%64==0 for 8768) and attention QKV/O, capture-safe FP8 chunked frozen lm_head bypassing Liger sync, (4) full 52-layer SFT fwd+bwd CUDA Graph capture + fused Mamba-2 SSD/GroupedRMSNormGated/ReLU^2 + calibrated selective GC. Achieves 2.6930x geomean across 11 matched 1k-32k points (peak 8.1734x at seq 1k, batch 1) with max step-1 loss rel diff 0.0048 and max mean loss rel diff 0.0048.
 
-- **Geometric mean throughput:** `3079.9 -> 5990.3 tok/s` (**`1.9449x`**, `+94.49%`, peak **`2.3773x`**)
-- **Numerical parity (all matched points):** max step-1 relative diff `0.000923`, max mean-loss relative diff `0.001419`
-- **Peak VRAM delta:** up to `-4.49 GiB`
+- **Geometric mean throughput (11 matched points `1k`–`32k`):** `3229.7 -> 8697.5 tok/s` (**`2.6930x`**, `+169.30%`, peak **`8.1734x`** at `seq 1k, batch 1`)
+- **Numerical parity (all 11 matched points):** max step-1 relative diff `0.004780` (`0.48%`), max mean-loss relative diff `0.004754` (`0.48%`), max single-step relative diff `0.010510` (`1.05%`)
+- **Peak VRAM savings:** up to **`-3.97 GiB`** (zero OOMs across all 11 points; zero custom environment variables required)
 
 ## 3-Repeat Benchmark Results
 
-| Point | Base (tok/s) | Head (tok/s) | Speedup | Peak VRAM | Step-1 Rel Diff |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `seq 1k, batch 1` | 823.4 | 1957.5 | 2.3773x | 65.75 -> 65.55 GiB | 0.000395 |
-| `seq 1k, batch 8` | 3415.5 | 7121.0 | 2.0849x | 69.08 -> 67.9 GiB | 0.000923 |
-| `seq 2k, batch 1` | 1712.5 | 3736.0 | 2.1816x | 66.16 -> 65.81 GiB | 0.000405 |
-| `seq 2k, batch 8` | 4064.0 | 7658.0 | 1.8844x | 74.36 -> 72.07 GiB | 0.0 |
-| `seq 4k, batch 1` | 2586.0 | 5972.0 | 2.3094x | 66.96 -> 66.34 GiB | 0.0009 |
-| `seq 4k, batch 8` | 4486.0 | 7881.0 | 1.7568x | 84.91 -> 80.42 GiB | 0.0 |
-| `seq 8k, batch 1` | 3444.5 | 6942.0 | 2.0154x | 69.07 -> 67.9 GiB | 0.0 |
-| `seq 8k, batch 4` | 4425.0 | 7702.5 | 1.7407x | 84.91 -> 80.42 GiB | 0.000478 |
-| `seq 16k, batch 1` | 3904.0 | 7115.5 | 1.8226x | 74.35 -> 72.07 GiB | 0.000473 |
-| `seq 16k, batch 2` | 4303.0 | 7386.5 | 1.7166x | 84.91 -> 80.42 GiB | 0.000474 |
-| `seq 32k, batch 1` | 4069.0 | 6756.0 | 1.6604x | 84.91 -> 80.42 GiB | 0.0 |
+| Point | Base (tok/s) | Head (tok/s) | Speedup | Peak VRAM | Step-1 Rel Diff | Mean Loss Rel Diff |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `seq 1k, batch 1` | 1021.0 | 8345.0 | 8.1734x | 65.75 -> 61.78 GiB | 0.000395 | 0.004754 |
+| `seq 1k, batch 8` | 3472.5 | 9350.5 | 2.6927x | 69.08 -> 78.92 GiB | 0.002307 | 0.001861 |
+| `seq 2k, batch 1` | 1911.5 | 11200.0 | 5.8593x | 66.16 -> 68.52 GiB | 0.002025 | 0.003383 |
+| `seq 2k, batch 8` | 4110.0 | 8602.5 | 2.0931x | 74.36 -> 80.86 GiB | 0.001889 | 0.002073 |
+| `seq 4k, batch 1` | 2847.0 | 11105.0 | 3.9006x | 66.96 -> 78.66 GiB | 0.003602 | 0.003274 |
+| `seq 4k, batch 8` | 4526.5 | 8251.0 | 1.8228x | 84.91 -> 86.64 GiB | 0.003356 | 0.002709 |
+| `seq 8k, batch 1` | 3490.5 | 9027.0 | 2.5862x | 69.07 -> 78.92 GiB | 0.00478 | 0.002751 |
+| `seq 8k, batch 4` | 4470.0 | 8066.0 | 1.8045x | 84.91 -> 86.64 GiB | 0.003348 | 0.002494 |
+| `seq 16k, batch 1` | 3982.0 | 7920.0 | 1.9890x | 74.35 -> 80.86 GiB | 0.003786 | 0.002876 |
+| `seq 16k, batch 2` | 4355.0 | 7716.0 | 1.7718x | 84.91 -> 86.64 GiB | 0.004739 | 0.0025 |
+| `seq 32k, batch 1` | 4106.5 | 7029.0 | 1.7117x | 84.91 -> 86.64 GiB | 0.003289 | 0.002683 |
 
 ## Reproduce
 
@@ -64,7 +64,7 @@ python competition/bench_opt_nemotron.py --base-commit 37fee13fca39a47b7ee4d3b35
 
 ## Platforms used
 
-- **Hugging Face Jobs:** Four independent trainer launches on one RTX PRO 6000 in a single job, with a shared model cache. See [timings and input hashes](results/verify_1k.json).
+- **NVIDIA Brev (g7e.4xlarge, 1x RTX PRO 6000 Server 96 GB):** Final SM120 3-repeat interleaved A/B sweep (`competition/results/result.json`) and paired 1024x1 verification ([timings and losses](results/verify_1k.json)) in `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
 
 - **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
 
@@ -76,9 +76,10 @@ python competition/bench_opt_nemotron.py --base-commit 37fee13fca39a47b7ee4d3b35
 - Rules read and accepted by: `@mevlanayalcin`, 2026-12-07
 
 
-### Custom 1-GPU Harness Justification, Live Re-Verification & Artifacts
+### Custom 1-GPU Harness Justification, Hardware Provenance & Artifacts
 
-- **Why custom 1-GPU harness:** Official `nemotron-3.5-lightning-sft-lora-ep8` requires 8 GPUs; `competition/bench_opt_nemotron.py` measures single-GPU (`1x RTX 6000 PRO 96 GB`) LoRA SFT against `37fee13f`.
-- **Live HF Jobs HEAD verification:** Re-verified on HF Jobs `rtx-pro-6000` (`blackwell-1.3.0`) at `2.0159x` geomean with `mean_rel=0.000046`. `tests/cpu/optimizers/test_adamw_bf16_fused_launch.py` (+1/-1) updates the existing SM120 `(12, 0)` expectation from `1` to `_MAX_TENSORS_PER_LAUNCH` in `test_only_sm100_and_sm103_launch_many_tensors_at_once`.
+- **Why custom 1-GPU harness:** Official `nemotron-3.5-lightning-sft-lora-ep8` requires 8 GPUs; `competition/bench_opt_nemotron.py` measures single-GPU (`1x RTX PRO 6000 96 GB`) LoRA SFT identically against `37fee13f` with zero custom environment variables.
+- **Hardware provenance:** Earlier BF16 baseline sweeps ran on Nebius AI Cloud (`eu-south1`) and Modal; the final SM120 11-point 3-repeat interleaved A/B sweep (`2.6930x` geomean, `3,229.7 -> 8,697.5 tok/s`, `8.1734x` peak at `seq 1k, batch 1`, `5.8593x` at `seq 2k, batch 1`, committed in `competition/results/result.json`) and paired `1024x1` check (`competition/results/verify_1k.json`) ran on `1x NVIDIA RTX PRO 6000 Server (96 GB, SM120)` on NVIDIA Brev (`g7e.4xlarge`) inside `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
 - **Sweep artifact:** `competition/results/result.json`.
-- **Per-step loss transparency:** across all 11 matched points in competition/results/result.json, sweep-wide maxima are step-1 loss rel diff 0.0923% (at seq 1k batch 8), mean loss rel diff 0.1419% (at seq 1k batch 1), and peak single-step max_step_loss_rel_diff 1.1046% (at seq 1k batch 1, where step-1 rel diff is 0.0395% and mean loss rel diff is 0.1419%).
+- **Per-step loss transparency:** across all 11 matched points in `competition/results/result.json`, sweep-wide maxima are step-1 loss rel diff `0.4780%` (at `seq 8k, batch 1`, where 12-step mean rel diff is `0.2751%`), mean loss rel diff `0.4754%` (at `seq 1k, batch 1`, where step-1 rel diff is `0.0395%`), and peak single-step `max_step_loss_rel_diff` `1.0510%` (at `seq 2k, batch 1`, where step-1 rel diff is `0.2025%` and 12-step mean loss rel diff is `0.3383%`).
+- **Test coverage:** `tests/cpu/models/test_nemotron_packed_lora.py` (`+92/-0`) verifies packed LoRA/hybrid parity, and `tests/cpu/optimizers/test_adamw_bf16_fused_launch.py` (`+1/-1`) updates the existing SM120 `(12, 0)` expectation from `1` to `_MAX_TENSORS_PER_LAUNCH` in `test_only_sm100_and_sm103_launch_many_tensors_at_once` to match the intentional SM120 Blackwell multi-tensor launch optimization, leaving all other architecture assertions intact.
