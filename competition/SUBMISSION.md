@@ -6,7 +6,7 @@
 - **Track:** `opt-meta`
 - **Reference row:** `muse-glimmer-30b-sft-lora-1gpu` (`meta-models/Muse-Glimmer-30B`, LoRA `r=64`, `383.4M` trainable params)
 - **Base commit:** `d18283633f241412d888c2d9a3c3858698be38bd` (Halo `1.3.0`, `0` edits to `scripts/benchmarks/reference/`)
-- **Measured code commit:** `189b55563aca0d842090beacf31427445b80a902` (follow-up commit updates `competition/` docs and `result.json` only)
+- **Measured code commit:** `189b55563aca0d842090beacf31427445b80a902` (follow-up commits update `competition/` docs & `result.json` and remove superseded pre-rebase `competition/` bench/recipe/verify files; `0` changes outside `competition/`)
 - **Hardware & image:** `1x NVIDIA RTX PRO 6000 Blackwell Server Edition (96 GB)` in `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`
 - **Best-use tracks:** `modal`, `lovable`
 
