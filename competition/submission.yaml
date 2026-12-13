@@ -101,7 +101,7 @@ notes: 'Dataset verified via python competition/ft_gemma/verify_data.py --hub (H
   40 OOD SQL rows (34 unique user prompts across 4 unseen query families; 6 rows in inventory_fifo_lot_allocation_match reuse
   a table-schema prompt name with distinct randomized fixtures), with 0 exact or casefold-whitespace overlap between train
   and primary eval, between train and OOD, and between primary eval and OOD. Promoted public HF adapter mevlanayalcin/halo-sqlproof-gemma4-e4b-lora
-  (commit 2704cad5, adapter_model.safetensors sha256 636e47d14131, r=32, alpha=64, dropout=0.10): 100.00% +/- 0.00% (444/444)
+  (commit c28deab5, adapter_model.safetensors sha256 636e47d14131, r=32, alpha=64, dropout=0.10): 100.00% +/- 0.00% (444/444)
   primary ID across seeds 42, 1337, 2026; 87.44% (+2.50 pp vs same-host H200 84.94% base, +5 net items) 4-pillar GC (0 GC-replay
   prompts appear verbatim in eval_general_capabilities.py); 8.33% OOD exact pass / 55.83% syntax / 0.3581 mean partial reward
   (vs base 0.2464 and prior v1 0.00% pass / 0.2500 reward). Beats all 4/4 Nebius frontier models on the 148-item primary benchmark
@@ -118,7 +118,13 @@ limitations: 'Primary 148-item held-out eval shares the 8 analytical SQL query f
   are verified public private=False HTTP 200 unauthenticated). Promoted v3 trained (2 epochs, checkpoint-36; standalone train
   wall-time JSON not committed) and evaluated primary ID (100.00%), same-host base/tuned GC (84.94% -> 87.44%, +2.50 pp on
   a single deterministic run, +5 net items), and base/v1/v3 OOD SQL on 1x NVIDIA H200 SXM. Primary +28.60 pp compares H200
-  v3 (100.00%, matching Modal B200 v1 100.00%) against Modal B200 base (71.40%); no cross-host GC subtraction is claimed.'
+  v3 (100.00%, matching Modal B200 v1 100.00%) against Modal B200 base (71.40%); no cross-host GC subtraction is claimed.
+  Adapter provenance: eval_h200_v3_id_3seed.json evaluated local path /out/ft_gemma_v3/sft_v3_lora/checkpoint-36 on the ephemeral
+  H200 SXM VM (now terminated), which was uploaded directly via HfApi.upload_folder immediately after evaluation (commit dfb3f781
+  at 2026-12-13T06:43:26Z; later commits cleaned stale v1 optimizer files and synced README.md without modifying adapter_model.safetensors
+  sha256 636e47d14131 or adapter_config.json r=32/alpha=64). Because the ephemeral H200 VM is deleted, post-hoc local-vs-HF
+  sha256 re-hashing of /out/... is not possible; independent verification runs eval_command directly against the public HF
+  adapter.'
 extra:
   max_5gram_jaccard: '0.6491'
   data_audit: python competition/ft_gemma/verify_data.py --hub
@@ -134,6 +140,6 @@ extra:
   ood_eval_examples: '40'
   general_cap_base_pct: '84.94'
   general_cap_tuned_pct: '87.44'
-  adapter_commit: 2704cad5113675f57a2b459d33b54395fb0c6f6f
+  adapter_commit: c28deab57d3b4c410c519f7d827503b3902b437d
   adapter_safetensors_sha256: 636e47d14131e1138765aa38e8862588121f86b6b905243321245eb01dbd9b9a
   ood_unique_prompts: '34'

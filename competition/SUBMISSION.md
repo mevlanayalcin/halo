@@ -7,7 +7,7 @@
 - **Base model:** `google/gemma-4-E4B-it` (`4ecc2ba63bcac23ba4a767fc87025b1450f84c9c`)
 - **Hardware:** Promoted v3 training, 3-seed primary ID eval, H200 base/tuned 4-pillar GC, and 40-item OOD SQL evals on `1x NVIDIA H200 SXM` (`141 GB`, `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`); base primary 3-seed eval (`71.40%`), prior v1 6-epoch ablation (`85.44% -> 84.44%`), and 39-container parallel SQLite3 verification on Modal `1x NVIDIA B200` (no cross-host GC subtraction is claimed).
 - **Best-use tracks:** `modal`, `nebius`, `white-circle`, `lovable`
-- **Public HF checkpoint (promoted v3):** `https://huggingface.co/mevlanayalcin/halo-sqlproof-gemma4-e4b-lora` (commit `2704cad5113675f57a2b459d33b54395fb0c6f6f`)
+- **Public HF checkpoint (promoted v3):** `https://huggingface.co/mevlanayalcin/halo-sqlproof-gemma4-e4b-lora` (commit `c28deab57d3b4c410c519f7d827503b3902b437d`)
 - **Public HF dataset:** `https://huggingface.co/datasets/mevlanayalcin/halo-sqlproof-gemma4-e4b-dataset` (revision `60337bc94540a679cf49f290ef3ae3e971217409`)
 
 ## Task and Dataset Hygiene
