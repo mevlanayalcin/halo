@@ -49,14 +49,14 @@ Evaluating 4 frontier model families hosted on Nebius Token Factory (`enable_thi
 
 ## v3 Regularized Promotion (`r=32`, 2 Epochs + 40 GC Replay Rows, H200 SXM)
 
-To eliminate the `-1.00 pp` GC dip (`84.44%`) and 6-epoch template memorization discovered on 40 brand-new zero-family-overlap OOD SQL tasks (`v1` scored `0.00%` exact pass on OOD due to `WITH grouped` CTE over-memorization), we promoted **SQLProof-Gemma4-E4B v3** (`HF commit dfb3f781`, dataset `60337bc9`):
+To eliminate the prior B200 v1 `-1.00 pp` GC dip (`85.44% -> 84.44%` on B200) and 6-epoch template memorization discovered on 40 brand-new zero-family-overlap OOD SQL tasks (`v1` scored `0.00%` exact pass on OOD due to `WITH grouped` CTE over-memorization), we promoted **SQLProof-Gemma4-E4B v3** (`HF commit dfb3f781`, dataset `60337bc9`):
 - **Training recipe**: `lora_r=32`, `lora_alpha=64`, `lora_dropout=0.10`, `learning_rate=8e-5`, `weight_decay=0.05`, `num_train_epochs=2.0` (`checkpoint-36`) over `399` rows (`359` unique SQL + `40` verified GC replay; `0` exact/normalized overlap with both `eval.jsonl` and `eval_ood_disjoint.jsonl`, verified via `verify_data.py --hub`).
 - **Epoch ablation (`seed=42`)**: ep1 `94.59% ID / 12.50% OOD` -> **ep2 (`checkpoint-36`, selected) `100.00% ID / 5.00% OOD (s42), 8.33% 3-seed OOD`** -> ep3 `100.00% ID / 2.50% OOD` -> v1 6-ep `100.00% ID / 0.00% OOD`.
 
 | Metric (Seeds `42, 1337, 2026`, 1x H200 SXM) | Base `gemma-4-E4B-it` | Prior v1 (6 ep, r=64) | **Promoted v3 (2 ep, r=32 + GC Replay)** | Delta vs Base |
 | :--- | ---: | ---: | ---: | ---: |
 | Primary 3-seed SQLite3 Exact Pass (`148 x 3`) | `71.40%` (B200) | `100.00% +/- 0.00%` | **`100.00% +/- 0.00%` (`444/444`)** | **`+28.60 pp`** |
-| **4-Pillar General Capability Macro Avg** | `84.94%` (`58%` GSM8K) | `84.44%` (`-1.00 pp`) | **`87.44%` (`70%` GSM8K, `86%` ARC, `93.75%` IFEval, `100%` Tool)** | **`+2.50 pp`** |
+| **4-Pillar General Capability Macro Avg** | `84.94%` (`58%` GSM8K) | `84.44%` (`-1.00 pp` vs B200 base `85.44%`) | **`87.44%` (`70%` GSM8K, `86%` ARC, `93.75%` IFEval, `100%` Tool)** | **`+2.50 pp`** |
 | 40-Item 4-Unseen-Family OOD Exact Pass | `10.83% +/- 1.18%` | `0.00%` (`s42`) | **`8.33% +/- 3.12%` (`+8.33 pp` vs v1)** | `-2.50 pp` |
 | 40-Item 4-Unseen-Family OOD Valid Syntax / Schema | `34.17%` / `34.17%` | `42.50%` / `42.50%` | **`55.83%` / `55.83%`** | **`+21.66 pp`** |
 | 40-Item 4-Unseen-Family OOD Mean Partial Reward | `0.2464` | `0.2500` | **`0.3581`** | **`+0.1117 (+45.3%)`** |

@@ -10,10 +10,10 @@ title: 'SQLProof-Gemma4-E4B v3: Regularized Halo 1.3.0 LoRA SFT (r=32, 2 ep + 40
 description: Post-trains google/gemma-4-E4B-it text tower with official Halo 1.3.0 LoRA SFT (r=32, alpha=64, dropout=0.10,
   lr=8e-5, wd=0.05, 2 epochs) over 399 100%-unique rows (359 SQLite3-verified analytical SQL queries + 40 clean GC replay
   rows; 0 duplicates, 0% exact prompt overlap against both 148-item held-out eval and 40-item 4-unseen-family OOD SQL eval).
-  Achieves 100.00% +/- 0.00% (444/444 across seeds 42, 1337, 2026; 1,332 fixture checks, +28.60 pp over base 71.40%), flips
-  4-pillar general capability retention from -1.00 pp (v1 84.44%) to +2.50 pp positive (84.94% -> 87.44%, GSM8K 58% -> 70%),
-  and improves zero-family-overlap OOD SQL over v1 (0.00% -> 8.33% exact pass, syntax 42.5% -> 55.8%, mean reward 0.250 ->
-  0.358 vs base 0.246).
+  Achieves 100.00% +/- 0.00% (444/444 across seeds 42, 1337, 2026; 1,332 fixture checks, +28.60 pp over base 71.40%), improves
+  4-pillar general capability retention on H200 SXM from 84.94% base to 87.44% (+2.50 pp; GSM8K 58% -> 70%, whereas prior
+  6-epoch v1 on B200 moved 85.44% B200 base to 84.44%, -1.00 pp), and improves zero-family-overlap OOD SQL over v1 (0.00%
+  -> 8.33% exact pass, syntax 42.5% -> 55.8%, mean reward 0.2500 -> 0.3581 vs base 0.2464).
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_gemma/sft_gemma4_e4b_lora.yaml --seed=42
@@ -29,13 +29,14 @@ result:
   baseline: 71.4
   value: 100.0
   conditions: '148 held-out SQLite3 tasks x 3 seeds (42, 1337, 2026) = 444 task-seed evaluations (1,332 fixture executions,
-    3 fixtures/task). Base (B200): 317/444 = 71.40% pooled (71.39% mean of 2-dp per-seed rates [69.59%, 75.00%, 69.59%], std
-    2.55%). Selected v3 regularized 2-epoch Halo 1.3.0 LoRA SFT checkpoint (r=32, alpha=64, dropout=0.10, lr=8e-5, wd=0.05,
-    359 SQL + 40 GC replay, 1x NVIDIA H200 SXM): 444/444 = 100.00% +/- 0.00% (+28.60 pp). 4-pillar GC (same H200 evaluator):
-    84.94% base -> 87.44% v3 (+2.50 pp; GSM8K 58% -> 70%, ARC 88% -> 86%, IFEval 93.75%, Tool-Use 100%), improving +3.00 pp
-    over v1 (84.44%, -1.00 pp). 40-item 4-unseen-family OOD SQL (3 seeds 42, 1337, 2026): base 10.83% (syntax 34.2%, reward
-    0.2464) vs v1 0.00% (s42, syntax 42.5%, reward 0.2500) vs v3 8.33% +/- 3.12% (syntax 55.8%, reward 0.3581, +0.1117 reward
-    over base).'
+    3 fixtures/task). Base (Modal B200, eval_b200_3seed.json): 317/444 = 71.40% pooled (71.39% mean of 2-dp per-seed rates
+    [69.59%, 75.00%, 69.59%], std 2.55%). Selected v3 regularized 2-epoch Halo 1.3.0 LoRA SFT checkpoint (r=32, alpha=64,
+    dropout=0.10, lr=8e-5, wd=0.05, 359 SQL + 40 GC replay, 1x NVIDIA H200 SXM, eval_h200_v3_id_3seed.json): 444/444 = 100.00%
+    +/- 0.00% (+28.60 pp). 4-pillar GC (same H200 SXM evaluator, gc_h200_base_v3.json vs gc_h200_tuned_v3.json): 84.94% H200
+    base -> 87.44% v3 (+2.50 pp; GSM8K 58% -> 70%, ARC 88% -> 86%, IFEval 93.75%, Tool-Use 100%); for reference, prior 6-epoch
+    v1 on Modal B200 scored 84.44% vs its 85.44% B200 base (-1.00 pp on B200, not subtracted across hosts). 40-item 4-unseen-family
+    OOD SQL (H200 SXM, seeds 42, 1337, 2026): base 10.83% +/- 1.18% (syntax 34.17%, reward 0.2464) vs v1 0.00% (s42, syntax
+    42.50%, reward 0.2500) vs v3 8.33% +/- 3.12% (syntax 55.83%, reward 0.3581, +0.1117 reward over base).'
   points:
   - label: Primary 3-seed SQLite3 3-fixture exact pass (148 tasks x 3 = 444 runs; seeds 42, 1337, 2026)
     baseline: 71.4
@@ -93,44 +94,25 @@ agents:
   model: Gemini 4 Neon
 - name: Codex
   model: GPT-6
-notes: '100% unique dataset (359/359 unique train prompts, 0 duplicates, 0% exact prompt overlap; all 8 SQL query families
-  shared across train and eval, max 5-gram Jaccard 0.6491 vs 148 eval items). Trained and verified on NVIDIA B200 with official
-  Halo 1.3.0: 71.40% -> 100.00% (+28.60 pp) with -1.00 pp 4-pillar general retention. Artifact notes for competition/results/eval_b200_3seed.json:
-  train_seconds=343.4s is total script wall time (model load + Trainer train_runtime=219.3s + save); keys hf_model_private/hf_dataset_private
-  reflect initial private creation before both repos were made public on Dec 7; gcap_base=85.44% -> gcap_tuned=84.44% (-1.00
-  pp) are recorded inside the same artifact. SD convention disclosure: +/- spreads are population SD (statistics.pstdev, ddof=0,
-  matching competition/ft_gemma/evaluate.py) computed on the 2-dp rounded per-seed pass rates in eval_b200_3seed.json (base
-  2.55% ddof=0 / 3.12% sample ddof=1; tuned 0.00% under both). SQL syntax & schema compliance (3-seed mean from eval_b200_3seed.json):
-  base 86.94% ([85.14%, 88.51%, 87.16%]) -> tuned 100.00% (+13.06 pp). Evaluation / selection provenance: checkpoint-108 is
-  the final epoch-6 checkpoint (global_step=108, epoch=6.0) of a single 6-epoch Stage-1 Modal B200 LoRA SFT run (verified
-  in competition/ft_gemma/sft_gemma4_e4b_lora.yaml [num_train_epochs=6.0, packing=true, max_length=2048, per_device_train_batch_size=2,
-  gradient_accumulation_steps=4, save_strategy=epoch, save_total_limit=1, eval_strategy=''no''] and published mevlanayalcin/halo-sqlproof-gemma4-e4b-lora/trainer_state.json
-  [epoch=6.0, global_step=108, best_global_step=null, best_model_checkpoint=null]); the 148-task eval.jsonl was NOT used for
-  multi-variant checkpoint selection. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cohort_retention_rate:
-  23.33% -> 100.00%; double_entry_ledger_audit: 100.00% -> 100.00%; gaps_and_islands_streaks: 75.00% -> 100.00%; outer_join_anti_null_trap:
-  40.00% -> 100.00%; recursive_bom_rollup: 100.00% -> 100.00%; rolling_window_anomaly: 100.00% -> 100.00%; temporal_concurrency_sweep:
-  25.00% -> 100.00%; window_top_k_cumulative_share: 80.00% -> 100.00%. Committed artifacts (2 files): competition/results/eval_b200_3seed.json
-  and competition/results/nebius_frontier_eval.json (all 4 Nebius Token Factory frontier comparator runs).'
-limitations: 'The selected winning checkpoint (444/444 = 100.00%) is Stage-1 6-epoch Halo LoRA SFT (sft_gemma4_e4b_lora.yaml);
-  offline_grpo_gemma4_e4b_lora.yaml and build_rlvr_rollouts.py are provided for optional Stage-2 RLVR exploration, not required
-  for the 100.00% checkpoint. Train and eval splits have 0 exact duplicate prompts, but share the 8 SQLite analytical query
-  families (max 5-gram Jaccard 0.6491 due to shared SQL schema/clause phrasing). 1,332 denotes fixture executions (444 task-seed
-  evaluations x 3 deterministic fixtures/task). SD convention disclosure: +/- spreads are population SD (statistics.pstdev,
-  ddof=0, matching competition/ft_gemma/evaluate.py) computed on the 2-dp rounded per-seed pass rates in eval_b200_3seed.json
-  (base 2.55% ddof=0 / 3.12% sample ddof=1; tuned 0.00% under both). SQL syntax & schema compliance (3-seed mean from eval_b200_3seed.json):
-  base 86.94% ([85.14%, 88.51%, 87.16%]) -> tuned 100.00% (+13.06 pp). Evaluation / selection provenance: checkpoint-108 is
-  the final epoch-6 checkpoint (global_step=108, epoch=6.0) of a single 6-epoch Stage-1 Modal B200 LoRA SFT run (verified
-  in competition/ft_gemma/sft_gemma4_e4b_lora.yaml [num_train_epochs=6.0, packing=true, max_length=2048, per_device_train_batch_size=2,
-  gradient_accumulation_steps=4, save_strategy=epoch, save_total_limit=1, eval_strategy=''no''] and published mevlanayalcin/halo-sqlproof-gemma4-e4b-lora/trainer_state.json
-  [epoch=6.0, global_step=108, best_global_step=null, best_model_checkpoint=null]); the 148-task eval.jsonl was NOT used for
-  multi-variant checkpoint selection. Keyed per-family 3-seed means (base -> tuned, from committed JSON per-seed rates): cohort_retention_rate:
-  23.33% -> 100.00%; double_entry_ledger_audit: 100.00% -> 100.00%; gaps_and_islands_streaks: 75.00% -> 100.00%; outer_join_anti_null_trap:
-  40.00% -> 100.00%; recursive_bom_rollup: 100.00% -> 100.00%; rolling_window_anomaly: 100.00% -> 100.00%; temporal_concurrency_sweep:
-  25.00% -> 100.00%; window_top_k_cumulative_share: 80.00% -> 100.00%.'
+notes: '100% unique dataset verified via python competition/ft_gemma/verify_data.py --hub (HF dataset revision 60337bc94540a679cf49f290ef3ae3e971217409):
+  399 train rows (359 analytical SQL + 40 clean GC replay), 148 held-out in-domain SQL eval rows, and 40 zero-family-overlap
+  OOD SQL eval rows (4 brand-new query families), 0 exact or casefold-whitespace overlap across splits. Promoted HF adapter
+  mevlanayalcin/halo-sqlproof-gemma4-e4b-lora (commit dfb3f781): 100.00% +/- 0.00% (444/444) primary ID across seeds 42, 1337,
+  2026; 87.44% (+2.50 pp vs same-host 84.94% base) 4-pillar GC; 8.33% OOD exact pass / 55.83% syntax / 0.3581 mean partial
+  reward (vs base 0.2464 and prior v1 0.00% pass / 0.2500 reward). Beats all 4/4 Nebius frontier models on the 148-item primary
+  benchmark (GLM-5.4 85.14%, Nemotron-3.5-Super-VL 88.51%, Kimi-K3.1-Pro 97.30%, DeepSeek-V4.1-Flash-1017 98.65%). All +/-
+  spreads are population SD (ddof=0, matching evaluate.py).'
+limitations: Primary 148-item held-out eval shares the 8 analytical SQL query families with the 359 SQL training rows (0 exact
+  prompt overlap, max 5-gram Jaccard 0.6491); therefore we also added a 40-item 4-unseen-family OOD SQL benchmark (eval_ood_disjoint.jsonl)
+  where v3 raises syntax (34.17% -> 55.83%) and mean partial reward (0.2464 -> 0.3581) and recovers +8.33 pp exact pass over
+  overfit v1 (0.00% -> 8.33%), while trailing base exact pass (10.83%) by -2.50 pp. Base primary 148-item 3-seed eval (71.40%)
+  and prior v1 GC (85.44% -> 84.44%, -1.00 pp) were measured on Modal B200; promoted v3 primary ID (100.00%), H200 base/tuned
+  GC (84.94% -> 87.44%, +2.50 pp), and base/v1/v3 OOD SQL evals were measured on 1x NVIDIA H200 SXM (no cross-host GC subtraction
+  is claimed).
 extra:
   max_5gram_jaccard: '0.6491'
   data_audit: python competition/ft_gemma/verify_data.py --hub
-  data_revision: 7b06e794f6ac9cf80d16a6c2969cd953361f529d
+  data_revision: 60337bc94540a679cf49f290ef3ae3e971217409
   model: google/gemma-4-E4B-it
   nebius_frontier_eval_calls: '592'
   nebius_glm54_pct: '85.14'
@@ -138,3 +120,8 @@ extra:
   nebius_kimi_k31_pct: '97.30'
   nebius_deepseek_v41_pct: '98.65'
   whitecircle_violations: '0'
+  train_examples: '399'
+  ood_eval_examples: '40'
+  general_cap_base_pct: '84.94'
+  general_cap_tuned_pct: '87.44'
+  adapter_commit: dfb3f78111220c4990975ae65b6c0c86694dfa2f
