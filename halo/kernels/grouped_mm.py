@@ -316,4 +316,17 @@ class _GroupedMMFunction(Function):
 
 
 def grouped_mm(mat_a, mat_b, *, offs=None):
+    if (
+        offs is not None
+        and not mat_b.requires_grad
+        and mat_b.ndim == 3
+        and mat_a.is_cuda
+        and mat_a.dtype == torch.bfloat16
+        and mat_b.dtype == torch.bfloat16
+        and torch.cuda.get_device_capability(mat_a.device)[0] >= 12
+    ):
+        from halo.kernels.sm120_bf16_frozen_moe import maybe_sm120_frozen_bf16_grouped_mm
+        out = maybe_sm120_frozen_bf16_grouped_mm(mat_a, mat_b, offs)
+        if out is not None:
+            return out
     return _GroupedMMFunction.apply(mat_a, mat_b, offs)
