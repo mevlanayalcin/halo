@@ -1,0 +1,100 @@
+{
+  "purpose": "Smoke test of run.command only. Headline geomean from paired points in result.json. The reported 32k b1 value (1804.0 tok/s) is from verify_32k.json.",
+  "track": "opt-meta",
+  "base_commit": "37fee13fca39a47b7ee4d3b357ec468f66b514ff",
+  "tested_head": "289cfece0dee2116eaa0a4ab3d51fe281306a4ec",
+  "command_sha256": "767b21006a8c0cea06eed7652a92a6cfbb86519438737cec7d6d4d1e35a9c575",
+  "hardware": "RTX 6000 PRO",
+  "image": "public.ecr.aws/whitecircle/halo:blackwell-1.3.0",
+  "seq": 1024,
+  "batch": 1,
+  "steps": 12,
+  "seed": 42,
+  "order": "base, head, base, head; first launch includes model download; subsequent launches share HF cache only",
+  "launches": [
+    {
+      "side": "base",
+      "seconds": 106.12,
+      "input_ids_sha256": "df5e0d3b43f828902e58ecd959eb4bfa7b922d2f3669df7eceadacf48c10a4c5",
+      "losses": [
+        2.374,
+        2.511,
+        1.825,
+        1.901,
+        1.862,
+        2.232,
+        2.585,
+        1.899,
+        1.95,
+        2.081,
+        2.265,
+        1.66
+      ],
+      "tok_s": 1605.0,
+      "peak_gib": 59.07
+    },
+    {
+      "side": "head",
+      "seconds": 63.08,
+      "input_ids_sha256": "df5e0d3b43f828902e58ecd959eb4bfa7b922d2f3669df7eceadacf48c10a4c5",
+      "losses": [
+        2.375,
+        2.512,
+        1.824,
+        1.901,
+        1.862,
+        2.23,
+        2.584,
+        1.896,
+        1.946,
+        2.078,
+        2.264,
+        1.656
+      ],
+      "tok_s": 3051.0,
+      "peak_gib": 65.54
+    },
+    {
+      "side": "base",
+      "seconds": 57.3,
+      "input_ids_sha256": "df5e0d3b43f828902e58ecd959eb4bfa7b922d2f3669df7eceadacf48c10a4c5",
+      "losses": [
+        2.374,
+        2.512,
+        1.825,
+        1.902,
+        1.86,
+        2.231,
+        2.586,
+        1.9,
+        1.949,
+        2.082,
+        2.266,
+        1.658
+      ],
+      "tok_s": 1617.0,
+      "peak_gib": 59.07
+    },
+    {
+      "side": "head",
+      "seconds": 49.82,
+      "input_ids_sha256": "df5e0d3b43f828902e58ecd959eb4bfa7b922d2f3669df7eceadacf48c10a4c5",
+      "losses": [
+        2.375,
+        2.511,
+        1.824,
+        1.901,
+        1.864,
+        2.228,
+        2.583,
+        1.898,
+        1.949,
+        2.079,
+        2.264,
+        1.659
+      ],
+      "tok_s": 3053.0,
+      "peak_gib": 65.54
+    }
+  ]
+}

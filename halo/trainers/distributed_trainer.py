@@ -629,6 +629,17 @@ class DistributedTrainerMixin(
         self._warn_once_on_thin_memory_margin()
         # HF sets sync_gradients before every training_step, so this is the window's last microbatch.
         self._set_window_end(self.accelerator.sync_gradients)
+        cg = getattr(self, "_sft_cg_runner", None)
+        if cg is None and hasattr(self, "_loss_metrics"):
+            from halo.trainers.cuda_graph import StaticSFTCudaGraphRunner
+            cg = StaticSFTCudaGraphRunner(self)
+            self._sft_cg_runner = cg
+        if cg is not None:
+            prep_in = self._prepare_inputs(inputs)
+            cg_loss = cg.try_step(model, prep_in, num_items_in_batch, super().training_step)
+            if cg_loss is not None:
+                return cg_loss
+            inputs = prep_in
         try:
             loss = super().training_step(model, inputs, num_items_in_batch)
         except torch.OutOfMemoryError as e:

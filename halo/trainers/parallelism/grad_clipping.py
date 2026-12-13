@@ -12,6 +12,7 @@ import torch.nn as nn
 from torch.distributed.tensor import DTensor
 
 from halo.distributed.mesh import MeshDim, dp_group, mesh_dim_names, tp_group
+from halo.env import env_flag
 from halo.hardware import current_device
 from halo.trainers.parallelism.ep_layers import require_ep_config
 
@@ -110,6 +111,29 @@ class GradientClippingMixin:
         self.accelerator.clip_grad_norm_ = self._global_norm_clip(
             "Tensor-parallel", self._sync_tp_replicated_grads, defer_to_optimizer=False
         )
+
+    def _install_single_gpu_deferred_clip(self) -> None:
+        """Single-GPU fast path: keep AdamWBF16 gradient clipping device-resident and defer the scale into
+        _adam_bf16_sr_kernel (eliminating the full-model aten::_foreach_mul_ pass bit-for-bit)."""
+        if not env_flag("HALO_SINGLE_GPU_DEFERRED_CLIP", default=True):
+            return
+        base_clip = self.accelerator.clip_grad_norm_
+
+        def single_gpu_clip_grad_norm_(parameters, max_norm, norm_type=2):
+            if norm_type != 2 or not is_clipping_enabled(max_norm):
+                return base_clip(parameters, max_norm, norm_type=norm_type)
+            params = trainable_clip_params(parameters)
+            deferred = self._grad_scale_deferring_optimizer(params)
+            if deferred is None:
+                return base_clip(params, max_norm, norm_type=norm_type)
+            shards = local_grad_shards(params)
+            if not shards:
+                return torch.zeros((), device=current_device(), dtype=torch.float32)
+            total_norm = local_grad_norm_sq(shards, device=shards[0].device).sqrt()
+            deferred.defer_grad_scale(clip_coefficient(float(max_norm), total_norm))
+            return total_norm
+
+        self.accelerator.clip_grad_norm_ = single_gpu_clip_grad_norm_
 
     def _install_qlora_clip(self) -> None:
         """Run the QLoRA DP average, a post-backward sweep, ahead of the norm, so every rank clips by the

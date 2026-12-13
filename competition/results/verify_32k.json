@@ -1,0 +1,21 @@
+{
+  "model": "meta-models/Muse-Glimmer-30B",
+  "base_commit": "37fee13fca39a47b7ee4d3b357ec468f66b514ff",
+  "points": [
+    {
+      "label": "seq 32k, batch 1",
+      "seq": 32768,
+      "batch": 1,
+      "baseline": null,
+      "value": 1804.0,
+      "base_oom": true,
+      "head_oom": false,
+      "base_gb": null,
+      "head_gb": 91.86,
+      "speedup": null,
+      "step1_loss_rel_diff": null,
+      "last_loss_rel_diff": null
+    }
+  ],
+  "geomean_speedup": null
+}
