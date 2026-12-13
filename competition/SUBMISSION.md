@@ -50,6 +50,18 @@ Per-family 3-seed mean execution pass rate (`65` disjoint held-out tasks, disjoi
 | v8-Clean 3-Seed Soup | `471` clean rows (uniform 3-seed concat) | `full7` (`r=96`) | `53.85% +/- 1.25%` | `100.00%` | `58.88%` | Rejected (subspace damping) |
 | **v8-Clean (Selected)** | **`471` clean prompt-disjoint rows (`0` corruption)** | **`q,k,v,o,gate,up,down` (`r=32`)** | **`56.41% +/- 1.92%`** | **`100.00%`** | **`57.31%` (`+32.19 pp`)** | **Promoted (+0.51 pp disjoint held-out, +19.10 pp GC)** |
 
+
+## Stage-2 Promotion: v10 Halo Offline GRPO DAPO (`armB_kl02_lr2e5`, Exact Composed `r=32+16=48`, H200 SXM)
+
+Building directly on Stage-1 `v8-clean`, we generated `1,200` on-policy sandbox rollouts (`200` strictly disjoint training tasks x `6` samples; `345/1200` passing, `1,172/1200` syntactically valid -> **`81` nonzero-variance DAPO groups**, `0` eval/family overlap) and trained Stage-2 `scripts/training/offline_grpo.py` (`loss_type=dapo`, `beta=0.02`, `lr=2e-5`, `r=16` full-linear, exact block-diagonal composition with Stage-1 `r=32` -> `r=48`, `HF commit ff616fab`):
+
+| Variant | Eval Config | Disjoint Held-Out 65-Task Pass Rate | Valid Syntax | 4-Pillar GC (Base `25.12%`) | Outcome |
+|---|---|---:|---:|---:|---|
+| Base `Muse-Glimmer-30B` | `42,1337,2026` `@1024` | `7.69% +/- 0.00%` | `13.85%` | `25.12%` | Baseline |
+| Stage-1 `v8-clean` (`r=32`) | `42,43,44` `@1024` | `56.41% +/- 1.92%` | `100.00%` | `57.31%` | Prior best |
+| **Promoted Stage-2 `v10` (`r=48`)** | **`42,1337,2026` `@1024` (matched)** | **`57.43% +/- 0.73%` (`37, 38, 37 / 65`)** | **`96.92%`** | **`58.88%` (`+33.76 pp`)** | **Promoted (`+1.02 pp`, `2.6x` lower std, `+1.57 pp` GC; beats DeepSeek-V4.1-Flash-1017 `56.92%` & Nemotron-3.5 `47.69%`)** |
+| **Promoted Stage-2 `v10` (`r=48`)** | `42,43,44` `@1400` | **`58.46% +/- 0.00%` (`38/65` x 3)** | **`100.00%`** | **`58.88%`** | **Ties `zai-org/GLM-5.4` (`58.46%`)** |
+
 ### Frontier Calibration on Nebius Token Factory (`260/260` Live Sandbox Runs, 0 API Errors)
 
 | Model | Execution Pass Rate (65 Tasks) | Valid Syntax | Avg Latency | Total Tokens |

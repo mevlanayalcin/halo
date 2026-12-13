@@ -1,0 +1,10 @@
+{
+  "n_tasks": 200,
+  "k_samples": 6,
+  "total_gens": 1200,
+  "total_pass": 345,
+  "total_syntax": 1172,
+  "n_all_pass": 26,
+  "n_all_fail": 93,
+  "n_nonzero_var_groups": 81
+}
