@@ -103,7 +103,10 @@ limitations: 'Of the 9 row points in competition/results/result.json (measured a
   capability >= 12.0) and fall back cleanly on earlier architectures. Peak allocated VRAM decreases at batch-1 points (-11.4
   GiB at 1k b1, -8.9 GiB at 2k b1, -4.2 GiB at 4k b1, -0.7 GiB at 2k b5) while trading +1.0 GiB headroom at 1k b8 / 4k b2
   / 8k b1 (84.2 -> 85.2 GiB) for persistent SM120 MoE backward banks. tests/cpu/optimizers/test_adamw_bf16_fused_launch.py
-  (+1/-1) updates the existing SM120 (12, 0) expectation from 1 to _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once.'
+  (+1/-1) updates the existing SM120 (12, 0) expectation from 1 to _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once.
+  The linked X post (https://x.com/birmorvanpir/status/2129978155188343181) is the original earlier competition announcement
+  thread and cites an earlier pre-promotion milestone (2.98x); submission.yaml, SUBMISSION.md, and the public HF Space report
+  the final Dec 13 verified 6.731x official 3-repeat results.'
 extra:
   model: thinkingmachines/Inkling-2-Mini
   reference_row: inkling2-mini-sft-lora-1gpu
