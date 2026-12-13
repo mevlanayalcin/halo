@@ -22,7 +22,7 @@ Post-trains `meta-models/Muse-Glimmer-30B` in two unmodified Halo 1.3.0 stages (
 | **Primary `@1024` pass rate (`65 x 3`, matched seeds `42,1337,2026`)** | `7.69% +/- 0.00%` (`15/195`) | — | **`57.43% +/- 0.73%` mean (`112/195 = 57.44%` pooled)** | **`+49.74 pp` (`7.47x`)** |
 | Per-seed `@1024` pass rate (`42 / 1337 / 2026`) | `7.69% / 7.69% / 7.69%` | — | **`56.92% / 58.46% / 56.92%`** | — |
 | Secondary `@1400` pass rate (`65 x 3`, seeds `42,43,44`) | `null` (no `@1400` base JSON committed) | `56.41% +/- 1.92%` (`110/195`, `100.0%` compile) | **`58.46% +/- 0.00%` (`114/195`; `38/65` x 3; `+2.05 pp` vs `v8-clean`)** | **Ties `GLM-5.4` (`58.46%`)** |
-| Valid Python syntax rate (`@1024` / `@1400`) | `13.85%` | `100.00%` | **`96.92%` (`@1024`) / `100.00%` (`@1400`)** | **`+83.07 pp` / `+86.15 pp`** |
+| Valid Python syntax rate (`@1024` / `@1400`) | `13.85%` | `100.00%` | **`96.92%` (`@1024`) / `100.00%` (`@1400`)** | **`+83.07 pp` (`@1024`) / n/a (no `@1400` base JSON committed)** |
 | **4-Pillar General Capability Macro Avg** | `25.12%` (`25.125%`) | `57.31%` (`57.3125%`) | **`58.88%` (`58.875%`, `+1.56 pp` vs `v8-clean`)** | **`+33.75 pp`** |
 
 Complete per-family 3-seed means at `@1024` across all 6 eval families (`65` tasks x `3` = `195` runs; Base -> Promoted Stage-2 `v10`, summing `0+31+41+13+5+22 = 112/195`):
@@ -64,7 +64,7 @@ Complete per-family 3-seed means at `@1024` across all 6 eval families (`65` tas
 - **Firecrawl** (`firecrawl`): scraped 4 primary compiler/IR specifications (`16,000` chars).
 - **OpenRouter** (`openrouter`): executed `236` synthesis calls generating the initial `124` train and `65` held-out tasks.
 - **Nebius Token Factory** (`nebius`): executed `260/260` zero-error deterministic sandbox runs (`255,683` tokens) across 4 frontier models on all `65` held-out tasks.
-- **White Circle** (`white-circle`): live 20-policy compliance & security audit (`24` sessions x `20` policies = `480` total verdicts: `0/360` OWASP/CWE security violations, `2/24` non-security policy flags in env `775125a4-e084-4615-96ef-90b6a389fcc4`).
+- **White Circle** (`white-circle`): live 20-policy compliance & security audit (`24` sessions x `20` policies = `480` total verdicts: `0/360` OWASP/CWE security violations, `2/24` sessions flagged on non-security policy checks (`3` non-security flags, `0` security hits) in env `775125a4-e084-4615-96ef-90b6a389fcc4`).
 - **Lovable** (`lovable`): interactive 14-track telemetry & audit workbench at https://halo-gain-keeper.lovable.app.
 
 ## Full 2-Stage Reproduction (Stage-1 SFT + Stage-2 DAPO + Exact `r=48` Composition)

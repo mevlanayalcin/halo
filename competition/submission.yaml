@@ -92,9 +92,9 @@ finetune:
 partner:
   used: Firecrawl (/v1/scrape 4 primary compiler/IR specs, 16,000 chars, HTTP 200), OpenRouter (236 synthesis calls generating
     initial 124 train + 65 held-out tasks, max 5-gram Jaccard 0.0389), Nebius Token Factory (260/260 zero-error sandbox evals,
-    255,683 tokens across 4 frontier models on all 65 held-out tasks + Tavily-grounded 18-doc OOD suite), White Circle (24
-    sampled compliance sessions = 480 policy verdicts in env 775125a4-e084-4615-96ef-90b6a389fcc4, 0/360 security violations,
-    6/6 red-team recall), Lovable (live 14-track workbench at https://halo-gain-keeper.lovable.app).
+    255,683 tokens across 4 frontier models on all 65 held-out tasks), White Circle (24 sampled compliance sessions = 480
+    policy verdicts in env 775125a4-e084-4615-96ef-90b6a389fcc4, 0/360 security violations, 6/6 red-team recall), Lovable
+    (live 14-track workbench at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
