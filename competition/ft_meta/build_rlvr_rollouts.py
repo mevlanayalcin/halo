@@ -81,7 +81,28 @@ def build_disjoint_rlvr_tasks(eval_path: Path, limit: int, seed: int) -> list[di
 
 def load_tasks(path: Path | None, eval_path: Path, limit: int, seed: int) -> list[dict[str, Any]]:
     if path is not None and path.exists():
-        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        eval_hashes = load_eval_hashes(eval_path)
+        eval_families: set[str] = set()
+        if eval_path.exists():
+            for line in eval_path.read_text().splitlines():
+                if line.strip():
+                    fam = json.loads(line).get("family")
+                    if fam:
+                        eval_families.add(fam)
+        rows = []
+        seen: set[str] = set()
+        for line in path.read_text().splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if not r.get("test_code") or not r.get("prompt"):
+                continue
+            h = r.get("prompt_sha256") or prompt_sha256(r["prompt"])
+            if h in eval_hashes or h in seen or r.get("family") in eval_families:
+                continue
+            seen.add(h)
+            rows.append(r)
+        assert not (seen & eval_hashes), "Contamination detected between RLVR tasks and eval.jsonl!"
         if limit < len(rows):
             rows = random.Random(seed).sample(rows, limit)
         return rows
@@ -168,6 +189,11 @@ def main() -> None:
             ck.mkdir()
             (ck / "adapter_config.json").write_text("{}")
             assert resolve_adapter_dir(td) == ck
+        tr_p = eval_p.parent / "train.jsonl"
+        if tr_p.exists():
+            t200 = load_tasks(tr_p, eval_p, limit=200, seed=args.seed)
+            assert len(t200) == 200 and len({r["prompt"] for r in t200}) == 200, len(t200)
+            stats["train_pool_200_verified"] = len(t200)
         print("FT_META_RLVR_SELF_TEST_OK:", stats)
         return
 

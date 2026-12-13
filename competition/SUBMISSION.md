@@ -2,7 +2,7 @@
 
 - **Track:** `ft-meta`
 - **Base model:** `meta-models/Muse-Glimmer-30B` (`1297fd7dfeac4598948a5d15886968435c81c2b7`)
-- **Promoted HF adapter (`r=48`):** `https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora` (commit `398e3030b75789da15ad45d78eef7eaf9ab9d6c3`)
+- **Promoted HF adapter (`r=48`):** `https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora` (commit `dba6b72124cc862df01a2150364d29e3e988eb36`)
 - **Public HF dataset:** `https://huggingface.co/datasets/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-dataset` (revision `b1ae217b0a7bbb4dd9c10a83005215d062125b20`)
 - **Hardware:** Stage-1 SFT (`v8-clean`) on `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.8xlarge`, `819.8s`); Stage-2 on-policy RLVR rollouts, Halo Offline GRPO DAPO, exact `r=48` LoRA composition, and all promoted v10 primary & 4-pillar GC evaluations on `1x NVIDIA H200 SXM` (`141 GB`); committed base JSONs (`eval_base_3seed.json`, `gc_base.json`) carry no embedded host field and are host-unverified by artifact metadata.
 - **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`, `lovable`
@@ -13,7 +13,7 @@
 
 Post-trains `meta-models/Muse-Glimmer-30B` in two unmodified Halo 1.3.0 stages (on top of our Muse-Glimmer-30B model-support patch shared with our `opt-meta` branch):
 1. **Stage-1 Full-Linear LoRA SFT (`v8-clean`, `r=32`, `alpha=64`, `lr=5e-5`, 3 epochs):** `scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42` targeting all 7 linear projections (`q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj`) over `471` strictly audited, prompt-disjoint compiler/IR/VM + clean verified general-capability replay rows (`0` exact prompt or family-label overlap, `max 5-gram Jaccard = 0.0389`).
-2. **Stage-2 On-Policy Sandbox RLVR + Halo Offline GRPO DAPO (`v10`, `r=16`, `beta=0.02`, `lr=2e-5`):** `competition/ft_meta/build_rlvr_rollouts.py` merges Stage-1 into `checkpoints/compilerforge-muse-glimmer-30b-sft-merged` and samples `1,200` on-policy rollouts (`200` strictly disjoint train tasks x `6` generations -> `345/1200` passing, `1,172/1200` syntactically valid -> **`81` nonzero-variance DAPO groups**, `0` eval/family overlap, summary in `competition/results/rlvr_v10_rollouts_stats.json`). Unmodified `scripts/training/grpo/offline.py competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42` optimizes the Stage-2 `r=16` adapter, which `competition/ft_meta/compose_lora_r48.py` losslessly composes algebraically with Stage-1 (`r=32`) into a single exact rank `32+16=48` PEFT adapter (`HF commit 398e3030 (`adapter_model.safetensors` sha256 `a9a4168d605b`)`).
+2. **Stage-2 On-Policy Sandbox RLVR + Halo Offline GRPO DAPO (`v10`, `r=16`, `beta=0.02`, `lr=2e-5`):** `competition/ft_meta/build_rlvr_rollouts.py` merges Stage-1 into `checkpoints/compilerforge-muse-glimmer-30b-sft-merged` and samples `1,200` on-policy rollouts (`200` strictly disjoint train tasks x `6` generations -> `345/1200` passing, `1,172/1200` syntactically valid -> **`81` nonzero-variance DAPO groups**, `0` eval/family overlap, summary in `competition/results/rlvr_v10_rollouts_stats.json`). Unmodified `scripts/training/grpo/offline.py competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42` optimizes the Stage-2 `r=16` adapter, which `competition/ft_meta/compose_lora_r48.py` losslessly composes algebraically with Stage-1 (`r=32`) into a single exact rank `32+16=48` PEFT adapter (`HF commit dba6b721 (`adapter_model.safetensors` sha256 `a9a4168d605b`)`).
 
 ## Verified Held-Out 3-Seed Results (`65` Strictly Disjoint Compiler/IR Tasks)
 
@@ -90,7 +90,7 @@ Keyed per-family 3-seed means at `@1024` (matched seeds `42, 1337, 2026`; Base -
 python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42
 
 # 2. Merge Stage-1 adapter for Stage-2 and generate on-policy sandbox RLVR rollouts (200 disjoint tasks x 6 -> 81 nonzero-variance groups)
-python competition/ft_meta/build_rlvr_rollouts.py   --model meta-models/Muse-Glimmer-30B   --adapter checkpoints/compilerforge-muse-glimmer-30b-lora   --save-merged checkpoints/compilerforge-muse-glimmer-30b-sft-merged   --limit 200 --num-generations 6   --out competition/ft_meta/data/rlvr_rollouts.jsonl
+python competition/ft_meta/build_rlvr_rollouts.py   --model meta-models/Muse-Glimmer-30B   --adapter checkpoints/compilerforge-muse-glimmer-30b-lora --tasks-data competition/ft_meta/data/train.jsonl --save-merged checkpoints/compilerforge-muse-glimmer-30b-sft-merged   --limit 200 --num-generations 6   --out competition/ft_meta/data/rlvr_rollouts.jsonl
 
 # 3. Stage-2 Halo Offline GRPO DAPO (beta=0.02, lr=2e-5, r=16 full-linear)
 python scripts/training/grpo/offline.py competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml --seed=42
