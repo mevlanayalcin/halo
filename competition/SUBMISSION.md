@@ -2,7 +2,7 @@
 
 - **Track:** `ft-meta`
 - **Base model:** `meta-models/Muse-Glimmer-30B` (`1297fd7dfeac4598948a5d15886968435c81c2b7`)
-- **Promoted HF adapter (`r=48`, `alpha=96`):** `https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora` (commit `75b2671c117f1f731d331d59d1b9493ae9faee70`, `adapter_model.safetensors` sha256 `a9a4168d605b8e537f2f4644a6ee4e1dc00e1aa2261351388ab917431e207917`)
+- **Promoted HF adapter (`r=48`, `alpha=96`):** `https://huggingface.co/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora` (commit `ba47d76ce6d4f1cc188311a4af7eef79fc3a2fe6`, `adapter_model.safetensors` sha256 `a9a4168d605b8e537f2f4644a6ee4e1dc00e1aa2261351388ab917431e207917`)
 - **Public HF dataset:** `https://huggingface.co/datasets/mevlanayalcin/halo-compilerforge-muse-glimmer-30b-dataset` (revision `b1ae217b0a7bbb4dd9c10a83005215d062125b20`)
 - **Hardware:** Stage-1 SFT (`v8-clean`) on `1x NVIDIA RTX 6000 PRO` (`96 GB`, AWS SageMaker `ml.g7e.8xlarge`, `819.8s`); Stage-2 on-policy RLVR rollouts, Halo Offline GRPO DAPO, exact `r=48` LoRA composition, and all promoted v10 primary & 4-pillar GC evaluations on `1x NVIDIA H200 SXM` (`141 GB`). Committed base JSONs (`eval_base_3seed.json`, `gc_base.json`) carry no embedded host field, and none of the committed eval JSONs embeds `max_new_tokens` inside the JSON file itself (`evaluate.py` defaults to `--max-new-tokens 1024`, used for base and `v10_1024`, while `v10_1400` and pre-v10 `v8-clean` `eval_command` used `--max-new-tokens 1400`).
 - **Best-use tracks:** `openrouter`, `firecrawl`, `nebius`, `white-circle`, `lovable`
@@ -19,9 +19,9 @@ Post-trains `meta-models/Muse-Glimmer-30B` in two unmodified Halo 1.3.0 stages (
 
 | Metric | Base (`Muse-Glimmer-30B`) | Stage-1 `v8-clean` (`r=32`, SageMaker harness) | **Promoted Stage-2 `v10` (`r=48`, H200 SXM)** | Delta (`v10` vs Base) |
 | :--- | ---: | ---: | ---: | ---: |
-| **Primary `@1024` pass rate (`65 x 3`, matched seeds `42,1337,2026`)** | `7.69% +/- 0.00%` (`15/195`) | — | **`57.43% +/- 0.73%` mean (`112/195 = 57.44%` pooled)** | **`+49.74 pp` (`7.47x`)** |
+| **Primary `@1024` pass rate (`65 x 3`, matched seeds `42,1337,2026`)** | `7.69% +/- 0.00%` (`15/195`) | — | **`57.43% +/- 0.73%` mean (`112/195 = 57.44%` pooled)** | **`+49.74 pp` (`7.47x`, conditional on unembedded base token budget)** |
 | Per-seed `@1024` pass rate (`42 / 1337 / 2026`) | `7.69% / 7.69% / 7.69%` | — | **`56.92% / 58.46% / 56.92%`** | — |
-| Secondary `@1400` pass rate (`65 x 3`, seeds `42,43,44`) | `null` (no `@1400` base JSON committed) | `56.41% +/- 1.92%` (`110/195`, `100.0%` compile) | **`58.46% +/- 0.00%` (`114/195`; `38/65` x 3; `+2.05 pp` vs `v8-clean`)** | **Ties `GLM-5.4` (`58.46%`)** |
+| Secondary `@1400` pass rate (`65 x 3`, seeds `42,43,44`) | `null` (no `@1400` base JSON committed) | `56.41% +/- 1.92%` (`110/195`, `100.0%` compile) | **`58.46% +/- 0.00%` (`114/195`; `38/65` x 3; `+2.05 pp` vs `v8-clean`, conditional on unembedded `v8-clean` token budget)** | `n/a (no @1400 base JSON committed)` |
 | Valid Python syntax rate (`@1024` / `@1400`) | `13.85%` | `100.00%` | **`96.92%` (`@1024`) / `100.00%` (`@1400`)** | **`+83.07 pp` (`@1024`) / n/a (no `@1400` base JSON committed)** |
 | **4-Pillar General Capability Macro Avg** | `25.12%` (`25.125%`) | `57.31%` (`57.3125%`) | **`58.88%` (`58.875%`, `+1.56 pp` vs `v8-clean`)** | **`+33.75 pp`** |
 
@@ -91,19 +91,26 @@ python competition/ft_meta/compose_lora_r48.py \
   --stage2 checkpoints/compilerforge-muse-glimmer-30b-rlvr-lora \
   --out checkpoints/compilerforge-muse-glimmer-30b-v10-r48
 
-# 5. Primary matched-seed evaluation (@1024 tokens -> 57.43% +/- 0.73% mean, 112/195 = 57.44% pooled)
+# 5. Evaluate the newly composed local rank-48 adapter (@1024 matched seeds -> 57.43% +/- 0.73% mean, 112/195 = 57.44% pooled)
 python competition/ft_meta/evaluate.py \
   --model meta-models/Muse-Glimmer-30B \
-  --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora \
+  --adapter checkpoints/compilerforge-muse-glimmer-30b-v10-r48 \
   --eval-data competition/ft_meta/data/eval.jsonl \
-  --seeds 42,1337,2026 --batch-size 8 --max-new-tokens 1024 --out eval_tuned.json
+  --seeds 42,1337,2026 --batch-size 8 --max-new-tokens 1024 --out eval_tuned_local.json
 
-# Secondary extended-budget evaluation (@1400 tokens -> 58.46% +/- 0.00%, 100% syntax)
+# Secondary local extended-budget evaluation (@1400 tokens -> 58.46% +/- 0.00%, 100% syntax; matches GLM-5.4 58.46%)
+python competition/ft_meta/evaluate.py \
+  --model meta-models/Muse-Glimmer-30B \
+  --adapter checkpoints/compilerforge-muse-glimmer-30b-v10-r48 \
+  --eval-data competition/ft_meta/data/eval.jsonl \
+  --seeds 42,43,44 --batch-size 8 --max-new-tokens 1400 --out eval_tuned_local_1400.json
+
+# Separately verify the pinned published HuggingFace Hub adapter directly (commit ba47d76ce6d4f1cc188311a4af7eef79fc3a2fe6)
 python competition/ft_meta/evaluate.py \
   --model meta-models/Muse-Glimmer-30B \
   --adapter mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora \
   --eval-data competition/ft_meta/data/eval.jsonl \
-  --seeds 42,43,44 --batch-size 8 --max-new-tokens 1400 --out eval_tuned_1400.json
+  --seeds 42,1337,2026 --batch-size 8 --max-new-tokens 1024 --out eval_tuned_hub.json
 ```
 
 ## Acknowledgment

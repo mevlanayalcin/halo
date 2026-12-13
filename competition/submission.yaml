@@ -16,8 +16,8 @@ description: 'Two-stage Halo 1.3.0 post-training on meta-models/Muse-Glimmer-30B
   from 7.69% +/- 0.00% (15/195) to 57.43% +/- 0.73% mean of rounded per-seed rates (112/195 = 57.44% pooled; +49.74 pp, 7.47x)
   -- outperforming nvidia/Nemotron-3.5-Super-VL (47.69%) and edging deepseek-ai/DeepSeek-V4.1-Flash-1017 (56.92%) on Nebius
   Token Factory -- reaches 58.46% +/- 0.00% (114/195, 100% syntax, tying zai-org/GLM-5.4; +2.05 pp over Stage-1 v8-clean 56.41%
-  +/- 1.92% on matched seeds 42, 43, 44) at 1400 tokens, and raises 4-pillar GC from 25.12% to 58.88% (+33.75 pp over base,
-  +1.56 pp over Stage-1 v8-clean).'
+  +/- 1.92% on matched seeds 42, 43, 44, conditional on unembedded historical token budgets) at 1400 tokens, and raises 4-pillar
+  GC from 25.12% to 58.88% (+33.75 pp over base, +1.56 pp over Stage-1 v8-clean).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: python scripts/training/sft.py competition/ft_meta/sft_muse_glimmer_30b_lora.yaml --seed=42 && python competition/ft_meta/build_rlvr_rollouts.py
@@ -42,13 +42,13 @@ result:
     1024, token budget not embedded as a JSON metadata field) 15/195 = 7.69% +/- 0.00% (syntax 13.85%, GC 25.12%) -> Promoted
     Stage-2 v10 (armB_kl02_lr2e5 exact composed r=48, 1x NVIDIA H200 SXM, Halo 1.3.0, eval_v10_3seed_1024.json at --max-new-tokens
     1024): 112/195 = 57.44% pooled / 57.43% mean of rounded per-seed rates [56.92%, 58.46%, 56.92%] +/- 0.73% (syntax 96.92%,
-    +49.74 pp, 7.47x vs base). Extended budget at --max-new-tokens 1400 (eval_v10_3seed_1400.json, seeds 42, 43, 44): Promoted
-    Stage-2 v10 scores 114/195 = 58.46% +/- 0.00% (38/65 x 3; syntax 100.00%; baseline null because no separate @1400 base
-    JSON is committed). For reference, Stage-1 v8-clean (r=32, eval_v8_clean_3seed.json on the earlier SageMaker evaluator
-    with seeds 42, 43, 44, 100.00% compile; JSON does not embed max_new_tokens while the pre-v10 repo eval_command used --max-new-tokens
-    1400) scored 110/195 = 56.41% +/- 1.92% (GC 57.31%). 4-pillar GC (same evaluator): Base 25.12% (25.125%) -> Stage-1 v8-clean
-    57.31% (57.3125%) -> Stage-2 v10 58.88% (58.875%; +33.75 pp vs base, +1.56 pp vs v8-clean; GSM8K 98.0%, IFEval 37.50%,
-    Tool-Use 100.0%, ARC 0.0%).'
+    +49.74 pp, 7.47x vs base, conditional on unembedded base token budget). Extended budget at --max-new-tokens 1400 (eval_v10_3seed_1400.json,
+    seeds 42, 43, 44): Promoted Stage-2 v10 scores 114/195 = 58.46% +/- 0.00% (38/65 x 3; syntax 100.00%; baseline null because
+    no separate @1400 base JSON is committed). For reference, Stage-1 v8-clean (r=32, eval_v8_clean_3seed.json on the earlier
+    SageMaker evaluator with seeds 42, 43, 44, 100.00% compile; JSON does not embed max_new_tokens while the pre-v10 repo
+    eval_command used --max-new-tokens 1400) scored 110/195 = 56.41% +/- 1.92% (GC 57.31%). 4-pillar GC (same evaluator):
+    Base 25.12% (25.125%) -> Stage-1 v8-clean 57.31% (57.3125%) -> Stage-2 v10 58.88% (58.875%; +33.75 pp vs base, +1.56 pp
+    vs v8-clean; GSM8K 98.0%, IFEval 37.50%, Tool-Use 100.0%, ARC 0.0%).'
   points:
   - label: 3-seed held-out compiler pass rate @1024 tokens (65 tasks, matched seeds 42, 1337, 2026)
     baseline: 7.69
@@ -123,7 +123,7 @@ notes: 'Two-stage Halo 1.3.0 post-training on meta-models/Muse-Glimmer-30B: Stag
   81 nonzero-variance DAPO groups, rlvr_v10_rollouts_stats.json) and Halo Offline GRPO DAPO (scripts/training/grpo/offline.py
   with offline_grpo_muse_glimmer_30b_dapo.yaml, beta=0.02, lr=2e-5, r=16 full-linear) composed losslessly with Stage-1 via
   competition/ft_meta/compose_lora_r48.py (auto-resolves Halo checkpoint-<step> subdirectories) into rank 32+16=48, alpha=96
-  (HF mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora commit 75b2671c, adapter_model.safetensors sha256 a9a4168d605b).
+  (HF mevlanayalcin/halo-compilerforge-muse-glimmer-30b-lora commit ba47d76c, adapter_model.safetensors sha256 a9a4168d605b).
   Matched-seed 3-seed evaluation (seeds 42, 1337, 2026; 195 runs each) @1024 tokens (eval_v10_3seed_1024.json): Base 15/195
   (7.69% +/- 0.00%) -> Stage-2 v10 112/195 = 57.44% pooled / 57.43% mean of rounded per-seed rates [56.92%, 58.46%, 56.92%]
   +/- 0.73% ddof=0 (0.89% ddof=1; syntax 96.92%; +49.74 pp, 7.47x vs base). At max_new_tokens=1400 (eval_v10_3seed_1400.json,
@@ -144,33 +144,35 @@ limitations: 'Stage-1 SFT runs unmodified scripts/training/sft.py and Stage-2 DA
   ran on 1x NVIDIA H200 SXM; committed base JSONs (eval_base_3seed.json, gc_base.json) do not embed a host field and are host-unverified
   by artifact metadata; similarly, none of eval_base_3seed.json, eval_v8_clean_3seed.json, eval_v10_3seed_1024.json, or eval_v10_3seed_1400.json
   embeds max_new_tokens inside the JSON file itself (evaluate.py defaults to --max-new-tokens 1024, used for base and v10_1024,
-  while v10_1400 and the pre-v10 v8-clean eval_command used --max-new-tokens 1400). Exact pooled pass rate @1024 (matched
-  seeds 42, 1337, 2026): Base 15/195 (7.69%) -> v10 112/195 (57.44% pooled, 57.43% mean of rounded per-seed rates; +49.74
-  pp, 7.47x; syntax 96.92%). Note that Stage-1 v8-clean (eval_v8_clean_3seed.json: 110/195 = 56.41% +/- 1.92%, 100.00% compile,
-  seeds 42, 43, 44) ran on the earlier SageMaker evaluator whose JSON does not embed max_new_tokens (the pre-v10 repo eval_command
-  used --max-new-tokens 1400); accordingly, direct matched-seed comparison with v8-clean is @1400 (v10 114/195 = 58.46% +/-
-  0.00% vs v8-clean 110/195 = 56.41% +/- 1.92%, +2.05 pp and 0.00% vs 1.92% SD), while v10 @1024 (57.43%) is compared strictly
-  against committed eval_base_3seed.json (7.69%, matched seeds 42, 1337, 2026; evaluate.py default 1024 tokens, max_new_tokens
-  not embedded in JSON) and Nebius comparators (edging DeepSeek-V4.1-Flash-1017 56.92% by +0.51 pp = +1 pass across 195 evaluations).
-  The secondary @1400 point sets baseline to null because no separate @1400 base JSON is committed (all base comparisons and
-  the 7.47x gain refer exclusively to matched-seed @1024). Unrounded 4-pillar GC macro averages are 25.125% (base), 57.3125%
-  (Stage-1 v8-clean), and 58.875% (Stage-2 v10), giving exact deltas +33.75 pp vs base and +1.56 pp vs Stage-1 (displayed
-  rounded to 2 dp as 25.12%, 57.31%, and 58.88%); GC rises via GSM8K (98.0%), IFEval (37.50%), and Tool-Use (100.0%), while
-  ARC-Challenge drops 10/50 -> 0/50. All +/- spreads are population SD (ddof=0, matching evaluate.py): v10 @1024 0.73% ddof=0
-  / 0.89% ddof=1; v10 @1400 0.00%. Stage-2 RLVR rollout file (rlvr_rollouts.jsonl, 81 nonzero-variance groups from 1,200 rollouts
-  over 200 strictly disjoint executable train tasks sampled from the 411-task compiler pool in train.jsonl) is generated dynamically
-  by build_rlvr_rollouts.py --tasks-data competition/ft_meta/data/train.jsonl --limit 200 --num-generations 6 (summary stats
-  committed in rlvr_v10_rollouts_stats.json). Adapter provenance: eval_v10_3seed_1024.json evaluated local path /out/ft_meta_v10/armB_kl02_lr2e5/composed_r48
-  on the ephemeral H200 SXM VM (now terminated), which was uploaded directly via HfApi.upload_folder immediately after evaluation
-  (commit ff616fab at 2026-12-13T06:43:34Z; later commits cleaned stale Stage-1 optimizer files and synced README.md without
-  modifying adapter_model.safetensors sha256 a9a4168d605b or adapter_config.json r=48/alpha=96). Because the ephemeral H200
-  VM is deleted, post-hoc local-vs-HF sha256 re-hashing of /out/... is not possible; independent verification runs eval_command
-  directly against the public HF adapter. White Circle compliance audit covers 24 sampled sessions x 20 policies = 480 total
-  policy verdicts: 15 OWASP/CWE security policies x 24 = 360 security verdicts (0/360 violations, 100.0% security-clean) plus
-  5 non-security policies x 24 = 120 verdicts (2/24 sessions flagged on non-security policy checks, 0 security hits). The
-  linked X post (https://x.com/birmorvanpir/status/2129978131083600090) is the original Stage-1 v8-clean RTX 6000 PRO announcement
-  (56.41%, citing an earlier GC +6.27 pp figure that disagrees with the committed 25.12% -> 57.31% [+32.19 pp] Stage-1 and
-  58.88% [+33.75 pp] Stage-2 GC) and predates the Dec 13 Stage-2 v10 H200 SXM DAPO promotion.'
+  while v10_1400 and the pre-v10 v8-clean eval_command used --max-new-tokens 1400); accordingly, all base @1024 (+49.74 pp,
+  7.47x) and Stage-1 v8-clean @1400 (+2.05 pp) comparisons are qualified as conditional on those invoked budgets rather than
+  embedded JSON fields. Exact pooled pass rate @1024 (matched seeds 42, 1337, 2026): Base 15/195 (7.69%) -> v10 112/195 (57.44%
+  pooled, 57.43% mean of rounded per-seed rates; +49.74 pp, 7.47x; syntax 96.92%). Note that Stage-1 v8-clean (eval_v8_clean_3seed.json:
+  110/195 = 56.41% +/- 1.92%, 100.00% compile, seeds 42, 43, 44) ran on the earlier SageMaker evaluator whose JSON does not
+  embed max_new_tokens (the pre-v10 repo eval_command used --max-new-tokens 1400); accordingly, direct matched-seed comparison
+  with v8-clean is @1400 (v10 114/195 = 58.46% +/- 0.00% vs v8-clean 110/195 = 56.41% +/- 1.92%, +2.05 pp and 0.00% vs 1.92%
+  SD), while v10 @1024 (57.43%) is compared strictly against committed eval_base_3seed.json (7.69%, matched seeds 42, 1337,
+  2026; evaluate.py default 1024 tokens, max_new_tokens not embedded in JSON) and Nebius comparators (edging DeepSeek-V4.1-Flash-1017
+  56.92% by +0.51 pp = +1 pass across 195 evaluations). The secondary @1400 point sets baseline to null because no separate
+  @1400 base JSON is committed (all base comparisons and the 7.47x gain refer exclusively to matched-seed @1024). Unrounded
+  4-pillar GC macro averages are 25.125% (base), 57.3125% (Stage-1 v8-clean), and 58.875% (Stage-2 v10), giving exact deltas
+  +33.75 pp vs base and +1.56 pp vs Stage-1 (displayed rounded to 2 dp as 25.12%, 57.31%, and 58.88%); GC rises via GSM8K
+  (98.0%), IFEval (37.50%), and Tool-Use (100.0%), while ARC-Challenge drops 10/50 -> 0/50. All +/- spreads are population
+  SD (ddof=0, matching evaluate.py): v10 @1024 0.73% ddof=0 / 0.89% ddof=1; v10 @1400 0.00%. Stage-2 RLVR rollout file (rlvr_rollouts.jsonl,
+  81 nonzero-variance groups from 1,200 rollouts over 200 strictly disjoint executable train tasks sampled from the 411-task
+  compiler pool in train.jsonl) is generated dynamically by build_rlvr_rollouts.py --tasks-data competition/ft_meta/data/train.jsonl
+  --limit 200 --num-generations 6 (summary stats committed in rlvr_v10_rollouts_stats.json). Adapter provenance: eval_v10_3seed_1024.json
+  evaluated local path /out/ft_meta_v10/armB_kl02_lr2e5/composed_r48 on the ephemeral H200 SXM VM (now terminated), which
+  was uploaded directly via HfApi.upload_folder immediately after evaluation (commit ff616fab at 2026-12-13T06:43:34Z; later
+  commits cleaned stale Stage-1 optimizer files and synced README.md without modifying adapter_model.safetensors sha256 a9a4168d605b
+  or adapter_config.json r=48/alpha=96). Because the ephemeral H200 VM is deleted, post-hoc local-vs-HF sha256 re-hashing
+  of /out/... is not possible; independent verification runs eval_command directly against the public HF adapter. White Circle
+  compliance audit covers 24 sampled sessions x 20 policies = 480 total policy verdicts: 15 OWASP/CWE security policies x
+  24 = 360 security verdicts (0/360 violations, 100.0% security-clean) plus 5 non-security policies x 24 = 120 verdicts (2/24
+  sessions flagged on non-security policy checks, 0 security hits). The linked X post (https://x.com/birmorvanpir/status/2129978131083600090)
+  is the original Stage-1 v8-clean RTX 6000 PRO announcement (56.41%, citing an earlier GC +6.27 pp figure that disagrees
+  with the committed 25.12% -> 57.31% [+32.19 pp] Stage-1 and 58.88% [+33.75 pp] Stage-2 GC) and predates the Dec 13 Stage-2
+  v10 H200 SXM DAPO promotion.'
 extra:
   data_audit: python competition/ft_meta/verify_data.py --hub
   data_revision: b1ae217b0a7bbb4dd9c10a83005215d062125b20
@@ -193,5 +195,5 @@ extra:
   stage1_recipe: competition/ft_meta/sft_muse_glimmer_30b_lora.yaml
   stage2_recipe: competition/ft_meta/offline_grpo_muse_glimmer_30b_dapo.yaml
   compose_script: competition/ft_meta/compose_lora_r48.py
-  adapter_commit: 75b2671c117f1f731d331d59d1b9493ae9faee70
+  adapter_commit: ba47d76ce6d4f1cc188311a4af7eef79fc3a2fe6
   adapter_safetensors_sha256: a9a4168d605b8e537f2f4644a6ee4e1dc00e1aa2261351388ab917431e207917
