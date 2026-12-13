@@ -153,8 +153,9 @@ limitations: 'Stage-1 SFT runs unmodified scripts/training/sft.py and Stage-2 DA
   24 sampled sessions x 20 policies = 480 total policy verdicts: 15 OWASP/CWE security policies x 24 = 360 security verdicts
   (0/360 violations, 100.0% security-clean) plus 5 non-security policies x 24 = 120 verdicts (2/24 sessions flagged on non-security
   policy checks, 0 security hits). The linked X post (https://x.com/birmorvanpir/status/2129978131083600090) is the original
-  Stage-1 v8-clean RTX 6000 PRO announcement (56.41%) and predates the Dec 13 Stage-2 v10 H200 SXM DAPO promotion (57.43%
-  @1024, 58.46% @1400, 58.88% GC).'
+  Stage-1 v8-clean RTX 6000 PRO announcement (56.41%, citing an earlier GC +6.27 pp figure that disagrees with the committed
+  25.12% -> 57.31% [+32.19 pp] Stage-1 and 58.88% [+33.76 pp] Stage-2 GC) and predates the Dec 13 Stage-2 v10 H200 SXM DAPO
+  promotion (57.43% @1024, 58.46% @1400, 58.88% GC).'
 extra:
   data_audit: python competition/ft_meta/verify_data.py --hub
   data_revision: b1ae217b0a7bbb4dd9c10a83005215d062125b20
