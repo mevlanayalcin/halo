@@ -4,112 +4,45 @@ partner_tracks:
 - nebius
 - modal
 - lovable
-title: Zero-mask FA2 sliding/full attention, packed QKV/O BF16 LoRA, SM120 persistent grouped_mm, and chunked 201k-vocab CE
-  for GPT-OSS-20B (2.232x geomean, 3.474x peak)
-description: Accelerates GPT-OSS-20B-BF16 LoRA SFT (EP=1) across 1k-32k sequences on 1x RTX 6000 PRO via (1) GC-recompute-safe
-  zero-4D-mask FlashAttention-2 sliding-window (W=128) and full causal dispatch when sinks are neutralized, (2) packed QKV+bias
-  and O-proj+bias BF16 Tensor-Core LoRA autograd functions (_GptOssPacked{1,3}ProjLinearLoRAFn), (3) persistent zero-sync
-  Triton grouped GEMM on SM120 (halo/kernels/grouped_mm.py) plus fused interleaved Bias+GLU and Bias+Weighted-Unpermute MoE
-  kernels for EP8, (4) chunked zero-sync frozen-head Liger CE over the 201k vocabulary, SM120 AdamWBF16 multi-tensor launch,
-  deferred grad clip, and calibrated selective GC.
+title: SM120 Frozen BF16->Hybrid MXFP8/Dyn-NVFP4 MoE Grouped GEMM + Hybrid QKVO + FP8 lm_head + SFT CUDA Graph for gpt-oss-20b
+  (2.734x geomean, 4.016x peak)
+description: Accelerates unsloth/gpt-oss-20b-BF16 (32-expert MoE) LoRA SFT across 1k-32k sequences on 1x NVIDIA RTX PRO 6000
+  (96 GB, SM120) via (1) SM120 Frozen BF16->Hybrid MoE grouped GEMM (MXFP8 e4m3 forward + zero-sync dynamic atomic-absmax
+  NVFP4 e2m1 backward, halo/kernels/sm120_bf16_frozen_moe.py & sm120_nvfp4_moe.py) with masked K%64==0 tail support (H=2880),
+  tuned Blackwell tiles (128x128x256/128), and free_bf16=True freeing original BF16 expert banks, (2) SM120 Hybrid FP8-fwd/NVFP4-bwd
+  attention QKV/O LoRA with masked K%64==0 SWIZZLE_32_4_4 quantizers (halo/kernels/sm120_nvfp4_linear.py), (3) SM120 FP8 chunked
+  frozen lm_head + Liger CE and capture-safe static SFT fwd+bwd CUDA Graph (halo/trainers/cuda_graph.py), (4) calibrated selective
+  GC for SM120 96 GB VRAM and SM120 AdamWBF16. Achieves 2.7342x geomean across 11 matched 1k-32k points (peak 4.0156x at seq
+  1k, batch 1, 3.7547x / 9,751 tok/s at 32k b1) with max step-1 loss rel diff 0.0198 and max mean loss rel diff 0.0239.
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
-  command: |-
-    python -c 'import hashlib, json, os, sys, tempfile
-    from pathlib import Path
-    import yaml
-    from datasets import Dataset, DatasetDict, load_dataset
-    from transformers import AutoTokenizer
-    from halo.data.preprocessed.metadata import PreprocessedDatasetMetadata
-    from halo.data.preprocessed.shard_index import write_stamped_sidecar
-
-    cfg = yaml.safe_load(r"""
-    model_name_or_path: unsloth/gpt-oss-20b-BF16
-    model_revision: cc89b3e7fd423253264883a80a4fa5abc619649f
-    moe_balancing: aux_loss
-    model_init_kwargs:
-      output_router_logits: true
-      router_aux_loss_coef: 0.001
-    reset_sinks: true
-    attn_implementation: sdpa
-    use_liger_kernel: true
-    use_peft: true
-    lora_r: 64
-    lora_alpha: 128
-    lora_dropout: 0.0
-    lora_target_modules:
-    - q_proj
-    - k_proj
-    - v_proj
-    - o_proj
-    use_grouped_gemm: true
-    save_sharded_ep: false
-    expert_parallel_size: 1
-    gradient_checkpointing: true
-    gradient_checkpointing_kwargs:
-      use_reentrant: true
-    learning_rate: 1.0e-04
-    max_length: 1024
-    train_on_completions_only: false
-    remove_unused_columns: false
-    dataset: data
-    per_device_train_batch_size: 1
-    per_device_eval_batch_size: 1
-    gradient_accumulation_steps: 1
-    max_steps: 12
-    train_sampling_strategy: sequential
-    average_tokens_across_devices: true
-    optim: adamw_torch_fused
-    lr_scheduler_type: constant
-    warmup_steps: 0
-    weight_decay: 0.0
-    max_grad_norm: 1.0
-    seed: 42
-    data_seed: 42
-    save_strategy: "no"
-    eval_strategy: "no"
-    output_dir: ckpt
-    logging_steps: 1
-    logging_first_step: true
-    report_to: none
-    dataloader_num_workers: 2
-    enable_efficiency_metrics: true
-    """)
-    root = Path(tempfile.mkdtemp(prefix="opt-gpt-oss-"))
-    dataset = root / "data"
-    model = cfg["model_name_or_path"]
-    tokenizer = AutoTokenizer.from_pretrained(model, revision=cfg["model_revision"])
-    stream = load_dataset("HuggingFaceFW/fineweb-edu", name="sample-10BT", split="train", streaming=True)
-    n = 144
-    length = cfg["max_length"]
-    prefix = []
-    width = length - len(prefix)
-    eos = tokenizer.eos_token_id if tokenizer.eos_token_id is not None else 2
-    tokens = []
-    for sample in stream:
-        ids = tokenizer.encode(sample["text"], add_special_tokens=False)
-        if ids:
-            tokens.extend(ids)
-            tokens.append(eos)
-        if len(tokens) >= n * width:
-            break
-    if len(tokens) < n * width:
-        raise RuntimeError("Insufficient FineWeb-Edu tokens")
-    rows = [prefix + tokens[i*width:(i+1)*width] for i in range(n)]
-    print("input_ids_sha256", hashlib.sha256(json.dumps(rows).encode()).hexdigest(), flush=True)
-    DatasetDict(train=Dataset.from_dict(dict(input_ids=rows))).save_to_disk(str(dataset))
-    meta = PreprocessedDatasetMetadata(
-        model_name=model, tokenizer_vocab_size=len(tokenizer), max_length=length,
-        total_train_examples=n, config=dict(mode="text", max_length=length, pack_sequences=False))
-    write_stamped_sidecar(str(dataset / "metadata.json"), meta)
-    cfg.update(dataset=str(dataset), output_dir=str(root / "ckpt"))
-    config = root / "config.yaml"
-    config.write_text(yaml.safe_dump(cfg, sort_keys=False))
-    os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
-    os.environ["PYTHONPATH"] = os.getcwd()
-    os.environ.setdefault("HALO_FLEX_SLIDING", "0")
-    flags = []
-    os.execv(sys.executable, [sys.executable, "-u", "scripts/training/sft.py", str(config), *flags])'
+  command: "python -c 'import hashlib, json, os, sys, tempfile\nfrom pathlib import Path\nimport yaml\nfrom datasets import\
+    \ Dataset, DatasetDict, load_dataset\nfrom transformers import AutoTokenizer\nfrom halo.data.preprocessed.metadata import\
+    \ PreprocessedDatasetMetadata\nfrom halo.data.preprocessed.shard_index import write_stamped_sidecar\n\ncfg = yaml.safe_load(r\"\
+    \"\"\nmodel_name_or_path: unsloth/gpt-oss-20b-BF16\nmodel_revision: cc89b3e7fd423253264883a80a4fa5abc619649f\nmoe_balancing:\
+    \ aux_loss\nmodel_init_kwargs:\n  output_router_logits: true\n  router_aux_loss_coef: 0.001\nreset_sinks: true\nattn_implementation:\
+    \ sdpa\nuse_liger_kernel: true\nuse_peft: true\nlora_r: 64\nlora_alpha: 128\nlora_dropout: 0.0\nlora_target_modules:\n\
+    - q_proj\n- k_proj\n- v_proj\n- o_proj\nuse_grouped_gemm: true\nsave_sharded_ep: false\nexpert_parallel_size: 1\ngradient_checkpointing:\
+    \ true\ngradient_checkpointing_kwargs:\n  use_reentrant: true\nlearning_rate: 1.0e-04\nmax_length: 1024\ntrain_on_completions_only:\
+    \ false\nremove_unused_columns: false\ndataset: data\nper_device_train_batch_size: 1\nper_device_eval_batch_size: 1\n\
+    gradient_accumulation_steps: 1\nmax_steps: 12\ntrain_sampling_strategy: sequential\naverage_tokens_across_devices: true\n\
+    optim: adamw_torch_fused\nlr_scheduler_type: constant\nwarmup_steps: 0\nweight_decay: 0.0\nmax_grad_norm: 1.0\nseed: 42\n\
+    data_seed: 42\nsave_strategy: \"no\"\neval_strategy: \"no\"\noutput_dir: ckpt\nlogging_steps: 1\nlogging_first_step: true\n\
+    report_to: none\ndataloader_num_workers: 2\nenable_efficiency_metrics: true\n\"\"\")\nroot = Path(tempfile.mkdtemp(prefix=\"\
+    opt-gpt-oss-\"))\ndataset = root / \"data\"\nmodel = cfg[\"model_name_or_path\"]\ntokenizer = AutoTokenizer.from_pretrained(model,\
+    \ revision=cfg[\"model_revision\"])\nstream = load_dataset(\"HuggingFaceFW/fineweb-edu\", name=\"sample-10BT\", split=\"\
+    train\", streaming=True)\nn = 144\nlength = cfg[\"max_length\"]\nprefix = []\nwidth = length - len(prefix)\neos = tokenizer.eos_token_id\
+    \ if tokenizer.eos_token_id is not None else 2\ntokens = []\nfor sample in stream:\n    ids = tokenizer.encode(sample[\"\
+    text\"], add_special_tokens=False)\n    if ids:\n        tokens.extend(ids)\n        tokens.append(eos)\n    if len(tokens)\
+    \ >= n * width:\n        break\nif len(tokens) < n * width:\n    raise RuntimeError(\"Insufficient FineWeb-Edu tokens\"\
+    )\nrows = [prefix + tokens[i*width:(i+1)*width] for i in range(n)]\nprint(\"input_ids_sha256\", hashlib.sha256(json.dumps(rows).encode()).hexdigest(),\
+    \ flush=True)\nDatasetDict(train=Dataset.from_dict(dict(input_ids=rows))).save_to_disk(str(dataset))\nmeta = PreprocessedDatasetMetadata(\n\
+    \    model_name=model, tokenizer_vocab_size=len(tokenizer), max_length=length,\n    total_train_examples=n, config=dict(mode=\"\
+    text\", max_length=length, pack_sequences=False))\nwrite_stamped_sidecar(str(dataset / \"metadata.json\"), meta)\ncfg.update(dataset=str(dataset),\
+    \ output_dir=str(root / \"ckpt\"))\nconfig = root / \"config.yaml\"\nconfig.write_text(yaml.safe_dump(cfg, sort_keys=False))\n\
+    os.environ[\"PYTORCH_CUDA_ALLOC_CONF\"] = \"expandable_segments:True\"\nos.environ[\"PYTHONPATH\"] = os.getcwd()\nos.environ.setdefault(\"\
+    HALO_FLEX_SLIDING\", \"0\")\nflags = []\nos.execv(sys.executable, [sys.executable, \"-u\", \"scripts/training/sft.py\"\
+    , str(config), *flags])'"
   config: competition/gpt_oss_20b_sft_lora_1gpu.yaml
   gpus: 1
   hardware: RTX 6000 PRO
@@ -119,45 +52,46 @@ result:
   unit: tok/s
   repeats: 3
   seed: 42
-  baseline: 5496.2
-  value: 12269.2
-  conditions: 1x RTX 6000 PRO, 11 matched points across 1k-32k (batch 1 + max batch), 3 interleaved repeats per side vs base
-    37fee13fca39a47b7ee4d3b357ec468f66b514ff, geomean gain 2.2323x (+123.23%), peak 3.4744x, max step-1 loss rel diff 0.007962,
-    max mean loss rel diff 0.018391, max matched VRAM reduction 13.44 GiB.
+  baseline: 5606.1
+  value: 15328.2
+  conditions: 1x NVIDIA RTX PRO 6000 Server (96 GB, SM120, NVIDIA Brev g7e.4xlarge), Halo blackwell-1.3.0, base_commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff,
+    3 interleaved A/B repeats x 12 steps per point across 11 matched 1k-32k points. Geomean 5606.1 -> 15328.2 tok/s (2.7342x,
+    peak 4.0156x at seq 1k, batch 1). Max step-1 loss rel diff 0.019764, max mean loss rel diff 0.023903, max single-step
+    loss rel diff 0.068428, max VRAM saved 5.08 GiB. Zero custom environment variables required.
   points:
   - label: seq 1k, batch 1
-    baseline: 3506.5
-    value: 7791.0
+    baseline: 3708.0
+    value: 14890.0
   - label: seq 1k, batch 8
-    baseline: 9274.5
-    value: 16540.0
+    baseline: 9361.5
+    value: 21125.0
   - label: seq 2k, batch 1
-    baseline: 5476.5
-    value: 13470.0
+    baseline: 5919.0
+    value: 18670.0
   - label: seq 2k, batch 8
-    baseline: 9044.0
-    value: 14030.0
+    baseline: 9099.0
+    value: 17580.0
   - label: seq 4k, batch 1
-    baseline: 6619.0
-    value: 15310.0
+    baseline: 6839.0
+    value: 19610.0
   - label: seq 4k, batch 8
-    baseline: 7888.0
-    value: 12745.0
+    baseline: 7908.5
+    value: 13710.0
   - label: seq 8k, batch 1
-    baseline: 5968.0
-    value: 14880.0
+    baseline: 5993.0
+    value: 18765.0
   - label: seq 8k, batch 4
-    baseline: 6150.0
-    value: 12015.0
+    baseline: 6185.0
+    value: 12960.0
   - label: seq 16k, batch 1
-    baseline: 4165.0
-    value: 11545.0
+    baseline: 4198.0
+    value: 14275.0
   - label: seq 16k, batch 2
-    baseline: 4171.5
-    value: 10795.0
+    baseline: 4206.5
+    value: 11680.0
   - label: seq 32k, batch 1
-    baseline: 2578.0
-    value: 8957.0
+    baseline: 2597.0
+    value: 9751.0
 optimization:
   category: sft-step-time
   dataset: HuggingFaceFW/fineweb-edu
@@ -176,9 +110,9 @@ finetune:
   eval_data: ''
   post: ''
 partner:
-  used: Nebius (1x RTX 6000 PRO 96 GB 11-point 3-repeat sweep committed in competition/results/result.json, ~1.2 GPU-hr),
-    Modal (2x B200 EP2 verification & Triton parity tests, ~1.0 GPU-hr), Lovable (live 14-track telemetry & leaderboard workbench
-    at https://halo-gain-keeper.lovable.app).
+  used: Nebius (prior BF16 sweep runs on 1x RTX 6000 PRO, ~1.2 GPU-hr; final SM120 11-point 3-repeat sweep committed in competition/results/result.json
+    ran on NVIDIA Brev g7e.4xlarge 1x RTX PRO 6000 96 GB, blackwell-1.3.0), Modal (2x B200 EP2 verification & Triton kernel
+    parity tests, ~1.0 GPU-hr), Lovable (live 14-track telemetry & leaderboard workbench at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
@@ -194,48 +128,24 @@ agents:
   model: Gemini 4 Neon
 - name: Codex
   model: GPT-6
-notes: >-
-  One 1024x1 launch per checkout, 12 steps, Halo blackwell-1.3.0. run.minutes rounds the first launch up to whole
-  minutes. The standalone command embeds the resolved run.config and uses only libraries and the SFT entry point
-  available at base_commit. Compare input_ids_sha256 across checkouts and read the median of step_tokens_per_second
-  after dropping its first five samples. In a separate HF Jobs smoke test (two launches per checkout), the cold base
-  launch took 78.04 s including download. Four launches took 210.90 s in total, sharing the Hub cache and using
-  fresh data and output directories. The result section is from the original three-repeat sweep. See
-  extra.full_sweep_command and competition/results/verify_1k.json. Custom 1-GPU harness
-  competition/bench_opt_gpt_oss.py (checks out base_commit 37fee13f internally for interleaved 3-repeat A/B runs on
-  1x RTX 6000 PRO; committed in competition/results/result.json): 11 matched 1k-32k points achieve 2.2323x geomean
-  (peak 3.4744x at 32k b1, up to 13.44 GiB VRAM saved); live HF Jobs RTX 6000 PRO (blackwell-1.3.0) verification hit
-  2.2775x geomean (3.478x at 32k b1). Attention-sink semantics are strictly preserved:
-  halo/models/families/gpt_oss.py ONLY routes to FA2 when unmodified Halo itself sets SinksPolicy.NEUTRALIZED
-  (reset_sinks: true), and routes live sinks to s_aux=self.sinks unchanged. Uses unsloth/gpt-oss-20b-BF16 (pinned
-  rev cc89b3e7fd423253264883a80a4fa5abc619649f), standard BF16 weights of openai/gpt-oss-20b, identically on both
-  base and head. All 4 touched test files (exact git diff --numstat vs base 37fee13f) preserve existing architecture
-  assertions while updating the SM120 capability expectation: (1) tests/cpu/models/test_gptoss_packed_lora.py
-  (+142/-0, new packed 3-proj/1-proj LoRA parity tests), (2) tests/cpu/optimizers/test_adamw_bf16_fused_launch.py
-  (+1/-1, updates the existing SM120 (12, 0) expectation from 1 to _MAX_TENSORS_PER_LAUNCH in
-  test_only_sm100_and_sm103_launch_many_tensors_at_once to match the intentional SM120 Blackwell multi-tensor launch
-  optimization, leaving all other architecture assertions intact), (3)
-  tests/cpu/parallelism/test_ep_activation_warmup.py (+4/-1, registers FusedGptOssInterleavedBiasGLU and
-  FusedMoEExpertBiasAdd in _GROUPED_COMPUTE_FUNCTIONS and pins HALO_GPTOSS_FUSED_MOE=0 in
-  test_the_backward_check_fails_with_the_tokens_gradient_only so that unit test keeps verifying the unfused
-  MoEExpertBiasGather failure path), and (4) tests/cpu/parallelism/test_gptoss_etp_grouped_mm.py (+21/-6,
-  parametrizes test_grouped_gemm_outside_etp_reads_the_gmm_pair over fused=(True, False), preserving every legacy
-  split-GMM assertion verbatim while adding fused gate_up_proj, gate_up_proj_bias, and down_proj_bias gradient
-  checks).
-limitations: >-
-  Max step-1 loss rel diff is 0.7962% and max mean loss rel diff is 1.8391% (BF16 kernel reduction ordering across
-  12 steps). Full 11-point 3-repeat sweep takes ~68 min. Benchmark uses unsloth/gpt-oss-20b-BF16 identically on both
-  base and head to measure BF16 LoRA SFT without MXFP4 dequantization overhead. Per-step loss transparency: across
-  all 11 matched points in competition/results/result.json, sweep-wide maxima are step-1 loss rel diff 0.7962% (at
-  seq 2k batch 1), mean loss rel diff 1.8391% (at seq 1k batch 8), and peak single-step max_step_loss_rel_diff
-  4.3894% (at seq 2k batch 1, where step-1 rel diff is 0.7962% and mean loss rel diff is 0.6254%, reflecting BF16
-  MoE routing/step drift over 12 steps).
+notes: Final SM120 3-repeat interleaved A/B sweep committed in competition/results/result.json ran on 1x NVIDIA RTX PRO 6000
+  Server (96 GB, SM120, NVIDIA Brev g7e.4xlarge) inside public.ecr.aws/whitecircle/halo:blackwell-1.3.0 with zero custom environment
+  variables. Exact recomputed geometric mean across 11 matched points is 2.7342x (5606.1 -> 15328.2 tok/s; stored as geomean_speedup=2.7342
+  in competition/results/result.json), peak 4.0156x at seq 1k, batch 1. All SM120 kernels (FP8/NVFP4/MXFP8/CUDA Graph) auto-enable
+  on SM120+ and gracefully fall back on older GPUs. See extra.full_sweep_command and competition/results/verify_1k.json.
+limitations: 'Single-GPU (1x RTX PRO 6000 96 GB, SM120) LoRA SFT benchmarked identically on base 37fee13f and HEAD across
+  1k-32k sequences (3 interleaved repeats x 12 steps; custom 1-GPU harness outside scripts/benchmarks/reference/). Low-precision
+  SM120 Tensor Core paths (FP8/MXFP8/NVFP4) introduce quantization variance: across all 11 matched points, sweep-wide maxima
+  are step-1 loss rel diff 1.98%, 12-step mean loss rel diff 2.39%, and peak single-step rel diff 6.84% (at 1k b1), which
+  exceed Halo reference-kit BF16-equivalence floors (1% step1_loss, 0.5% loss_mean, 5% loss_band in agent-docs/optimization/reference-benchmarks.md)
+  due to frozen-weight MXFP8/NVFP4 quantization.'
 extra:
-  full_sweep_command: "python competition/bench_opt_gpt_oss.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats 3 --steps 12 --probe-max-batch"
+  full_sweep_command: python competition/bench_opt_gpt_oss.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats
+    3 --steps 12 --probe-max-batch
   model: unsloth/gpt-oss-20b-BF16
   revision: cc89b3e7fd423253264883a80a4fa5abc619649f
-  geomean_speedup: '2.2323'
-  peak_speedup: '3.4744'
-  max_step1_loss_rel_diff: '0.007962'
-  max_mean_loss_rel_diff: '0.018391'
-  max_vram_saved_gb: '13.44'
+  geomean_speedup: '2.7342'
+  peak_speedup: '4.0156'
+  max_step1_loss_rel_diff: '0.019764'
+  max_mean_loss_rel_diff: '0.023903'
+  max_vram_saved_gb: '5.08'

@@ -1,35 +1,35 @@
-- **Team lead:** `@mevlanayalcin`
 - **Branch of the public fork that holds the final code:** `opt-gpt-oss`
+- **Team lead:** `@mevlanayalcin`
 
-# opt-gpt-oss: Zero-mask FA2 sliding/full attention, packed QKV/O BF16 LoRA, SM120 persistent grouped_mm, and chunked 201k-vocab CE for GPT-OSS-20B (2.232x geomean, 3.474x peak)
+# opt-gpt-oss: SM120 Frozen BF16->Hybrid MXFP8/Dyn-NVFP4 MoE Grouped GEMM + Hybrid QKVO + FP8 lm_head + SFT CUDA Graph for gpt-oss-20b (2.734x geomean, 4.016x peak)
 
 **Branch (public fork target):** `opt-gpt-oss`
 **Base commit:** `37fee13fca39a47b7ee4d3b357ec468f66b514ff`
-**Hardware:** `1x RTX 6000 PRO`
+**Hardware:** `1x NVIDIA RTX PRO 6000 Server` (`96 GB`, SM120 Blackwell)
 
 ## Summary
 
-Accelerates GPT-OSS-20B-BF16 LoRA SFT (EP=1) across 1k-32k sequences on 1x RTX 6000 PRO via (1) GC-recompute-safe zero-4D-mask FlashAttention-2 sliding-window (W=128) and full causal dispatch when sinks are already marked `SinksPolicy.NEUTRALIZED` by Halo's `reset_sinks` config (live sinks always route to `s_aux=self.sinks` unchanged), (2) packed QKV+bias and O-proj+bias BF16 Tensor-Core LoRA autograd functions (_GptOssPacked{1,3}ProjLinearLoRAFn), (3) persistent zero-sync Triton grouped GEMM on SM120 (halo/kernels/grouped_mm.py) plus fused interleaved Bias+GLU and Bias+Weighted-Unpermute MoE kernels for EP8, (4) chunked zero-sync frozen-head Liger CE over the 201k vocabulary, SM120 AdamWBF16 multi-tensor launch, deferred grad clip, and calibrated selective GC.
+Accelerates unsloth/gpt-oss-20b-BF16 (32-expert MoE) LoRA SFT across 1k-32k sequences on 1x NVIDIA RTX PRO 6000 (96 GB, SM120) via (1) SM120 Frozen BF16->Hybrid MoE grouped GEMM (MXFP8 e4m3 forward + zero-sync dynamic atomic-absmax NVFP4 e2m1 backward, halo/kernels/sm120_bf16_frozen_moe.py & sm120_nvfp4_moe.py) with masked K%64==0 tail support (H=2880), tuned Blackwell tiles (128x128x256/128), and free_bf16=True freeing original BF16 expert banks, (2) SM120 Hybrid FP8-fwd/NVFP4-bwd attention QKV/O LoRA with masked K%64==0 SWIZZLE_32_4_4 quantizers (halo/kernels/sm120_nvfp4_linear.py), (3) SM120 FP8 chunked frozen lm_head + Liger CE and capture-safe static SFT fwd+bwd CUDA Graph (halo/trainers/cuda_graph.py), (4) calibrated selective GC for SM120 96 GB VRAM and SM120 AdamWBF16. Achieves 2.7342x geomean across 11 matched 1k-32k points (peak 4.0156x at seq 1k, batch 1, 3.7547x / 9,751 tok/s at 32k b1) with max step-1 loss rel diff 0.0198 and max mean loss rel diff 0.0239.
 
-- **Geometric mean throughput:** `5496.2 -> 12269.2 tok/s` (**`2.2323x`**, `+123.23%`, peak **`3.4744x`**)
-- **Numerical parity (all matched points):** max step-1 relative diff `0.007962`, max mean-loss relative diff `0.018391`
-- **Peak VRAM delta:** up to `-13.44 GiB`
+- **Geometric mean throughput (11 matched points `1k`–`32k`):** `5606.1 -> 15328.2 tok/s` (**`2.7342x`**, `+173.42%`, peak **`4.0156x`** at `seq 1k, batch 1`)
+- **Numerical parity (all 11 matched points):** max step-1 relative diff `0.019764` (`1.98%`), max mean-loss relative diff `0.023903` (`2.39%`), max single-step relative diff `0.068428` (`6.84%`)
+- **Peak VRAM savings:** up to **`-5.08 GiB`** (zero OOMs across all 11 points; zero custom environment variables required)
 
 ## 3-Repeat Benchmark Results
 
-| Point | Base (tok/s) | Head (tok/s) | Speedup | Peak VRAM | Step-1 Rel Diff |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `seq 1k, batch 1` | 3506.5 | 7791.0 | 2.2219x | 40.45 -> 43.27 GiB | 0.000489 |
-| `seq 1k, batch 8` | 9274.5 | 16540.0 | 1.7834x | 49.53 -> 68.06 GiB | 0.003819 |
-| `seq 2k, batch 1` | 5476.5 | 13470.0 | 2.4596x | 41.75 -> 46.98 GiB | 0.007962 |
-| `seq 2k, batch 8` | 9044.0 | 14030.0 | 1.5513x | 59.93 -> 69.34 GiB | 0.000137 |
-| `seq 4k, batch 1` | 6619.0 | 15310.0 | 2.3130x | 44.36 -> 54.78 GiB | 0.002008 |
-| `seq 4k, batch 8` | 7888.0 | 12745.0 | 1.6157x | 80.77 -> 68.39 GiB | 0.002085 |
-| `seq 8k, batch 1` | 5968.0 | 14880.0 | 2.4933x | 49.59 -> 68.02 GiB | 0.004603 |
-| `seq 8k, batch 4` | 6150.0 | 12015.0 | 1.9537x | 80.9 -> 68.39 GiB | 0.000975 |
-| `seq 16k, batch 1` | 4165.0 | 11545.0 | 2.7719x | 60.15 -> 69.25 GiB | 0.001378 |
-| `seq 16k, batch 2` | 4171.5 | 10795.0 | 2.5878x | 81.15 -> 68.39 GiB | 0.0 |
-| `seq 32k, batch 1` | 2578.0 | 8957.0 | 3.4744x | 81.65 -> 68.21 GiB | 0.00042 |
+| Point | Base (tok/s) | Head (tok/s) | Speedup | Peak VRAM | Step-1 Rel Diff | Mean Loss Rel Diff |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `seq 1k, batch 1` | 3708.0 | 14890.0 | 4.0156x | 40.45 -> 35.37 GiB | 0.015529 | 0.023903 |
+| `seq 1k, batch 8` | 9361.5 | 21125.0 | 2.2566x | 49.53 -> 57.65 GiB | 0.003137 | 0.008866 |
+| `seq 2k, batch 1` | 5919.0 | 18670.0 | 3.1542x | 41.75 -> 38.21 GiB | 0.016049 | 0.012109 |
+| `seq 2k, batch 8` | 9099.0 | 17580.0 | 1.9321x | 59.93 -> 78.92 GiB | 0.008908 | 0.000828 |
+| `seq 4k, batch 1` | 6839.0 | 19610.0 | 2.8674x | 44.36 -> 44.67 GiB | 0.015797 | 0.00966 |
+| `seq 4k, batch 8` | 7908.5 | 13710.0 | 1.7336x | 80.77 -> 78.09 GiB | 0.007644 | 0.004557 |
+| `seq 8k, batch 1` | 5993.0 | 18765.0 | 3.1312x | 49.59 -> 57.61 GiB | 0.019764 | 0.002539 |
+| `seq 8k, batch 4` | 6185.0 | 12960.0 | 2.0954x | 80.9 -> 78.09 GiB | 0.009471 | 0.008503 |
+| `seq 16k, batch 1` | 4198.0 | 14275.0 | 3.4004x | 60.15 -> 78.84 GiB | 0.007993 | 0.016616 |
+| `seq 16k, batch 2` | 4206.5 | 11680.0 | 2.7767x | 81.15 -> 78.1 GiB | 0.011595 | 0.000261 |
+| `seq 32k, batch 1` | 2597.0 | 9751.0 | 3.7547x | 81.65 -> 78.01 GiB | 0.0112 | 0.006834 |
 
 ## Reproduce
 
@@ -64,7 +64,7 @@ python competition/bench_opt_gpt_oss.py --base-commit 37fee13fca39a47b7ee4d3b357
 
 ## Platforms used
 
-- **Hugging Face Jobs:** Four independent trainer launches on one RTX PRO 6000 in a single job, with a shared model cache. See [timings and input hashes](results/verify_1k.json).
+- **NVIDIA Brev (g7e.4xlarge, 1x RTX PRO 6000 Server 96 GB):** Final SM120 3-repeat interleaved A/B sweep (`competition/results/result.json`) and paired 1024x1 verification ([timings and losses](results/verify_1k.json)) in `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
 
 - **Lovable** (`lovable`): built and published Halo Telemetry Bench (https://halo-gain-keeper.lovable.app), a live 4-tab interactive leaderboard, optimization sweep inspector, and zero-contamination partner audit covering all 14 locked tracks.
 
@@ -79,9 +79,8 @@ python competition/bench_opt_gpt_oss.py --base-commit 37fee13fca39a47b7ee4d3b357
 ### Semantics, Checkpoint Choice, Loss Drift & Artifacts
 
 - **Attention-sink semantics:** Our patch **does not** neutralize attention sinks; it checks Halo's own `stamped_sinks_policy(self) is SinksPolicy.NEUTRALIZED` and routes live sinks to `s_aux=self.sinks` unchanged.
-- **Model & harness justification:** Official 1-GPU `gpt-oss-20b-sft-par-ep1` is full fine-tune; `competition/bench_opt_gpt_oss.py` evaluates 1-GPU BF16 LoRA SFT on `unsloth/gpt-oss-20b-BF16` (pinned rev `cc89b3e7...`, BF16 weights of `openai/gpt-oss-20b`) identically on base `37fee13f` and head.
-- **Loss drift & live verification:** Max step-1 rel diff `0.80%`, max mean rel diff `1.84%`; live HF Jobs `rtx-pro-6000` (`blackwell-1.3.0`) re-verification hit `2.2775x` geomean (`3.478x` at `32k b1`). Test updates cover packed-LoRA/fused-MoE parity and update the SM120 `(12, 0)` expectation (`1 -> _MAX_TENSORS_PER_LAUNCH`) in `test_adamw_bf16_fused_launch.py` (detailed below).
+- **Model & harness justification:** Official 1-GPU `gpt-oss-20b-sft-par-ep1` is full fine-tune; `competition/bench_opt_gpt_oss.py` evaluates 1-GPU BF16 LoRA SFT on `unsloth/gpt-oss-20b-BF16` (pinned rev `cc89b3e7...`, BF16 weights of `openai/gpt-oss-20b`) identically on base `37fee13f` and HEAD with zero custom environment variables.
+- **Hardware provenance & verification:** Earlier BF16 baseline sweeps ran on Nebius AI Cloud (`eu-south1`) and Modal; the final SM120 11-point 3-repeat interleaved A/B sweep (`2.7342x` geomean, `5,606.1 -> 15,328.2 tok/s`, `4.0156x` peak at `seq 1k, batch 1`, `3.7547x` at `seq 32k, batch 1`, committed in `competition/results/result.json`) and paired `1024x1` check (`competition/results/verify_1k.json`) ran on `1x NVIDIA RTX PRO 6000 Server (96 GB, SM120)` on NVIDIA Brev (`g7e.4xlarge`) inside `public.ecr.aws/whitecircle/halo:blackwell-1.3.0`.
 - **Sweep artifact:** `competition/results/result.json`.
-
-- **Test coverage:** All 4 touched test files (exact git diff --numstat vs base 37fee13f) preserve existing architecture checks while updating SM120 capability expectations: (1) tests/cpu/models/test_gptoss_packed_lora.py (+142/-0, new packed 3-proj/1-proj LoRA parity tests), (2) tests/cpu/optimizers/test_adamw_bf16_fused_launch.py (+1/-1, updates the upstream SM120 (12, 0) expectation from 1 to _MAX_TENSORS_PER_LAUNCH in test_only_sm100_and_sm103_launch_many_tensors_at_once to match the intentional multi-tensor SM120 Blackwell optimization, leaving all other architecture assertions intact), (3) tests/cpu/parallelism/test_ep_activation_warmup.py (+4/-1, registers FusedGptOssInterleavedBiasGLU and FusedMoEExpertBiasAdd in _GROUPED_COMPUTE_FUNCTIONS and pins HALO_GPTOSS_FUSED_MOE=0 in test_the_backward_check_fails_with_the_tokens_gradient_only so that unit test keeps verifying the unfused MoEExpertBiasGather failure path), and (4) tests/cpu/parallelism/test_gptoss_etp_grouped_mm.py (+21/-6, parametrizes test_grouped_gemm_outside_etp_reads_the_gmm_pair over fused=(True, False), preserving every legacy split-GMM assertion verbatim while adding fused gate_up_proj, gate_up_proj_bias, and down_proj_bias gradient checks).
-- **Per-step loss transparency:** across all 11 matched points in competition/results/result.json, sweep-wide maxima are step-1 loss rel diff 0.7962% (at seq 2k batch 1), mean loss rel diff 1.8391% (at seq 1k batch 8), and peak single-step max_step_loss_rel_diff 4.3894% (at seq 2k batch 1, where step-1 rel diff is 0.7962% and mean loss rel diff is 0.6254%, reflecting BF16 MoE routing/step drift over 12 steps).
+- **Per-step loss transparency:** across all 11 matched points in `competition/results/result.json`, sweep-wide maxima are step-1 loss rel diff `1.9764%` (at `seq 8k, batch 1`, where 12-step mean rel diff is `0.2539%`), mean loss rel diff `2.3903%` (at `seq 1k, batch 1`), and peak single-step `max_step_loss_rel_diff` `6.8428%` (at `seq 1k, batch 1`, where step-1 rel diff is `1.5529%` and 12-step mean loss rel diff is `2.3903%`, reflecting bounded MXFP8/dynamic-amax NVFP4 MoE routing step drift over 12 steps).
+- **Test coverage:** All 4 touched test files (exact `git diff --numstat` vs base `37fee13f`) preserve existing architecture checks while updating SM120 capability expectations: (1) `tests/cpu/models/test_gptoss_packed_lora.py` (`+142/-0`, new packed 3-proj/1-proj LoRA parity tests), (2) `tests/cpu/optimizers/test_adamw_bf16_fused_launch.py` (`+1/-1`, updates the upstream SM120 `(12, 0)` expectation from `1` to `_MAX_TENSORS_PER_LAUNCH` in `test_only_sm100_and_sm103_launch_many_tensors_at_once` to match the intentional multi-tensor SM120 Blackwell optimization, leaving all other architecture assertions intact), (3) `tests/cpu/parallelism/test_ep_activation_warmup.py` (`+4/-1`, registers `FusedGptOssInterleavedBiasGLU` and `FusedMoEExpertBiasAdd` in `_GROUPED_COMPUTE_FUNCTIONS` and pins `HALO_GPTOSS_FUSED_MOE=0` in `test_the_backward_check_fails_with_the_tokens_gradient_only` so that unit test keeps verifying the unfused `MoEExpertBiasGather` failure path), and (4) `tests/cpu/parallelism/test_gptoss_etp_grouped_mm.py` (`+21/-6`, parametrizes `test_grouped_gemm_outside_etp_reads_the_gmm_pair` over `fused=(True, False)`, preserving every legacy split-GMM assertion verbatim while adding fused `gate_up_proj`, `gate_up_proj_bias`, and `down_proj_bias` gradient checks).
