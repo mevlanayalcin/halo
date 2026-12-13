@@ -62,11 +62,32 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
         is_hip = getattr(_liger_ce, "is_hip", lambda: False)
 
         M, _H = h_valid.shape
-        V = weight.shape[0]
+        _pre_pack = getattr(weight, "_halo_sm120_fp8_head_pack", None) or (
+            getattr(weight._base, "_halo_sm120_fp8_head_pack", None) if weight._base is not None else None
+        )
+        V = int(_pre_pack[4]) if _pre_pack is not None else int(weight.shape[0])
         c_max = min(M, max(1, int(chunk_size)))
         h2 = h_valid.contiguous()
         t2 = targets_valid.contiguous()
-        logits_buf = torch.empty((c_max, V), device=h2.device, dtype=h2.dtype)
+        use_fp8_head = (
+            h2.is_cuda
+            and h2.dtype == torch.bfloat16
+            and h2.shape[1] % 16 == 0
+            and torch.cuda.get_device_capability(h2.device)[0] >= 12
+            and env_flag("HALO_SM120_FP8_HEAD", default=True)
+        )
+        V_pad = ((V + 15) // 16) * 16 if use_fp8_head else V
+        if use_fp8_head:
+            from halo.kernels.sm120_fp8_linear import quantize_rowwise_fp8
+            if _pre_pack is None:
+                with torch.no_grad():
+                    w_src = weight if V_pad == V else F.pad(weight, (0, 0, 0, V_pad - V))
+                    wf_q, wf_s = quantize_rowwise_fp8(w_src)
+                    wb_q, wb_s = quantize_rowwise_fp8(w_src.t().contiguous())
+                    _pre_pack = (wf_q.t(), wf_s.t().contiguous(), wb_q.t(), wb_s.t().contiguous(), V)
+                setattr(weight, "_halo_sm120_fp8_head_pack", _pre_pack)
+            wf_qt, wf_st, wb_qt, wb_st, _ = _pre_pack
+        logits_buf = torch.empty((c_max, V_pad), device=h2.device, dtype=h2.dtype)
         loss_1d = torch.zeros((c_max,), device=h2.device, dtype=torch.float32)
         dh = torch.empty_like(h2)
         dummy_acc = torch.empty((1,), device=h2.device, dtype=torch.float32)
@@ -86,10 +107,20 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
         for s in range(0, M, c_max):
             e = min(s + c_max, M)
             c_len = e - s
-            lc = logits_buf[:c_len]
+            lc_full = logits_buf[:c_len]
+            lc = lc_full[:, :V] if V_pad != V else lc_full
             tc = t2[s:e]
             loss_1d[:c_len].zero_()
-            torch.mm(h2[s:e], weight.T, out=lc)
+            if use_fp8_head and c_len % 16 == 0:
+                hq, hs = quantize_rowwise_fp8(h2[s:e])
+                torch._scaled_mm(hq, wf_qt, scale_a=hs, scale_b=wf_st, out_dtype=h2.dtype, out=lc_full)
+            elif use_fp8_head:
+                pad = (16 - (c_len % 16)) % 16
+                hp = F.pad(h2[s:e], (0, 0, 0, pad))
+                hq, hs = quantize_rowwise_fp8(hp)
+                lc_full.copy_(torch._scaled_mm(hq, wf_qt, scale_a=hs, scale_b=wf_st, out_dtype=h2.dtype)[:c_len])
+            else:
+                torch.mm(h2[s:e], weight.T, out=lc)
             liger_cross_entropy_kernel[(c_len,)](
                 X_ptr=lc,
                 X_stride=lc.stride(-2),
@@ -122,7 +153,20 @@ class _ChunkedFrozenHeadCESumFn(torch.autograd.Function):
                 num_warps=ce_num_warps,
             )
             total_loss = total_loss + loss_1d[:c_len].sum()
-            torch.mm(lc, weight, out=dh[s:e])
+            if use_fp8_head and c_len % 16 == 0:
+                if V_pad != V:
+                    lc_full[:, V:].zero_()
+                dlq, dls = quantize_rowwise_fp8(lc_full)
+                torch._scaled_mm(dlq, wb_qt, scale_a=dls, scale_b=wb_st, out_dtype=h2.dtype, out=dh[s:e])
+            elif use_fp8_head:
+                if V_pad != V:
+                    lc_full[:, V:].zero_()
+                pad = (16 - (c_len % 16)) % 16
+                lp = F.pad(lc_full, (0, 0, 0, pad))
+                dlq, dls = quantize_rowwise_fp8(lp)
+                dh[s:e].copy_(torch._scaled_mm(dlq, wb_qt, scale_a=dls, scale_b=wb_st, out_dtype=h2.dtype)[:c_len])
+            else:
+                torch.mm(lc, weight, out=dh[s:e])
 
         del logits_buf, loss_1d
         ctx.save_for_backward(dh)
@@ -159,7 +203,7 @@ def _fast_chunked_frozen_ce_sum(head, transform, kept_hidden, kept_targets, *, f
     if transform.logit_scale is not None:
         fused_h = fused_h * transform.logit_scale
     return _ChunkedFrozenHeadCESumFn.apply(
-        fused_h, head.weight.detach(), kept_targets, transform.softcap, LABEL_IGNORE_INDEX, min(M, chunk)
+        fused_h, head.weight, kept_targets, transform.softcap, LABEL_IGNORE_INDEX, min(M, chunk)
     )
 
 
@@ -176,6 +220,12 @@ def _compact_adaptive_head_ce_sum(
     """Compact ignored (-100) rows before lm_head, then dispatch to dense cuBLAS + LigerCE
     when the compacted logits plane fits within ``HALO_HEAD_DENSE_MAX_BYTES`` (default 1.5 GB)
     or to chunked ``fused_head_ce_sum`` on the compacted rows for long sequences."""
+    if torch.cuda.is_current_stream_capturing():
+        fast_loss = _fast_chunked_frozen_ce_sum(
+            head, transform, flat_hidden, flat_targets, frozen_head=frozen_head, return_token_accuracy=return_token_accuracy
+        )
+        if fast_loss is not None:
+            return fast_loss, None, int(flat_targets.numel())
     keep_idx = (flat_targets != LABEL_IGNORE_INDEX).nonzero(as_tuple=False).squeeze(-1)
     valid_count = int(keep_idx.numel())
     if valid_count == 0:
@@ -287,8 +337,10 @@ def _patch_gpt_oss_fused_head() -> None:
             output_router_logits if output_router_logits is not None else self.config.output_router_logits
         )
         if input_ids is not None:
+            _prepack_gptoss_sm120_weights(self, input_ids.device)
             apply_distributed_selective_gc(self, int(input_ids.numel()), input_ids.device)
         elif inputs_embeds is not None:
+            _prepack_gptoss_sm120_weights(self, inputs_embeds.device)
             apply_distributed_selective_gc(self, int(inputs_embeds.shape[0] * inputs_embeds.shape[1]), inputs_embeds.device)
         _sinks_neutralized = stamped_sinks_policy(self) is SinksPolicy.NEUTRALIZED
         _layers = getattr(self.model, "layers", ())
@@ -309,17 +361,21 @@ def _patch_gpt_oss_fused_head() -> None:
             and kwargs.get("cu_seq_lens_k") is None
             and _gptoss_has_fa2()
         ):
-            _pos_ok = position_ids is None or (
-                isinstance(position_ids, torch.Tensor)
-                and position_ids.ndim == 2
-                and (
-                    position_ids.shape[1] <= 1
-                    or (
-                        bool((position_ids[:, 0] == 0).all())
-                        and bool((position_ids[:, 1:] == position_ids[:, :-1] + 1).all())
+            if torch.cuda.is_current_stream_capturing():
+                _pos_ok = bool(getattr(self, "_halo_last_pos_ok", position_ids is None))
+            else:
+                _pos_ok = position_ids is None or (
+                    isinstance(position_ids, torch.Tensor)
+                    and position_ids.ndim == 2
+                    and (
+                        position_ids.shape[1] <= 1
+                        or (
+                            bool((position_ids[:, 0] == 0).all())
+                            and bool((position_ids[:, 1:] == position_ids[:, :-1] + 1).all())
+                        )
                     )
                 )
-            )
+                self._halo_last_pos_ok = _pos_ok
             _mask_ok = attention_mask is None or (
                 isinstance(attention_mask, torch.Tensor)
                 and attention_mask.ndim == 2
@@ -445,6 +501,86 @@ def _gptoss_extract_vanilla_lora(mod):
     return base, a, b, s
 
 
+def _sm120_gptoss_enabled(device: torch.device) -> bool:
+    if device.type != "cuda":
+        return False
+    if torch.cuda.get_device_capability(device)[0] < 12:
+        return False
+    if not env_flag("HALO_GPTOSS_SM120", default=True):
+        return False
+    from halo.kernels.sm120_fp8_linear import sm120_fp8_linear_enabled
+    from halo.kernels.sm120_nvfp4_linear import sm120_nvfp4_linear_enabled
+    return sm120_fp8_linear_enabled() and sm120_nvfp4_linear_enabled()
+
+
+def _prepack_gptoss_sm120_weights(model: torch.nn.Module, device: torch.device) -> bool:
+    """Pre-pack frozen GptOss MoE experts (NVFP4/MXFP8), QKV/O (Hybrid FP8/NVFP4), & FP8 lm_head; free BF16 copies."""
+    if not _sm120_gptoss_enabled(device):
+        return False
+    if getattr(model, "_halo_gptoss_sm120_prepacked", False):
+        return True
+    model._halo_gptoss_sm120_prepacked = True
+    from halo.kernels.sm120_bf16_frozen_moe import get_or_pack_bf16_experts, sm120_bf16_frozen_moe_enabled
+    from halo.kernels.sm120_fp8_linear import quantize_rowwise_fp8
+    from halo.kernels.sm120_nvfp4_linear import get_or_pack_hybrid_weight
+
+    n_moe = 0
+    n_lin = 0
+    with torch.no_grad():
+        layers = getattr(getattr(model, "model", model), "layers", ())
+        for layer in layers:
+            attn = getattr(layer, "self_attn", None)
+            if attn is not None:
+                lq = _gptoss_extract_vanilla_lora(getattr(attn, "q_proj", None))
+                lk = _gptoss_extract_vanilla_lora(getattr(attn, "k_proj", None))
+                lv = _gptoss_extract_vanilla_lora(getattr(attn, "v_proj", None))
+                if lq is not None and lk is not None and lv is not None:
+                    pk = _gptoss_pack_frozen_weights(attn, "_halo_qkv_packed", (lq[0], lk[0], lv[0]))
+                    if pk is not None:
+                        w_qkv = pk[0]
+                        if w_qkv.dtype == torch.bfloat16 and w_qkv.shape[0] % 16 == 0 and w_qkv.shape[1] % 16 == 0:
+                            get_or_pack_hybrid_weight(w_qkv, free_bf16=True)
+                            n_lin += 1
+                lo = _gptoss_extract_vanilla_lora(getattr(attn, "o_proj", None))
+                if lo is not None:
+                    ow = lo[0].weight
+                    if ow.dtype == torch.bfloat16 and ow.shape[0] % 16 == 0 and ow.shape[1] % 16 == 0:
+                        get_or_pack_hybrid_weight(ow, free_bf16=True)
+                        n_lin += 1
+            if sm120_bf16_frozen_moe_enabled():
+                mlp = getattr(layer, "mlp", None)
+                if mlp is not None:
+                    for attr in ("gate_up_proj", "down_proj"):
+                        w = getattr(mlp, attr, None)
+                        if isinstance(w, torch.Tensor) and not w.requires_grad and w.ndim == 3 and w.dtype == torch.bfloat16:
+                            if get_or_pack_bf16_experts(w, free_bf16=True) is not None:
+                                n_moe += 1
+        lm_head = getattr(model, "lm_head", None)
+        if lm_head is not None and getattr(lm_head, "weight", None) is not None and not lm_head.weight.requires_grad:
+            hw = lm_head.weight
+            if getattr(hw, "_halo_sm120_fp8_head_pack", None) is None and hw.dtype == torch.bfloat16 and hw.shape[1] % 16 == 0:
+                V = int(hw.shape[0])
+                Vp = ((V + 15) // 16) * 16
+                w_src = hw if Vp == V else F.pad(hw, (0, 0, 0, Vp - V))
+                wfq, wfs = quantize_rowwise_fp8(w_src)
+                wbq, wbs = quantize_rowwise_fp8(w_src.t().contiguous())
+                pack = (wfq.t(), wfs.t().contiguous(), wbq.t(), wbs.t().contiguous(), V)
+                del w_src
+                _emb_w = None
+                try:
+                    _emb_m = model.get_input_embeddings() if hasattr(model, "get_input_embeddings") else None
+                    _emb_w = getattr(_emb_m, "weight", None)
+                except Exception:
+                    _emb_w = None
+                _is_tied = (_emb_w is not None and _emb_w.untyped_storage().data_ptr() == hw.untyped_storage().data_ptr())
+                if hw._base is None and not _is_tied:
+                    hw.untyped_storage().resize_(0)
+                setattr(hw, "_halo_sm120_fp8_head_pack", pack)
+                n_lin += 1
+    torch.cuda.empty_cache()
+    return True
+
+
 def _gptoss_pack_frozen_weights(owner, attr: str, bases: tuple[torch.nn.Linear, ...]):
     in_dim = bases[0].weight.shape[1]
     dtype = bases[0].weight.dtype
@@ -463,7 +599,11 @@ def _gptoss_pack_frozen_weights(owner, attr: str, bases: tuple[torch.nn.Linear, 
         w_cached, b_cached = cached
         w_ok = (
             w_cached.shape == (total_out, in_dim)
-            and w_cached.data_ptr() == bases[0].weight.data_ptr()
+            and (
+                w_cached.data_ptr() == bases[0].weight.data_ptr()
+                or getattr(w_cached, "_halo_sm120_hybrid_pack", None) is not None
+                or getattr(w_cached, "_halo_sm120_fp8_pack", None) is not None
+            )
             and w_cached.dtype == dtype
             and w_cached.device == device
         )
@@ -671,21 +811,39 @@ def _patch_gpt_oss_attention() -> None:
             packed = _gptoss_pack_frozen_weights(self, "_halo_qkv_packed", (bq, bk, bv))
             if packed is not None:
                 w_qkv, b_qkv, widths_qkv = packed
-                q_lin, k_lin, v_lin = _GptOssPacked3ProjLinearLoRAFn.apply(
-                    hidden_states,
-                    w_qkv,
-                    b_qkv,
-                    widths_qkv,
-                    aq.weight,
-                    ak.weight,
-                    av.weight,
-                    bq_b.weight,
-                    bk_b.weight,
-                    bv_b.weight,
-                    sq,
-                    sk,
-                    sv,
-                )
+                if (
+                    _sm120_gptoss_enabled(hidden_states.device)
+                    and hidden_states.dtype == torch.bfloat16
+                    and w_qkv.shape[0] % 16 == 0
+                    and w_qkv.shape[1] % 16 == 0
+                    and (b_qkv is None or not b_qkv.requires_grad)
+                ):
+                    from halo.kernels.sm120_nvfp4_linear import sm120_qkvg_with_lora
+                    dq_w, dk_w, dv_w = widths_qkv
+                    qkv_out = sm120_qkvg_with_lora(
+                        hidden_states, w_qkv, (dq_w, dk_w, dv_w, 0),
+                        aq.weight, bq_b.weight, sq, ak.weight, bk_b.weight, sk, av.weight, bv_b.weight, sv,
+                        dropout_p=0.0, free_bf16=True, use_hybrid=True,
+                    )
+                    if b_qkv is not None:
+                        qkv_out = qkv_out + b_qkv
+                    q_lin, k_lin, v_lin = qkv_out.split(widths_qkv, dim=-1)
+                else:
+                    q_lin, k_lin, v_lin = _GptOssPacked3ProjLinearLoRAFn.apply(
+                        hidden_states,
+                        w_qkv,
+                        b_qkv,
+                        widths_qkv,
+                        aq.weight,
+                        ak.weight,
+                        av.weight,
+                        bq_b.weight,
+                        bk_b.weight,
+                        bv_b.weight,
+                        sq,
+                        sk,
+                        sv,
+                    )
             else:
                 q_lin = self.q_proj(hidden_states)
                 k_lin = self.k_proj(hidden_states)
@@ -746,9 +904,23 @@ def _patch_gpt_oss_attention() -> None:
 
         if lo is not None:
             bo, ao, bo_b, so = lo
-            attn_output = _GptOssPacked1ProjLinearLoRAFn.apply(
-                attn_output, bo.weight, bo.bias, ao.weight, bo_b.weight, so
-            )
+            if (
+                _sm120_gptoss_enabled(attn_output.device)
+                and attn_output.dtype == torch.bfloat16
+                and bo.weight.shape[0] % 16 == 0
+                and bo.weight.shape[1] % 16 == 0
+                and (bo.bias is None or not bo.bias.requires_grad)
+            ):
+                from halo.kernels.sm120_nvfp4_linear import sm120_hybrid_frozen_lora
+                attn_output = sm120_hybrid_frozen_lora(
+                    attn_output, bo.weight, ao.weight, bo_b.weight, so, free_bf16=True, dropout_p=0.0
+                )
+                if bo.bias is not None:
+                    attn_output = attn_output + bo.bias
+            else:
+                attn_output = _GptOssPacked1ProjLinearLoRAFn.apply(
+                    attn_output, bo.weight, bo.bias, ao.weight, bo_b.weight, so
+                )
         else:
             attn_output = self.o_proj(attn_output)
         return attn_output, attn_weights
