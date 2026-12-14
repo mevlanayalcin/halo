@@ -8,147 +8,253 @@
       "label": "seq 1k, batch 1",
       "seq": 1024,
       "batch": 1,
-      "baseline": 2231.5,
-      "value": 10255.0,
+      "repeats": 3,
+      "base_runs": [
+        2204.5,
+        2199.0,
+        2196.0
+      ],
+      "head_runs": [
+        7288.0,
+        7281.5,
+        7283.0
+      ],
+      "baseline": 2199.0,
+      "value": 7283.0,
       "base_oom": false,
       "head_oom": false,
       "base_gb": 50.53,
-      "head_gb": 36.61,
-      "speedup": 4.5956,
-      "step1_loss_rel_diff": 0.009967,
-      "max_step_loss_rel_diff": 0.03903,
-      "mean_loss_rel_diff": 0.019988
+      "head_gb": 55.32,
+      "speedup": 3.312,
+      "step1_loss_rel_diff": 0.005814,
+      "max_step_loss_rel_diff": 0.020891,
+      "mean_loss_rel_diff": 0.00762
     },
     {
       "label": "seq 1k, batch 8",
       "seq": 1024,
       "batch": 8,
-      "baseline": 6158.5,
-      "value": 14010.0,
+      "repeats": 3,
+      "base_runs": [
+        6158.0,
+        6159.0,
+        6160.0
+      ],
+      "head_runs": [
+        10190.0,
+        10190.0,
+        10185.0
+      ],
+      "baseline": 6159.0,
+      "value": 10190.0,
       "base_oom": false,
       "head_oom": false,
       "base_gb": 65.82,
-      "head_gb": 74.19,
-      "speedup": 2.2749,
-      "step1_loss_rel_diff": 0.004422,
-      "max_step_loss_rel_diff": 0.020133,
-      "mean_loss_rel_diff": 0.001766
+      "head_gb": 76.85,
+      "speedup": 1.6545,
+      "step1_loss_rel_diff": 0.000105,
+      "max_step_loss_rel_diff": 0.014392,
+      "mean_loss_rel_diff": 0.001608
     },
     {
       "label": "seq 2k, batch 1",
       "seq": 2048,
       "batch": 1,
-      "baseline": 3098.0,
-      "value": 11270.0,
+      "repeats": 3,
+      "base_runs": [
+        3108.0,
+        3090.0,
+        3113.0
+      ],
+      "head_runs": [
+        8844.5,
+        8823.0,
+        8821.0
+      ],
+      "baseline": 3108.0,
+      "value": 8823.0,
       "base_oom": false,
       "head_oom": false,
       "base_gb": 52.72,
-      "head_gb": 41.61,
-      "speedup": 3.6378,
-      "step1_loss_rel_diff": 0.003387,
-      "max_step_loss_rel_diff": 0.023287,
-      "mean_loss_rel_diff": 0.007573
+      "head_gb": 61.68,
+      "speedup": 2.8388,
+      "step1_loss_rel_diff": 0.00508,
+      "max_step_loss_rel_diff": 0.024481,
+      "mean_loss_rel_diff": 0.002059
     },
     {
       "label": "seq 2k, batch 8",
       "seq": 2048,
       "batch": 8,
-      "baseline": 5310.5,
-      "value": 10700.0,
+      "repeats": 3,
+      "base_runs": [
+        5308.5,
+        5308.0,
+        5307.0
+      ],
+      "head_runs": [
+        8866.5,
+        8863.0,
+        8871.5
+      ],
+      "baseline": 5308.0,
+      "value": 8866.5,
       "base_oom": false,
       "head_oom": false,
       "base_gb": 83.32,
-      "head_gb": 86.92,
-      "speedup": 2.0149,
-      "step1_loss_rel_diff": 0.003057,
-      "max_step_loss_rel_diff": 0.064889,
-      "mean_loss_rel_diff": 0.017955
+      "head_gb": 83.48,
+      "speedup": 1.6704,
+      "step1_loss_rel_diff": 0.001476,
+      "max_step_loss_rel_diff": 0.018334,
+      "mean_loss_rel_diff": 0.000453
     },
     {
       "label": "seq 4k, batch 1",
       "seq": 4096,
       "batch": 1,
-      "baseline": 3036.5,
-      "value": 12850.0,
+      "repeats": 3,
+      "base_runs": [
+        3076.0,
+        3037.0,
+        3062.0
+      ],
+      "head_runs": [
+        10535.0,
+        10545.0,
+        10530.0
+      ],
+      "baseline": 3062.0,
+      "value": 10535.0,
       "base_oom": false,
       "head_oom": false,
       "base_gb": 57.1,
-      "head_gb": 52.38,
-      "speedup": 4.2318,
-      "step1_loss_rel_diff": 0.018639,
-      "max_step_loss_rel_diff": 0.202334,
-      "mean_loss_rel_diff": 0.02649
+      "head_gb": 74.81,
+      "speedup": 3.4406,
+      "step1_loss_rel_diff": 0.000932,
+      "max_step_loss_rel_diff": 0.037105,
+      "mean_loss_rel_diff": 0.00889
     },
     {
       "label": "seq 4k, batch 4",
       "seq": 4096,
       "batch": 4,
-      "baseline": 3656.0,
-      "value": 10115.0,
+      "repeats": 3,
+      "base_runs": [
+        3653.0,
+        3652.5,
+        3654.5
+      ],
+      "head_runs": [
+        8439.0,
+        8441.5,
+        8442.5
+      ],
+      "baseline": 3653.0,
+      "value": 8441.5,
       "base_oom": false,
       "head_oom": false,
       "base_gb": 83.35,
-      "head_gb": 86.99,
-      "speedup": 2.7667,
-      "step1_loss_rel_diff": 0.038429,
-      "max_step_loss_rel_diff": 0.033846,
-      "mean_loss_rel_diff": 0.008781
+      "head_gb": 81.3,
+      "speedup": 2.3108,
+      "step1_loss_rel_diff": 0.000312,
+      "max_step_loss_rel_diff": 0.06073,
+      "mean_loss_rel_diff": 0.016749
     },
     {
       "label": "seq 8k, batch 1",
       "seq": 8192,
       "batch": 1,
-      "baseline": 2314.5,
-      "value": 11540.0,
+      "repeats": 3,
+      "base_runs": [
+        2313.0,
+        2314.0,
+        2312.5
+      ],
+      "head_runs": [
+        8631.0,
+        8632.5,
+        8633.0
+      ],
+      "baseline": 2313.0,
+      "value": 8632.5,
       "base_oom": false,
       "head_oom": false,
       "base_gb": 65.9,
-      "head_gb": 74.16,
-      "speedup": 4.986,
-      "step1_loss_rel_diff": 0.008729,
-      "max_step_loss_rel_diff": 0.029643,
-      "mean_loss_rel_diff": 0.004065
+      "head_gb": 77.06,
+      "speedup": 3.7322,
+      "step1_loss_rel_diff": 0.0,
+      "max_step_loss_rel_diff": 0.03043,
+      "mean_loss_rel_diff": 0.011315
     },
     {
       "label": "seq 8k, batch 2",
       "seq": 8192,
       "batch": 2,
-      "baseline": 2405.0,
-      "value": 9359.0,
+      "repeats": 3,
+      "base_runs": [
+        2403.5,
+        2403.0,
+        2404.5
+      ],
+      "head_runs": [
+        7869.0,
+        7868.5,
+        7873.0
+      ],
+      "baseline": 2403.5,
+      "value": 7869.0,
       "base_oom": false,
       "head_oom": false,
       "base_gb": 83.43,
-      "head_gb": 87.13,
-      "speedup": 3.8915,
-      "step1_loss_rel_diff": 0.003846,
-      "max_step_loss_rel_diff": 0.0278,
-      "mean_loss_rel_diff": 0.014565
+      "head_gb": 80.81,
+      "speedup": 3.274,
+      "step1_loss_rel_diff": 0.000962,
+      "max_step_loss_rel_diff": 0.017758,
+      "mean_loss_rel_diff": 0.004366
     },
     {
       "label": "seq 16k, batch 1",
       "seq": 16384,
       "batch": 1,
-      "baseline": 1402.0,
-      "value": 8222.0,
+      "repeats": 3,
+      "base_runs": [
+        1401.0,
+        1401.0,
+        1404.0
+      ],
+      "head_runs": [
+        7012.0,
+        7008.0,
+        7009.0
+      ],
+      "baseline": 1401.0,
+      "value": 7009.0,
       "base_oom": false,
       "head_oom": false,
       "base_gb": 83.58,
-      "head_gb": 87.33,
-      "speedup": 5.8645,
-      "step1_loss_rel_diff": 0.006796,
-      "max_step_loss_rel_diff": 0.125386,
-      "mean_loss_rel_diff": 0.02751
+      "head_gb": 81.01,
+      "speedup": 5.0029,
+      "step1_loss_rel_diff": 0.000971,
+      "max_step_loss_rel_diff": 0.065061,
+      "mean_loss_rel_diff": 0.014965
     },
     {
       "label": "seq 16k, batch 2",
       "seq": 16384,
       "batch": 2,
+      "repeats": 3,
+      "base_runs": [],
+      "head_runs": [
+        6677.0,
+        6677.0,
+        6676.0
+      ],
       "baseline": null,
-      "value": 7319.5,
+      "value": 6677.0,
       "base_oom": true,
       "head_oom": false,
       "base_gb": null,
-      "head_gb": 90.44,
+      "head_gb": 83.55,
       "speedup": null,
       "step1_loss_rel_diff": null,
       "max_step_loss_rel_diff": null,
@@ -158,17 +264,24 @@
       "label": "seq 32k, batch 1",
       "seq": 32768,
       "batch": 1,
+      "repeats": 3,
+      "base_runs": [],
+      "head_runs": [
+        5471.0,
+        5469.5,
+        5470.5
+      ],
       "baseline": null,
-      "value": 5953.0,
+      "value": 5470.5,
       "base_oom": true,
       "head_oom": false,
       "base_gb": null,
-      "head_gb": 90.83,
+      "head_gb": 84.12,
       "speedup": null,
       "step1_loss_rel_diff": null,
       "max_step_loss_rel_diff": null,
       "mean_loss_rel_diff": null
     }
   ],
-  "geomean_speedup": 3.6021
+  "geomean_speedup": 2.8557
 }
