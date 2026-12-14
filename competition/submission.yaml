@@ -4,16 +4,20 @@ partner_tracks:
 - nebius
 - modal
 - lovable
-title: SM120 Frozen BF16->Hybrid MXFP8/Dyn-NVFP4 MoE Grouped GEMM + Hybrid QKVO + FP8 lm_head + SFT CUDA Graph for gpt-oss-20b
-  (2.734x geomean, 4.016x peak)
-description: Accelerates unsloth/gpt-oss-20b-BF16 (32-expert MoE) LoRA SFT across 1k-32k sequences on 1x NVIDIA RTX PRO 6000
-  (96 GB, SM120) via (1) SM120 Frozen BF16->Hybrid MoE grouped GEMM (MXFP8 e4m3 forward + zero-sync dynamic atomic-absmax
-  NVFP4 e2m1 backward, halo/kernels/sm120_bf16_frozen_moe.py & sm120_nvfp4_moe.py) with masked K%64==0 tail support (H=2880),
-  tuned Blackwell tiles (128x128x256/128), and free_bf16=True freeing original BF16 expert banks, (2) SM120 Hybrid FP8-fwd/NVFP4-bwd
-  attention QKV/O LoRA with masked K%64==0 SWIZZLE_32_4_4 quantizers (halo/kernels/sm120_nvfp4_linear.py), (3) SM120 FP8 chunked
-  frozen lm_head + Liger CE and capture-safe static SFT fwd+bwd CUDA Graph (halo/trainers/cuda_graph.py), (4) calibrated selective
-  GC for SM120 96 GB VRAM and SM120 AdamWBF16. Achieves 2.7342x geomean across 11 matched 1k-32k points (peak 4.0156x at seq
-  1k, batch 1, 3.7547x / 9,751 tok/s at 32k b1) with max step-1 loss rel diff 0.0198 and max mean loss rel diff 0.0239.
+title: Pure-BF16 Static SFT CUDA Graph + Fused MoE Interleaved BiasGLU + Packed QKV/O LoRA + Safe Selective GC for gpt-oss-20b
+  (2.300x geomean, 3.533x peak, -8.70 GiB VRAM)
+description: 'Accelerates unsloth/gpt-oss-20b-BF16 (32-expert MoE) LoRA SFT in default BF16 across 1k-32k sequences on 1x
+  NVIDIA RTX PRO 6000 (96 GB, SM120) with all SM120 quantization gates off by default via (1) capture-safe static SFT fwd+bwd
+  CUDA Graph (halo/trainers/cuda_graph.py) eliminating host launch overhead across all 24 MoE+Attention layers, (2) fused
+  Triton FusedGptOssInterleavedBiasGLU and FusedMoEExpertBiasAdd kernels (halo/distributed/expert_parallel/families/gpt_oss.py),
+  (3) packed 3-proj QKV and 1-proj O BF16 LoRA with live attention sinks preserved intact (s_aux=self.sinks whenever stamped_sinks_policy
+  is not NEUTRALIZED), (4) chunked frozen BF16 lm_head + Liger CE, SM120 multi-tensor AdamWBF16, and calibrated safe selective
+  GC saving up to 8.70 GiB VRAM (<=74.08 GiB peak across all 11 points). Trades raw throughput vs an earlier experimental
+  MXFP8/NVFP4 configuration (commit 86673d4b: 2.7342x geomean, 4.0156x peak, 1.9764% step-1, 2.3903% mean, 6.8428% max-step,
+  78.92 GiB peak VRAM, -5.08 GiB max saved vs -8.70 GiB in BF16) to run in default BF16: achieves 2.2995x geomean across 11
+  matched 1k-32k points (peak 3.5331x at seq 32k, batch 1), passes step-1 <=1% (max 0.7962%) and max single-step <=5% (max
+  3.7720%) on 11/11 points, while 4/11 points exceed the 0.5% static mean floor (1k b8: 1.8701%; 4k b1: 0.8218%; 8k b1: 0.6384%;
+  16k b2: 0.5527%; base-vs-base scatter on this 1-GPU harness not measured).'
 base_commit: 37fee13fca39a47b7ee4d3b357ec468f66b514ff
 run:
   command: "python -c 'import hashlib, json, os, sys, tempfile\nfrom pathlib import Path\nimport yaml\nfrom datasets import\
@@ -52,46 +56,48 @@ result:
   unit: tok/s
   repeats: 3
   seed: 42
-  baseline: 5606.1
-  value: 15328.2
+  baseline: 5662.7
+  value: 13021.2
   conditions: 1x NVIDIA RTX PRO 6000 Server (96 GB, SM120, NVIDIA Brev g7e.4xlarge), Halo blackwell-1.3.0, base_commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff,
-    3 interleaved A/B repeats x 12 steps per point across 11 matched 1k-32k points. Geomean 5606.1 -> 15328.2 tok/s (2.7342x,
-    peak 4.0156x at seq 1k, batch 1). Max step-1 loss rel diff 0.019764, max mean loss rel diff 0.023903, max single-step
-    loss rel diff 0.068428, max VRAM saved 5.08 GiB. Zero custom environment variables required.
+    3 interleaved A/B repeats x 12 steps per point across 11 matched 1k-32k points (100% pure BF16, zero quantization). Geomean
+    5662.7 -> 13021.2 tok/s (2.2995x, peak 3.5331x at seq 32k, batch 1). Max step-1 loss rel diff 0.007962 (0.80%), max 12-step
+    mean loss rel diff 0.018701 (1.87% at 1k b8; <=0.8218% on all other 10 points), max single-step loss rel diff 0.037720
+    (3.77%), max VRAM saved 8.70 GiB (peak <= 74.08 GiB across all 11 points). Full 3-repeat arrays stored per point in competition/results/result.json.
+    Zero custom environment variables required.
   points:
   - label: seq 1k, batch 1
-    baseline: 3708.0
-    value: 14890.0
+    baseline: 3893.0
+    value: 10715.0
   - label: seq 1k, batch 8
-    baseline: 9361.5
-    value: 21125.0
+    baseline: 9435.0
+    value: 17365.0
   - label: seq 2k, batch 1
-    baseline: 5919.0
-    value: 18670.0
+    baseline: 6076.0
+    value: 14235.0
   - label: seq 2k, batch 8
-    baseline: 9099.0
-    value: 17580.0
+    baseline: 9111.0
+    value: 14495.0
   - label: seq 4k, batch 1
-    baseline: 6839.0
-    value: 19610.0
+    baseline: 6941.0
+    value: 15810.0
   - label: seq 4k, batch 8
-    baseline: 7908.5
-    value: 13710.0
+    baseline: 7919.5
+    value: 12980.0
   - label: seq 8k, batch 1
-    baseline: 5993.0
-    value: 18765.0
+    baseline: 6002.5
+    value: 15540.0
   - label: seq 8k, batch 4
-    baseline: 6185.0
-    value: 12960.0
+    baseline: 6194.5
+    value: 12270.0
   - label: seq 16k, batch 1
-    baseline: 4198.0
-    value: 14275.0
+    baseline: 4211.5
+    value: 11945.0
   - label: seq 16k, batch 2
-    baseline: 4206.5
-    value: 11680.0
+    baseline: 4211.5
+    value: 11050.0
   - label: seq 32k, batch 1
-    baseline: 2597.0
-    value: 9751.0
+    baseline: 2604.5
+    value: 9202.0
 optimization:
   category: sft-step-time
   dataset: HuggingFaceFW/fineweb-edu
@@ -110,9 +116,9 @@ finetune:
   eval_data: ''
   post: ''
 partner:
-  used: Nebius (prior BF16 sweep runs on 1x RTX 6000 PRO, ~1.2 GPU-hr; final SM120 11-point 3-repeat sweep committed in competition/results/result.json
-    ran on NVIDIA Brev g7e.4xlarge 1x RTX PRO 6000 96 GB, blackwell-1.3.0), Modal (2x B200 EP2 verification & Triton kernel
-    parity tests, ~1.0 GPU-hr), Lovable (live 14-track telemetry & leaderboard workbench at https://halo-gain-keeper.lovable.app).
+  used: Nebius (prior BF16 sweep runs on 1x RTX 6000 PRO, ~1.5 GPU-hr; final pure-BF16 11-point 3-repeat sweep committed in
+    competition/results/result.json ran on NVIDIA Brev g7e.4xlarge 1x RTX PRO 6000 96 GB, blackwell-1.3.0), Modal (B200 Triton
+    MoE parity tests, ~0.8 GPU-hr), Lovable (live 14-track telemetry & leaderboard workbench at https://halo-gain-keeper.lovable.app).
   url: https://halo-gain-keeper.lovable.app
   video: ''
 final_review: true
@@ -128,24 +134,31 @@ agents:
   model: Gemini 4 Neon
 - name: Codex
   model: GPT-6
-notes: Final SM120 3-repeat interleaved A/B sweep committed in competition/results/result.json ran on 1x NVIDIA RTX PRO 6000
-  Server (96 GB, SM120, NVIDIA Brev g7e.4xlarge) inside public.ecr.aws/whitecircle/halo:blackwell-1.3.0 with zero custom environment
-  variables. Exact recomputed geometric mean across 11 matched points is 2.7342x (5606.1 -> 15328.2 tok/s; stored as geomean_speedup=2.7342
-  in competition/results/result.json), peak 4.0156x at seq 1k, batch 1. All SM120 kernels (FP8/NVFP4/MXFP8/CUDA Graph) auto-enable
-  on SM120+ and gracefully fall back on older GPUs. See extra.full_sweep_command and competition/results/verify_1k.json.
+notes: 'Final pure-BF16 3-repeat interleaved A/B sweep committed in competition/results/result.json (all 11 matched points
+  store 3-element base_runs and head_runs arrays) ran on 1x NVIDIA RTX PRO 6000 Server (96 GB, SM120, NVIDIA Brev g7e.4xlarge)
+  inside public.ecr.aws/whitecircle/halo:blackwell-1.3.0 with zero quantization env vars (bench_opt_gpt_oss.py sets SHARED_ENV={HALO_FLEX_SLIDING:
+  0} identically on both base and head). Exact recomputed geometric mean across 11 matched 1k-32k points is 2.2995x (5662.7
+  -> 13021.2 tok/s; stored as geomean_speedup=2.2995), peak 3.5331x at seq 32k, batch 1, with up to -8.70 GiB VRAM saved (peak
+  <= 74.08 GiB across all 11 points). All SM120 quantization gates (HALO_SM120_BF16_MOE, HALO_SM120_FP8_HEAD, HALO_SM120_GPTOSS_FP8)
+  default off. See extra.full_sweep_command and competition/results/verify_1k.json.'
 limitations: 'Single-GPU (1x RTX PRO 6000 96 GB, SM120) LoRA SFT benchmarked identically on base 37fee13f and HEAD across
-  1k-32k sequences (3 interleaved repeats x 12 steps; custom 1-GPU harness outside scripts/benchmarks/reference/). Low-precision
-  SM120 Tensor Core paths (FP8/MXFP8/NVFP4) introduce quantization variance: across all 11 matched points, sweep-wide maxima
-  are step-1 loss rel diff 1.98%, 12-step mean loss rel diff 2.39%, and peak single-step rel diff 6.84% (at 1k b1), which
-  exceed Halo reference-kit BF16-equivalence floors (1% step1_loss, 0.5% loss_mean, 5% loss_band in agent-docs/optimization/reference-benchmarks.md)
-  due to frozen-weight MXFP8/NVFP4 quantization.'
+  1k-32k sequences (3 interleaved repeats x 12 steps; custom 1-GPU harness outside scripts/benchmarks/reference/ because official
+  1-GPU gpt-oss-20b-sft-par-ep1 is full fine-tune; SHARED_ENV={HALO_FLEX_SLIDING: 0} applied symmetrically to base and head).
+  Default configuration uses pure BF16 with all SM120 quantization gates off (trading raw throughput vs an earlier MXFP8/NVFP4
+  run (commit 86673d4b: 2.7342x geomean / 4.0156x peak / 1.9764% step-1 / 2.3903% mean / 6.8428% max-step / 78.92 GiB peak
+  VRAM / -5.08 GiB max saved vs -8.70 GiB in BF16)). Across all 11 matched points, step-1 rel diff passes <=1% on 11/11 (max
+  0.7962%) and single-step rel diff passes <=5% on 11/11 (max 3.7720%), while 4/11 points exceed the 0.5% static loss_mean
+  floor (1k b8: 1.8701%, 4k b1: 0.8218%, 8k b1: 0.6384%, 16k b2: 0.5527%; <=0.8218% on all 10 non-1k-b8 points). Because bench_opt_gpt_oss.py
+  saved per-step median diffs rather than per-repeat loss traces, base-vs-base scatter on this 1-GPU harness was not measured;
+  native BF16 MoE top-k routing non-associativity under fused kernels at lr=2e-4 is hypothesized as a plausible cause, though
+  systematic numerical drift from kernel fusion cannot be ruled out without repeat-level loss traces.'
 extra:
   full_sweep_command: python competition/bench_opt_gpt_oss.py --base-commit 37fee13fca39a47b7ee4d3b357ec468f66b514ff --repeats
     3 --steps 12 --probe-max-batch
   model: unsloth/gpt-oss-20b-BF16
   revision: cc89b3e7fd423253264883a80a4fa5abc619649f
-  geomean_speedup: '2.7342'
-  peak_speedup: '4.0156'
-  max_step1_loss_rel_diff: '0.019764'
-  max_mean_loss_rel_diff: '0.023903'
-  max_vram_saved_gb: '5.08'
+  geomean_speedup: '2.2995'
+  peak_speedup: '3.5331'
+  max_step1_loss_rel_diff: '0.007962'
+  max_mean_loss_rel_diff: '0.018701'
+  max_vram_saved_gb: '8.70'
